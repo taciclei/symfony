@@ -11,6 +11,9 @@
 
 namespace Symfony\Component\HttpKernel\ControllerMetadata;
 
+use function symfony_rust_argument_metadata as buildMetadata;
+use function symfony_rust_cached_parameters as cachedParameters;
+
 /**
  * Builds {@see ArgumentMetadata} objects based on the given Controller.
  *
@@ -29,15 +32,39 @@ final class ArgumentMetadataFactory implements ArgumentMetadataFactoryInterface
 
     public function createArgumentMetadata(string|object|array $controller, ?\ReflectionFunctionAbstract $reflector = null): array
     {
-        $reflector ??= new \ReflectionFunction($controller(...));
+        if (null === $reflector && \defined('SYMFONY_RUST_ABI_1')) {
+            $callable = $controller(...);
+            $parameters = cachedParameters($callable, self::$parametersCache);
+        }
 
-        // anonymous closures and Closure::__invoke() have no name that tells them apart, so they are not cached
-        $key = match (true) {
-            $reflector instanceof \ReflectionMethod => \Closure::class === $reflector->class ? null : $reflector->class.'::'.$reflector->name,
-            $reflector instanceof \ReflectionFunction && !$reflector->isAnonymous() => $reflector->getClosureCalledClass()?->name.'::'.$reflector->name.'@'.$reflector->getClosureScopeClass()?->name,
-            default => null,
-        };
-        $parameters = null === $key ? $this->getParameters($reflector) : self::$parametersCache[$key] ??= $this->getParameters($reflector);
+        if (!isset($parameters)) {
+            $reflector ??= new \ReflectionFunction($callable ?? $controller(...));
+
+            // Anonymous functions have no shared key. Custom reflectors
+            // still own all of their parameter and name lookups.
+            if (\ReflectionFunction::class === $reflector::class && $reflector->isAnonymous()) {
+                if (!$reflector->getNumberOfParameters()) {
+                    return [];
+                }
+                $parameters = $this->getParameters($reflector, $reflector->name);
+            } else {
+                $key = match (true) {
+                    $reflector instanceof \ReflectionMethod => \Closure::class === $reflector->class ? null : $reflector->class.'::'.$reflector->name,
+                    $reflector instanceof \ReflectionFunction && !$reflector->isAnonymous() => $reflector->getClosureCalledClass()?->name.'::'.$reflector->name.'@'.$reflector->getClosureScopeClass()?->name,
+                    default => null,
+                };
+                $parameters = null === $key ? $this->getParameters($reflector) : self::$parametersCache[$key] ??= $this->getParameters($reflector);
+            }
+        }
+
+        if (!$parameters) {
+            return [];
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $arguments = buildMetadata($parameters)) {
+            return $arguments;
+        }
+
         $arguments = [];
 
         foreach ($parameters as [$name, $type, $isVariadic, $param, $isNullable, $attributes, $controllerName]) {
@@ -54,10 +81,10 @@ final class ArgumentMetadataFactory implements ArgumentMetadataFactoryInterface
     /**
      * @return list<array{string, ?string, bool, ?\ReflectionParameter, bool, list<object>, string}>
      */
-    private function getParameters(\ReflectionFunctionAbstract $reflector): array
+    private function getParameters(\ReflectionFunctionAbstract $reflector, ?string $controllerName = null): array
     {
         $parameters = [];
-        $controllerName = $this->getPrettyName($reflector);
+        $controllerName ??= $this->getPrettyName($reflector);
 
         foreach ($reflector->getParameters() as $param) {
             $attributes = [];

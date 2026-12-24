@@ -14,8 +14,16 @@ namespace Symfony\Component\Routing\Matcher\Dumper;
 use Symfony\Component\Routing\Exception\MethodNotAllowedException;
 use Symfony\Component\Routing\Exception\NoConfigurationException;
 use Symfony\Component\Routing\Exception\ResourceNotFoundException;
+use Symfony\Component\Routing\Matcher\CompiledUrlMatcher;
 use Symfony\Component\Routing\Matcher\RedirectableUrlMatcherInterface;
 use Symfony\Component\Routing\RequestContext;
+
+use function symfony_rust_route_defaults as mergeCaptures;
+use function symfony_rust_route_dynamic_selection as selectDynamicRoute;
+use function symfony_rust_route_host_builtin as usesBuiltinHostMatch;
+use function symfony_rust_route_host_selection as selectHostRoute;
+use function symfony_rust_route_path_selection as selectPathRoute;
+use function symfony_rust_route_static_selection as selectStaticRoute;
 
 /**
  * @author Nicolas Grekas <p@tchwork.com>
@@ -97,64 +105,96 @@ trait CompiledUrlMatcherTrait
         }
 
         $context = $this->context;
-        $requestMethod = $canonicalMethod = $context->getMethod();
+        $requestMethod = $context->getMethod();
 
         if ($this->matchHost) {
             $host = strtolower($context->getHost());
         }
 
-        if ('HEAD' === $requestMethod) {
-            $canonicalMethod = 'GET';
-        }
-        $supportsRedirections = 'GET' === $canonicalMethod && $this instanceof RedirectableUrlMatcherInterface;
-
-        foreach ($this->staticRoutes[$trimmedPathinfo] ?? [] as [$ret, $requiredHost, $requiredMethods, $requiredSchemes, $hasTrailingSlash, , $condition]) {
-            if ($trimmedPathinfo !== $pathinfo && str_ends_with($pathinfo, '//')) {
-                break;
+        if (isset($this->staticRoutes[$trimmedPathinfo])) {
+            static $nativeCaptures;
+            $candidates = $this->staticRoutes[$trimmedPathinfo];
+            if ($trimmedPathinfo === $pathinfo && \defined('SYMFONY_RUST_ABI_1')) {
+                if (!$this->matchHost) {
+                    $selection = selectPathRoute($candidates, $requestMethod, $context);
+                } elseif ($nativeCaptures && CompiledUrlMatcher::class === static::class) {
+                    $selection = selectHostRoute($candidates, $host, $requestMethod, $context);
+                } else {
+                    $selection = selectStaticRoute($candidates, $host, $requestMethod, $context);
+                }
+                if (\is_array($selection)) {
+                    return $selection;
+                }
+                if (null !== $selection) {
+                    // Resume at the first candidate that still needs a PHP check.
+                    $candidates = \array_slice($candidates, $selection);
+                }
             }
 
-            if ($requiredHost) {
-                if ('{' !== $requiredHost[0] ? $requiredHost !== $host : !preg_match($requiredHost, $host, $hostMatches)) {
+            $canonicalMethod = 'HEAD' === $requestMethod ? 'GET' : $requestMethod;
+            foreach ($candidates as [$ret, $requiredHost, $requiredMethods, $requiredSchemes, $hasTrailingSlash, , $condition]) {
+                if ($trimmedPathinfo !== $pathinfo && str_ends_with($pathinfo, '//')) {
+                    break;
+                }
+
+                if ($requiredHost) {
+                    if ('{' !== $requiredHost[0] ? $requiredHost !== $host : !preg_match($requiredHost, $host, $hostMatches)) {
+                        continue;
+                    }
+                    if ('{' === $requiredHost[0] && $hostMatches) {
+                        // The standard merger already starts with the route defaults.
+                        // Custom mergers receive the full PHP capture array.
+                        if ($nativeCaptures && CompiledUrlMatcher::class === static::class && !isset($hostMatches['_route']) && \is_array($ret) && isset($ret['_route']) && null !== $merged = mergeCaptures($hostMatches, $ret)) {
+                            $ret = $merged;
+                            unset($merged);
+                        } else {
+                            $nativeCaptures ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinHostMatch();
+                            $hostMatches['_route'] = $ret['_route'];
+                            $ret = $this->mergeDefaults($hostMatches, $ret);
+                        }
+                    }
+                }
+
+                if ($condition && !($this->checkCondition)($condition, $context, 0 < $condition ? $request ??= $this->request ?: $this->createRequest($pathinfo) : null, $ret)) {
                     continue;
                 }
-                if ('{' === $requiredHost[0] && $hostMatches) {
-                    $hostMatches['_route'] = $ret['_route'];
-                    $ret = $this->mergeDefaults($hostMatches, $ret);
+
+                if ('/' !== $pathinfo && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo)) {
+                    if ('GET' === $canonicalMethod && $this instanceof RedirectableUrlMatcherInterface && (!$requiredMethods || isset($requiredMethods['GET']))) {
+                        $trailingSlashSchemes = $allowSchemes;
+
+                        return $allow = $allowSchemes = [];
+                    }
+                    continue;
                 }
-            }
 
-            if ($condition && !($this->checkCondition)($condition, $context, 0 < $condition ? $request ??= $this->request ?: $this->createRequest($pathinfo) : null, $ret)) {
-                continue;
-            }
-
-            if ('/' !== $pathinfo && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo)) {
-                if ($supportsRedirections && (!$requiredMethods || isset($requiredMethods['GET']))) {
-                    $trailingSlashSchemes = $allowSchemes;
-
-                    return $allow = $allowSchemes = [];
+                $hasRequiredScheme = !$requiredSchemes || isset($requiredSchemes[$context->getScheme()]);
+                if ($hasRequiredScheme && $requiredMethods && !isset($requiredMethods[$canonicalMethod]) && !isset($requiredMethods[$requestMethod])) {
+                    $allow += $requiredMethods;
+                    continue;
                 }
-                continue;
-            }
 
-            $hasRequiredScheme = !$requiredSchemes || isset($requiredSchemes[$context->getScheme()]);
-            if ($hasRequiredScheme && $requiredMethods && !isset($requiredMethods[$canonicalMethod]) && !isset($requiredMethods[$requestMethod])) {
-                $allow += $requiredMethods;
-                continue;
-            }
+                if (!$hasRequiredScheme) {
+                    $allowSchemes += $requiredSchemes;
+                    continue;
+                }
 
-            if (!$hasRequiredScheme) {
-                $allowSchemes += $requiredSchemes;
-                continue;
+                return $ret;
             }
-
-            return $ret;
+            unset($candidates);
         }
 
         $matchedPathinfo = $this->matchHost ? $host.'.'.$pathinfo : $pathinfo;
 
         foreach ($this->regexpList as $offset => $regex) {
             while (preg_match($regex, $matchedPathinfo, $matches)) {
-                foreach ($this->dynamicRoutes[$m = (int) $matches['MARK']] as [$ret, $vars, $requiredMethods, $requiredSchemes, $hasTrailingSlash, $hasTrailingVar, $condition]) {
+                $m = (int) $matches['MARK'];
+                if ($trimmedPathinfo === $pathinfo && \defined('SYMFONY_RUST_ABI_1') && null !== $selection = selectDynamicRoute($this->dynamicRoutes[$m] ?? null, $matches, $requestMethod, $context)) {
+                    return $selection;
+                }
+
+                $canonicalMethod = 'HEAD' === $requestMethod ? 'GET' : $requestMethod;
+                foreach ($this->dynamicRoutes[$m] as [$ret, $vars, $requiredMethods, $requiredSchemes, $hasTrailingSlash, $hasTrailingVar, $condition]) {
                     if (0 === $condition) { // marks the last route in the regexp
                         continue 3;
                     }
@@ -183,7 +223,7 @@ trait CompiledUrlMatcherTrait
                     }
 
                     if ('/' !== $pathinfo && !$hasTrailingVar && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo)) {
-                        if ($supportsRedirections && '/' !== $trimmedPathinfo && (!$requiredMethods || isset($requiredMethods['GET']))) {
+                        if ('GET' === $canonicalMethod && $this instanceof RedirectableUrlMatcherInterface && '/' !== $trimmedPathinfo && (!$requiredMethods || isset($requiredMethods['GET']))) {
                             $trailingSlashSchemes = $allowSchemes;
 
                             return $allow = $allowSchemes = [];

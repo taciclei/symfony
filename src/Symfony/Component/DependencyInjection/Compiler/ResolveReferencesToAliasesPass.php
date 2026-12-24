@@ -15,6 +15,8 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Exception\ServiceCircularReferenceException;
 use Symfony\Component\DependencyInjection\Reference;
 
+use function symfony_rust_definition_id as definitionId;
+
 /**
  * Replaces all references to aliases with references to the actual service.
  *
@@ -55,6 +57,10 @@ class ResolveReferencesToAliasesPass extends AbstractRecursivePass
 
     private function getDefinitionId(string $id, ContainerBuilder $container): string
     {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $resolved = definitionId($container, $id)) {
+            return $resolved;
+        }
+
         if (!$container->hasAlias($id)) {
             return $id;
         }

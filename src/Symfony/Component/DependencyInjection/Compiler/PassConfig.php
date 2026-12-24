@@ -13,6 +13,8 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 
+use function symfony_rust_compiler_passes as compilerPasses;
+
 /**
  * Compiler Pass Configuration.
  *
@@ -118,6 +120,10 @@ class PassConfig
      */
     public function getPasses(): array
     {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $passes = compilerPasses($this)) {
+            return $passes;
+        }
+
         return array_merge(
             [$this->mergePass],
             $this->getBeforeOptimizationPasses(),
@@ -272,6 +278,10 @@ class PassConfig
     {
         if (!$passes) {
             return [];
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $sorted = compilerPasses($passes)) {
+            return $sorted;
         }
 
         krsort($passes);

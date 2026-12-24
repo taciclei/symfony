@@ -33,6 +33,7 @@ use Symfony\Component\DependencyInjection\Argument\ServiceLocator;
 use Symfony\Component\DependencyInjection\Argument\ServiceLocatorArgument;
 use Symfony\Component\DependencyInjection\Argument\TaggedClassMapArgument;
 use Symfony\Component\DependencyInjection\Attribute\Target;
+use Symfony\Component\DependencyInjection\Compiler\AbstractRecursivePass;
 use Symfony\Component\DependencyInjection\Compiler\Compiler;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
@@ -55,6 +56,35 @@ use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 use Symfony\Component\ErrorHandler\DebugClassLoader;
 use Symfony\Component\ExpressionLanguage\Expression;
 use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
+
+use function array_diff as globalDiff;
+use function array_key_last as lastKey;
+use function array_keys as globalKeys;
+use function array_map as globalMap;
+use function array_merge as globalMerge;
+use function array_unique as globalUnique;
+use function array_values as globalValues;
+use function symfony_rust_alias_imports as aliasImports;
+use function symfony_rust_bulk_definitions as bulkDefinitions;
+use function symfony_rust_constructor_keys as constructorKeys;
+use function symfony_rust_definition_imports as definitionImports;
+use function symfony_rust_expression_arguments as expressionArguments;
+use function symfony_rust_finalize_ids as finalizeIds;
+use function symfony_rust_find_definition as findDefinition;
+use function symfony_rust_listed_service_ids as listedServiceIds;
+use function symfony_rust_next_resource as nextResource;
+use function symfony_rust_pass_resource_plan as passResourcePlan;
+use function symfony_rust_plain_log as plainLog;
+use function symfony_rust_reusable_pass_resource as reusablePassResource;
+use function symfony_rust_runtime_arguments as runtimeArguments;
+use function symfony_rust_runtime_locators as runtimeLocators;
+use function symfony_rust_runtime_receivers as runtimeReceivers;
+use function symfony_rust_runtime_resolution as runtimeResolution;
+use function symfony_rust_runtime_setter as runtimeSetter;
+use function symfony_rust_runtime_withers as runtimeWithers;
+use function symfony_rust_service_tag_names as serviceTagNames;
+use function symfony_rust_tagged_resources as taggedResources;
+use function symfony_rust_tagged_services as taggedServices;
 
 /**
  * ContainerBuilder is a DI container that provides an API to easily describe services.
@@ -378,6 +408,20 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function addObjectResource(object|string $object): static
     {
+        $this->doAddObjectResource($object, 0);
+
+        return $this;
+    }
+
+    private function canReusePassResource(string $file): bool
+    {
+        return '/' === ($file[0] ?? '') && isset($this->resources[$file])
+            && reusablePassResource($this->resources[$file]) && is_file($file);
+    }
+
+    // Bits 1 and 2 allow reuse of the compiler interface and recursive parent, respectively.
+    private function doAddObjectResource(object|string $object, int $reuse): void
+    {
         if ($this->trackResources) {
             if (\is_object($object)) {
                 $object = $object::class;
@@ -386,13 +430,17 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
             foreach ($class->getInterfaceNames() as $name) {
                 $file = ($this->classReflectors[$name] ??= new \ReflectionClass($name))->getFileName();
+                if (false !== $file && (1 & $reuse) && CompilerPassInterface::class === $name && $this->canReusePassResource($file)) {
+                    continue;
+                }
                 if (false !== $file && file_exists($file)) {
                     $this->fileExists($file);
                 }
             }
             do {
                 $file = $class->getFileName();
-                if (false !== $file && file_exists($file)) {
+                $cached = false !== $file && (2 & $reuse) && AbstractRecursivePass::class === $class->name && $this->canReusePassResource($file);
+                if (!$cached && false !== $file && file_exists($file)) {
                     $this->fileExists($file);
                 }
                 foreach ($class->getTraitNames() as $name) {
@@ -400,8 +448,6 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
                 }
             } while ($class = $class->getParentClass());
         }
-
-        return $this;
     }
 
     /**
@@ -600,7 +646,10 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         return $this->doGet($id, $invalidBehavior);
     }
 
-    private function doGet(string $id, int $invalidBehavior = ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, ?array &$inlineServices = null, bool $isConstructorArgument = false): mixed
+    /**
+     * @param-out array $inlineServices
+     */
+    private function doGet(string $id, int $invalidBehavior = ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, ?array &$inlineServices = null, bool $isConstructorArgument = false, ?Definition $definition = null): mixed
     {
         if (isset($inlineServices[$id])) {
             return $inlineServices[$id];
@@ -609,38 +658,43 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             $isConstructorArgument = true;
             $inlineServices = [];
         }
-        try {
-            if (ContainerInterface::IGNORE_ON_UNINITIALIZED_REFERENCE === $invalidBehavior) {
-                return $this->privates[$id] ?? parent::get($id, $invalidBehavior);
+
+        // A native receiver lookup may already have ruled out all earlier
+        // sources. Keep errors, the loading guard and cleanup in this frame.
+        if (null === $definition) {
+            try {
+                if (ContainerInterface::IGNORE_ON_UNINITIALIZED_REFERENCE === $invalidBehavior) {
+                    return $this->privates[$id] ?? parent::get($id, $invalidBehavior);
+                }
+                if (null !== $service = $this->privates[$id] ?? parent::get($id, ContainerInterface::NULL_ON_INVALID_REFERENCE)) {
+                    return $service;
+                }
+            } catch (ServiceCircularReferenceException $e) {
+                if ($isConstructorArgument) {
+                    throw $e;
+                }
             }
-            if (null !== $service = $this->privates[$id] ?? parent::get($id, ContainerInterface::NULL_ON_INVALID_REFERENCE)) {
-                return $service;
+
+            if (!isset($this->definitions[$id]) && isset($this->aliasDefinitions[$id])) {
+                $alias = $this->aliasDefinitions[$id];
+
+                if ($alias->isDeprecated()) {
+                    $deprecation = $alias->getDeprecation($id);
+                    trigger_deprecation($deprecation['package'], $deprecation['version'], $deprecation['message']);
+                }
+
+                return $this->doGet((string) $alias, $invalidBehavior, $inlineServices, $isConstructorArgument);
             }
-        } catch (ServiceCircularReferenceException $e) {
-            if ($isConstructorArgument) {
+
+            try {
+                $definition = $this->getDefinition($id);
+            } catch (ServiceNotFoundException $e) {
+                if (ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE < $invalidBehavior) {
+                    return null;
+                }
+
                 throw $e;
             }
-        }
-
-        if (!isset($this->definitions[$id]) && isset($this->aliasDefinitions[$id])) {
-            $alias = $this->aliasDefinitions[$id];
-
-            if ($alias->isDeprecated()) {
-                $deprecation = $alias->getDeprecation($id);
-                trigger_deprecation($deprecation['package'], $deprecation['version'], $deprecation['message']);
-            }
-
-            return $this->doGet((string) $alias, $invalidBehavior, $inlineServices, $isConstructorArgument);
-        }
-
-        try {
-            $definition = $this->getDefinition($id);
-        } catch (ServiceNotFoundException $e) {
-            if (ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE < $invalidBehavior) {
-                return null;
-            }
-
-            throw $e;
         }
 
         if ($definition->hasErrors() && $e = $definition->getErrors()) {
@@ -686,10 +740,38 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             throw new BadMethodCallException('Cannot merge on a compiled container.');
         }
 
-        foreach ($container->getDefinitions() as $id => $definition) {
-            if (!$definition->hasTag('container.excluded') || !$this->has($id)) {
-                $this->setDefinition($id, $definition);
+        static $nativeImports;
+        $direct = false;
+        $definitions = $container->getDefinitions();
+        try {
+            foreach ($definitions as $id => $definition) {
+                if (!$definition->hasTag('container.excluded') || !$this->has($id)) {
+                    if ($direct) {
+                        unset($this->aliasDefinitions[$id], $this->removedIds[$id]);
+                        $this->definitions[$id] = $definition;
+                        continue;
+                    }
+                    $this->setDefinition($id, $definition);
+                }
+
+                // Replacing the built-in service can change later definitions.
+                if ('service_container' === $id
+                    && ($nativeImports ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_definition_imports')
+                        && \function_exists('array_key_last') && \function_exists('count'))
+                    && 1 < \count($definitions)
+                    && null !== $union = definitionImports($this, $definitions)) {
+                    if ($union) {
+                        $this->definitions += $definitions;
+                        // Keep the last foreach value alive while merging aliases and parameters.
+                        $id = lastKey($definitions);
+                        $definition = $definitions[$id];
+                        break;
+                    }
+                    $direct = true;
+                }
             }
+        } finally {
+            unset($definitions);
         }
         $this->addAliases($container->getAliases());
         $parameterBag = $this->getParameterBag();
@@ -883,9 +965,17 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         $compiler = $this->getCompiler();
 
         if ($this->trackResources) {
-            foreach ($compiler->getPassConfig()->getPasses() as $pass) {
-                $this->addObjectResource($pass);
+            $passes = $compiler->getPassConfig()->getPasses();
+            // Keep the first and last visit for each shared compiler source.
+            $plan = \defined('SYMFONY_RUST_ABI_1') && self::class === static::class ? passResourcePlan($passes) : null;
+            foreach ($passes as $i => $pass) {
+                if ($reuse = $plan[$i] ?? 0) {
+                    $this->doAddObjectResource($pass, $reuse);
+                } else {
+                    $this->addObjectResource($pass);
+                }
             }
+            unset($passes, $plan);
         }
         $bag = $this->getParameterBag();
 
@@ -895,9 +985,33 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
         $compiler->compile($this);
 
-        foreach ($this->definitions as $id => $definition) {
-            if ($this->trackResources && $definition->isLazy()) {
-                $this->getReflectionClass($definition->getClass());
+        static $nativeFinalization;
+        $nativeFinalization ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_finalize_ids');
+        if ($nativeFinalization && !$this->trackResources && $this->definitions && \function_exists('array_key_last')) {
+            // Keep the last foreach binding alive across parameter resolution.
+            $id = lastKey($this->definitions);
+            $definition = $this->definitions[$id];
+        } elseif ($nativeFinalization && \function_exists('symfony_rust_next_resource')
+            && false !== $next = nextResource($this->definitions, null)) {
+            // Keep foreach's snapshot, but recheck live flags after each callback.
+            $definitions = $this->definitions;
+            try {
+                while (null !== $next) {
+                    $id = $next;
+                    $definition = $definitions[$id];
+                    if ($this->trackResources && $definition->isLazy()) {
+                        $this->getReflectionClass($definition->getClass());
+                    }
+                    $next = nextResource($definitions, $id);
+                }
+            } finally {
+                unset($definitions);
+            }
+        } else {
+            foreach ($this->definitions as $id => $definition) {
+                if ($this->trackResources && $definition->isLazy()) {
+                    $this->getReflectionClass($definition->getClass());
+                }
             }
         }
 
@@ -914,6 +1028,18 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
         parent::compile();
 
+        // Parameter resolution can unset removedIds, even though it is a non-nullable property.
+        static $removedIdsProperty;
+        // Replacing the previous loop variable can run an application destructor.
+        if ($nativeFinalization && (!isset($id, $definition) || $definition === ($this->definitions[$id] ?? null))
+            && ($removedIdsProperty ??= new \ReflectionProperty(self::class, 'removedIds'))->isInitialized($this)
+            && null !== $final = finalizeIds($this->removedIds, $this->definitions, $this->aliasDefinitions)) {
+            [$this->removedIds, $definition] = $final;
+            unset($final);
+
+            return;
+        }
+
         foreach ($this->definitions + $this->aliasDefinitions as $id => $definition) {
             if ('.' === ($id[0] ?? '-')) {
                 continue;
@@ -926,6 +1052,17 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
     public function getServiceIds(): array
     {
+        static $native;
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_listed_service_ids'))
+            && null !== $ids = listedServiceIds($this, true)) {
+            if (false === $ids) {
+                // The original call site already resolved the global functions.
+                return globalMap('strval', globalUnique(globalMerge(globalKeys($this->getDefinitions()), globalKeys($this->aliasDefinitions), parent::getServiceIds())));
+            }
+
+            return $ids;
+        }
+
         return array_map('strval', array_unique(array_merge(array_keys($this->getDefinitions()), array_keys($this->aliasDefinitions), parent::getServiceIds())));
     }
 
@@ -946,6 +1083,32 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function addAliases(array $aliases): void
     {
+        static $native;
+        if (!$aliases) {
+            return;
+        }
+
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_alias_imports'))
+            && null !== $union = aliasImports($this, $aliases)) {
+            if ($union) {
+                /** @var non-empty-array<string, Alias> $objects */
+                $objects = $aliases;
+                $this->aliasDefinitions += $objects;
+
+                return;
+            }
+
+            foreach ($aliases as $alias => $id) {
+                if (\is_string($id)) {
+                    $id = new Alias($id);
+                }
+                unset($this->definitions[$alias], $this->removedIds[$alias]);
+                $this->aliasDefinitions[$alias] = $id;
+            }
+
+            return;
+        }
+
         foreach ($aliases as $alias => $id) {
             $this->setAlias($alias, $id);
         }
@@ -1060,6 +1223,27 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function addDefinitions(array $definitions): void
     {
+        static $native;
+        if (!$definitions) {
+            return;
+        }
+
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_bulk_definitions'))
+            && null !== $union = bulkDefinitions($this, $definitions)) {
+            if ($union) {
+                $this->definitions += $definitions;
+
+                return;
+            }
+
+            foreach ($definitions as $id => $definition) {
+                unset($this->aliasDefinitions[$id], $this->removedIds[$id]);
+                $this->definitions[$id] = $definition;
+            }
+
+            return;
+        }
+
         foreach ($definitions as $id => $definition) {
             $this->setDefinition($id, $definition);
         }
@@ -1121,11 +1305,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function getDefinition(string $id): Definition
     {
-        if (!isset($this->definitions[$id])) {
-            throw new ServiceNotFoundException($id);
-        }
-
-        return $this->definitions[$id];
+        return $this->definitions[$id] ?? throw new ServiceNotFoundException($id);
     }
 
     /**
@@ -1137,6 +1317,14 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function findDefinition(string $id): Definition
     {
+        if (!isset($this->aliasDefinitions[$id])) {
+            return $this->getDefinition($id);
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $resolved = findDefinition($this, $id)) {
+            return \is_string($resolved) ? $this->getDefinition($id = $resolved) : $resolved;
+        }
+
         $seen = [];
         while (isset($this->aliasDefinitions[$id])) {
             $id = (string) $this->aliasDefinitions[$id];
@@ -1228,27 +1416,52 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             require_once $parameterBag->unescapeValue($parameterBag->resolveValue($definition->getFile()));
         }
 
+        static $nativeReceivers, $nativeArguments;
         $arguments = $definition->getArguments();
+        $expressionLocator = null;
 
         if (null !== $factory = $definition->getFactory()) {
             if (\is_array($factory)) {
-                $factory = [$this->doResolveServices($parameterBag->resolveValue($factory[0]), $inlineServices, $isConstructorArgument), $factory[1]];
+                $resolved = ($nativeReceivers ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_receivers'))
+                    ? runtimeReceivers($this, $parameterBag, $factory, $inlineServices)
+                    : null;
+                $factory = [match (true) {
+                    null === $resolved => $this->doResolveServices($parameterBag->resolveValue($factory[0]), $inlineServices, $isConstructorArgument),
+                    true === $resolved => $this->createService($factory[0], $inlineServices, $isConstructorArgument),
+                    \is_string($resolved) => $this->doGet($resolved, ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, $inlineServices, $isConstructorArgument, $this->definitions[$resolved]),
+                    default => $resolved[0],
+                }, $factory[1]];
+                unset($resolved);
             } elseif (!\is_string($factory)) {
                 throw new RuntimeException(\sprintf('Cannot create service "%s" because of invalid factory.', $id));
             } elseif (str_starts_with($factory, '@=')) {
                 $factory = fn (ServiceLocator $arguments) => $this->getExpressionLanguage()->evaluate(substr($factory, 2), ['container' => $this, 'args' => $arguments]);
                 $arguments = [new ServiceLocatorArgument($arguments)];
+                static $nativeExpressions;
+                if ($nativeExpressions ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_expression_arguments')) {
+                    $expressionLocator = expressionArguments($parameterBag, $arguments);
+                }
             }
         }
 
-        $arguments = $this->doResolveServices($parameterBag->unescapeValue($parameterBag->resolveValue($arguments)), $inlineServices, $isConstructorArgument);
+        if (null !== $expressionLocator) {
+            $arguments = [new ServiceLocator($this->resolveServices(...), $expressionLocator[0], $expressionLocator[1])];
+            unset($expressionLocator);
+        } elseif (!($nativeArguments ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_arguments'))
+            || !runtimeArguments($parameterBag, $arguments)
+        ) {
+            $arguments = $this->doResolveServices($parameterBag->unescapeValue($parameterBag->resolveValue($arguments)), $inlineServices, $isConstructorArgument);
+        }
 
         if (null !== $id && $definition->isShared() && (isset($this->services[$id]) || isset($this->privates[$id])) && (true === $tryProxy || !$definition->isLazy())) {
             return $this->services[$id] ?? $this->privates[$id];
         }
 
         if (!array_is_list($arguments)) {
-            $arguments = array_combine(array_map(static fn ($k) => preg_replace('/^.*\\$/', '', $k), array_keys($arguments)), $arguments);
+            static $nativeKeys;
+            $arguments = (($nativeKeys ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_constructor_keys'))
+                ? constructorKeys($this, $arguments)
+                : null) ?? array_combine(array_map(static fn ($k) => preg_replace('/^.*\\$/', '', $k), array_keys($arguments)), $arguments);
         }
 
         if (null !== $factory) {
@@ -1279,10 +1492,25 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             }
         }
 
+        static $nativeWithers;
         $lastWitherIndex = null;
-        foreach ($definition->getMethodCalls() as $k => $call) {
-            if ($call[2] ?? false) {
-                $lastWitherIndex = $k;
+        $methods = $definition->getMethodCalls();
+        if ($methods && ($nativeWithers ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_withers'))
+            && null !== $selection = runtimeWithers($methods)
+        ) {
+            // The last row stays alive until the next loop overwrites $call.
+            [$lastWitherIndex, $call] = $selection;
+            unset($selection, $methods);
+        } else {
+            try {
+                foreach ($methods as $k => $call) {
+                    if ($call[2] ?? false) {
+                        $lastWitherIndex = $k;
+                    }
+                }
+            } finally {
+                // Release the foreach snapshot before the service if a flag read throws.
+                unset($methods);
             }
         }
 
@@ -1308,12 +1536,23 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
             if ($callable = $definition->getConfigurator()) {
                 if (\is_array($callable)) {
-                    $callable[0] = $parameterBag->resolveValue($callable[0]);
+                    if (($nativeReceivers ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_receivers'))
+                        && null !== $resolved = runtimeReceivers($this, $parameterBag, $callable, $inlineServices)
+                    ) {
+                        $callable[0] = match (true) {
+                            true === $resolved => $this->createService($callable[0], $inlineServices),
+                            \is_string($resolved) => $this->doGet($resolved, ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, $inlineServices, false, $this->definitions[$resolved]),
+                            default => $resolved[0],
+                        };
+                        unset($resolved);
+                    } else {
+                        $callable[0] = $parameterBag->resolveValue($callable[0]);
 
-                    if ($callable[0] instanceof Reference) {
-                        $callable[0] = $this->doGet((string) $callable[0], $callable[0]->getInvalidBehavior(), $inlineServices);
-                    } elseif ($callable[0] instanceof Definition) {
-                        $callable[0] = $this->createService($callable[0], $inlineServices);
+                        if ($callable[0] instanceof Reference) {
+                            $callable[0] = $this->doGet((string) $callable[0], $callable[0]->getInvalidBehavior(), $inlineServices);
+                        } elseif ($callable[0] instanceof Definition) {
+                            $callable[0] = $this->createService($callable[0], $inlineServices);
+                        }
                     }
                 }
 
@@ -1358,9 +1597,43 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     private function doResolveServices(mixed $value, array &$inlineServices = [], bool $isConstructorArgument = false): mixed
     {
         if (\is_array($value)) {
-            foreach ($value as $k => $v) {
+            static $native;
+            if ($value && ($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_resolution'))) {
+                $plan = runtimeResolution($this, $value, $inlineServices);
+                if (true === $plan) {
+                    return $value;
+                }
+                if (\is_int($plan) || \is_string($plan)) {
+                    $value[$plan] = $this->doResolveServices($value[$plan], $inlineServices, $isConstructorArgument);
+
+                    return $value;
+                }
+                if (isset($plan[0])) {
+                    return $plan[0];
+                }
+            }
+
+            // A factory can replace a later service. Retain the original
+            // callback order and read the shared maps again on every visit.
+            foreach ($plan[1] ?? $value as $k => $v) {
                 $value[$k] = $this->doResolveServices($v, $inlineServices, $isConstructorArgument);
             }
+        } elseif ($value instanceof ServiceLocatorArgument) {
+            static $nativeLocators;
+            $entries = $value->getValues();
+            if (($nativeLocators ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_locators'))
+                && null !== $plan = runtimeLocators($entries)
+            ) {
+                return new ServiceLocator($this->resolveServices(...), $plan[0], $plan[1]);
+            }
+
+            $refs = $types = [];
+            foreach ($entries as $k => $v) {
+                $refs[$k] = [$v, null];
+                $types[$k] = $v instanceof TypedReference ? $v->getType() : '?';
+            }
+            unset($entries);
+            $value = new ServiceLocator($this->resolveServices(...), $refs, $types);
         } elseif ($value instanceof ServiceClosureArgument) {
             $reference = $value->getValues()[0];
             $value = fn () => $this->resolveServices($reference);
@@ -1405,13 +1678,6 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             });
         } elseif ($value instanceof TaggedClassMapArgument) {
             $value = $value->getValues();
-        } elseif ($value instanceof ServiceLocatorArgument) {
-            $refs = $types = [];
-            foreach ($value->getValues() as $k => $v) {
-                $refs[$k] = [$v, null];
-                $types[$k] = $v instanceof TypedReference ? $v->getType() : '?';
-            }
-            $value = new ServiceLocator($this->resolveServices(...), $refs, $types);
         } elseif ($value instanceof LazyProxyArgument) {
             [$reference, $interfaces, $resolvedReference] = $value->getValues();
 
@@ -1454,6 +1720,10 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     public function findTaggedServiceIds(string $name, bool $throwOnAbstract = false): array
     {
         $this->usedTags[] = $name;
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $tags = taggedServices($this, $name, $throwOnAbstract)) {
+            return $tags;
+        }
+
         $tags = [];
         foreach ($this->getDefinitions() as $id => $definition) {
             if ($definition->hasTag($name) && !$definition->hasTag('container.excluded')) {
@@ -1486,6 +1756,10 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     public function findTaggedResourceIds(string $tagName, bool $throwOnAbstract = true): array
     {
         $this->usedTags[] = $tagName;
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $tags = taggedResources($this, $tagName, $throwOnAbstract)) {
+            return $tags;
+        }
+
         $tags = [];
         foreach ($this->getDefinitions() as $id => $definition) {
             if (!$definition->hasTag($tagName)) {
@@ -1519,12 +1793,20 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function findTags(): array
     {
-        $tags = [];
-        foreach ($this->getDefinitions() as $id => $definition) {
-            $tags[] = array_keys($definition->getTags());
+        static $native;
+        $names = null;
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_tag_names'))
+            && \is_array($names = serviceTagNames($this, false))) {
+            return $names;
         }
 
-        return array_unique(array_merge([], ...$tags));
+        // A late namespace declaration cannot redirect an already bound call.
+        $tags = [];
+        foreach ($this->getDefinitions() as $definition) {
+            $tags[] = false === $names ? globalKeys($definition->getTags()) : array_keys($definition->getTags());
+        }
+
+        return false === $names ? globalUnique(globalMerge([], ...$tags)) : array_unique(array_merge([], ...$tags));
     }
 
     /**
@@ -1534,6 +1816,12 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function findUnusedTags(): array
     {
+        static $native;
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_tag_names'))
+            && null !== $names = serviceTagNames($this, true)) {
+            return false === $names ? globalValues(globalDiff($this->findTags(), $this->usedTags)) : $names;
+        }
+
         return array_values(array_diff($this->findTags(), $this->usedTags));
     }
 
@@ -1742,7 +2030,11 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function log(CompilerPassInterface $pass, string $message): void
     {
-        $this->getCompiler()->log($pass, $this->resolveEnvPlaceholders($message));
+        $this->getCompiler()->log($pass,
+            \defined('SYMFONY_RUST_ABI_1') && self::class === static::class && isset($this->parameterBag) && plainLog($message)
+                ? $message
+                : $this->resolveEnvPlaceholders($message)
+        );
     }
 
     /**
@@ -1910,18 +2202,27 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
     private function callMethod(object $service, array $call, array &$inlineServices): mixed
     {
-        foreach (self::getServiceConditionals($call[1]) as $s) {
-            if (!$this->has($s)) {
-                return $service;
+        static $native;
+        $direct = ($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_setter')) ? runtimeSetter($this, $call) : null;
+        if ($direct) {
+            $result = $service->{$call[0]}(...$call[1]);
+        } else {
+            // An unconditional call may still need live parameter and service lookups.
+            if (null === $direct) {
+                foreach (self::getServiceConditionals($call[1]) as $s) {
+                    if (!$this->has($s)) {
+                        return $service;
+                    }
+                }
+                foreach (self::getInitializedConditionals($call[1]) as $s) {
+                    if (!$this->doGet($s, ContainerInterface::IGNORE_ON_UNINITIALIZED_REFERENCE, $inlineServices)) {
+                        return $service;
+                    }
+                }
             }
-        }
-        foreach (self::getInitializedConditionals($call[1]) as $s) {
-            if (!$this->doGet($s, ContainerInterface::IGNORE_ON_UNINITIALIZED_REFERENCE, $inlineServices)) {
-                return $service;
-            }
-        }
 
-        $result = $service->{$call[0]}(...$this->doResolveServices($this->getParameterBag()->unescapeValue($this->getParameterBag()->resolveValue($call[1])), $inlineServices));
+            $result = $service->{$call[0]}(...$this->doResolveServices($this->getParameterBag()->unescapeValue($this->getParameterBag()->resolveValue($call[1])), $inlineServices));
+        }
 
         return empty($call[2]) ? $service : $result;
     }

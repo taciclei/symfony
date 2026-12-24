@@ -1,0 +1,1253 @@
+{
+  "payload": {
+    "expected": {
+      "result": [
+        "/p?_expiration=120&_hash=BnTTNp2sUjAI88DFKo-9mCxw73n4bURzve3f89xL3C0&z=%FF#f"
+      ],
+      "events": [
+        [
+          "hash",
+          [
+            "sha256",
+            "2f703f5f65787069726174696f6e3d313230267a3d254646236600760078",
+            true,
+            true
+          ]
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_sign"
+    ]
+  },
+  "hash-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "hash",
+          [
+            "sha256",
+            "2f703f5f65787069726174696f6e3d313230267a3d254646236600760078",
+            true,
+            true
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_sign"
+    ]
+  },
+  "rotation": {
+    "expected": {
+      "result": [
+        true,
+        false
+      ],
+      "events": [
+        [
+          "hash",
+          [
+            "sha256",
+            "68747470733a2f2f686f73742f626173652f703f5f65787069726174696f6e3d31303226613d31267a3d320076",
+            true,
+            true
+          ]
+        ],
+        [
+          "compare",
+          [
+            "K8c22WW_DZndcsRfLa0ImrevUm_S7VmSLKMSAmT09u8",
+            "JjaqJL8ZhHg8_U2m_LOlhySBVAJ4D4IUwY2r2t5xI9k"
+          ]
+        ],
+        [
+          "hash",
+          [
+            "sha256",
+            "68747470733a2f2f686f73742f626173652f703f5f65787069726174696f6e3d31303226613d31267a3d320076",
+            true,
+            false
+          ]
+        ],
+        [
+          "compare",
+          [
+            "JjaqJL8ZhHg8_U2m_LOlhySBVAJ4D4IUwY2r2t5xI9k",
+            "JjaqJL8ZhHg8_U2m_LOlhySBVAJ4D4IUwY2r2t5xI9k"
+          ]
+        ],
+        [
+          "clock",
+          100
+        ],
+        [
+          "hash",
+          [
+            "sha256",
+            "68747470733a2f2f686f73742f626173652f703f5f65787069726174696f6e3d31303226613d31267a3d32006f74686572",
+            true,
+            true
+          ]
+        ],
+        [
+          "compare",
+          [
+            "6PfoYauGkT9F8WOoaCExwRlrugtxR2WSj6NGmjD47lE",
+            "JjaqJL8ZhHg8_U2m_LOlhySBVAJ4D4IUwY2r2t5xI9k"
+          ]
+        ],
+        [
+          "hash",
+          [
+            "sha256",
+            "68747470733a2f2f686f73742f626173652f703f5f65787069726174696f6e3d31303226613d31267a3d32006f74686572",
+            true,
+            false
+          ]
+        ],
+        [
+          "compare",
+          [
+            "W-ubxH0RaBwvTAyDBNxBjKhAAXaCFs_aVOqvfLJdqm0",
+            "JjaqJL8ZhHg8_U2m_LOlhySBVAJ4D4IUwY2r2t5xI9k"
+          ]
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "compare-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "hash",
+          [
+            "sha256",
+            "68747470733a2f2f686f73742f626173652f703f5f65787069726174696f6e3d31303226613d31267a3d320076",
+            true,
+            true
+          ]
+        ],
+        [
+          "compare",
+          [
+            "K8c22WW_DZndcsRfLa0ImrevUm_S7VmSLKMSAmT09u8",
+            "JjaqJL8ZhHg8_U2m_LOlhySBVAJ4D4IUwY2r2t5xI9k"
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "rotate-reference": {
+    "expected": {
+      "result": [
+        true
+      ],
+      "events": [
+        [
+          "hash",
+          [
+            "sha256",
+            "68747470733a2f2f686f73742f626173652f703f5f65787069726174696f6e3d31303226613d31267a3d320076",
+            true,
+            true
+          ]
+        ],
+        [
+          "compare",
+          [
+            "K8c22WW_DZndcsRfLa0ImrevUm_S7VmSLKMSAmT09u8",
+            "JjaqJL8ZhHg8_U2m_LOlhySBVAJ4D4IUwY2r2t5xI9k"
+          ]
+        ],
+        [
+          "hash",
+          [
+            "sha256",
+            "68747470733a2f2f686f73742f626173652f703f5f65787069726174696f6e3d31303226613d31267a3d320076",
+            true,
+            false
+          ]
+        ],
+        [
+          "compare",
+          [
+            "JjaqJL8ZhHg8_U2m_LOlhySBVAJ4D4IUwY2r2t5xI9k",
+            "JjaqJL8ZhHg8_U2m_LOlhySBVAJ4D4IUwY2r2t5xI9k"
+          ]
+        ],
+        [
+          "clock",
+          100
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "any": {
+    "expected": {
+      "result": [
+        true,
+        3,
+        true
+      ],
+      "events": [
+        [
+          "any",
+          2
+        ],
+        [
+          "clock",
+          100
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "any-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "any",
+          2
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "any-reference": {
+    "expected": {
+      "result": [],
+      "events": [],
+      "error": [
+        "Error",
+        "Symfony\\Component\\HttpFoundation\\array_any(): Argument #2 ($test) could not be passed by reference",
+        false
+      ]
+    },
+    "routes": []
+  },
+  "late-codecs": {
+    "expected": {
+      "result": [
+        true,
+        true,
+        "/after?_expiration=101&_hash=VjtF6xVopdKzQQRJxuyaVJj8Jqw9YB7Ca_Z7UeyWJFc"
+      ],
+      "events": [
+        [
+          "clock",
+          100
+        ],
+        [
+          "clock",
+          100
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "late-hash": {
+    "expected": {
+      "result": [
+        true,
+        true,
+        "/after?_expiration=101&_hash=VjtF6xVopdKzQQRJxuyaVJj8Jqw9YB7Ca_Z7UeyWJFc"
+      ],
+      "events": [
+        [
+          "clock",
+          100
+        ],
+        [
+          "clock",
+          100
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_verify"
+    ],
+    "fpm": {
+      "expected": {
+        "result": [
+          true,
+          true,
+          "/after?_expiration=101&_hash=VjtF6xVopdKzQQRJxuyaVJj8Jqw9YB7Ca_Z7UeyWJFc"
+        ],
+        "events": [
+          [
+            "clock",
+            100
+          ],
+          [
+            "compare",
+            [
+              "K8c22WW_DZndcsRfLa0ImrevUm_S7VmSLKMSAmT09u8",
+              "JjaqJL8ZhHg8_U2m_LOlhySBVAJ4D4IUwY2r2t5xI9k"
+            ]
+          ],
+          [
+            "compare",
+            [
+              "JjaqJL8ZhHg8_U2m_LOlhySBVAJ4D4IUwY2r2t5xI9k",
+              "JjaqJL8ZhHg8_U2m_LOlhySBVAJ4D4IUwY2r2t5xI9k"
+            ]
+          ],
+          [
+            "clock",
+            100
+          ]
+        ],
+        "error": null
+      },
+      "routes": [
+        "symfony_rust_uri_verify"
+      ]
+    }
+  },
+  "warm": {
+    "expected": {
+      "result": [
+        true,
+        true
+      ],
+      "events": [
+        [
+          "clock",
+          100
+        ],
+        [
+          "clock",
+          100
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "cold": {
+    "expected": {
+      "result": [
+        false,
+        true
+      ],
+      "events": [
+        [
+          "any",
+          2
+        ],
+        [
+          "clock",
+          100
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "codecs": {
+    "expected": {
+      "result": [
+        "//user:pass@host:0/p?_expiration=101&_hash=ebtkn2B-kgB6Ex3YKUaC2u8ovroRC76CEK9gEfC1rSU&a=2&b=1#",
+        {
+          "b": "1",
+          "a": "2",
+          "_expiration": "101",
+          "_hash": "ebtkn2B-kgB6Ex3YKUaC2u8ovroRC76CEK9gEfC1rSU"
+        },
+        true,
+        {
+          "_expiration": "101",
+          "a": "2",
+          "b": "1"
+        }
+      ],
+      "events": [
+        [
+          "parse",
+          "//user:pass@host:0/p?b=1&a=2#"
+        ],
+        [
+          "query",
+          [
+            "b=1&a=2",
+            true
+          ]
+        ],
+        [
+          "sort",
+          [
+            [
+              "b",
+              "a",
+              "_expiration"
+            ],
+            2
+          ]
+        ],
+        [
+          "encode",
+          [
+            [
+              "_expiration",
+              "a",
+              "b"
+            ],
+            "",
+            "&"
+          ]
+        ],
+        [
+          "sort",
+          [
+            [
+              "b",
+              "a",
+              "_expiration",
+              "_hash"
+            ],
+            2
+          ]
+        ],
+        [
+          "encode",
+          [
+            [
+              "_expiration",
+              "_hash",
+              "a",
+              "b"
+            ],
+            "",
+            "&"
+          ]
+        ],
+        [
+          "parse",
+          "//user:pass@host:0/p?_expiration=101&_hash=ebtkn2B-kgB6Ex3YKUaC2u8ovroRC76CEK9gEfC1rSU&a=2&b=1#"
+        ],
+        [
+          "query",
+          [
+            "_expiration=101&_hash=ebtkn2B-kgB6Ex3YKUaC2u8ovroRC76CEK9gEfC1rSU&a=2&b=1",
+            false
+          ]
+        ],
+        [
+          "sort",
+          [
+            [
+              "_expiration",
+              "a",
+              "b"
+            ],
+            2
+          ]
+        ],
+        [
+          "encode",
+          [
+            [
+              "_expiration",
+              "a",
+              "b"
+            ],
+            "",
+            "&"
+          ]
+        ],
+        [
+          "clock",
+          100
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_sign",
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "mixed": {
+    "expected": {
+      "result": [
+        "//user:pass@host:0/converted?_expiration=101&_hash=EsOoXNI_3WQWk0767lgdGHxDnwoiFfvkb6hvsgNom0I&a=2&b=1#",
+        {
+          "b": "1",
+          "a": "2",
+          "_expiration": "101",
+          "_hash": "EsOoXNI_3WQWk0767lgdGHxDnwoiFfvkb6hvsgNom0I"
+        },
+        true,
+        {
+          "_expiration": "101",
+          "a": "2",
+          "b": "1"
+        }
+      ],
+      "events": [
+        [
+          "parse",
+          "//user:pass@host:0/p?b=1&a=2#"
+        ],
+        [
+          "query",
+          [
+            "b=1&a=2",
+            true
+          ]
+        ],
+        [
+          "sort",
+          [
+            [
+              "b",
+              "a",
+              "_expiration"
+            ],
+            2
+          ]
+        ],
+        [
+          "encode",
+          [
+            [
+              "_expiration",
+              "a",
+              "b"
+            ],
+            "",
+            "&"
+          ]
+        ],
+        [
+          "string",
+          null
+        ],
+        [
+          "sort",
+          [
+            [
+              "b",
+              "a",
+              "_expiration",
+              "_hash"
+            ],
+            2
+          ]
+        ],
+        [
+          "encode",
+          [
+            [
+              "_expiration",
+              "_hash",
+              "a",
+              "b"
+            ],
+            "",
+            "&"
+          ]
+        ],
+        [
+          "string",
+          null
+        ],
+        [
+          "parse",
+          "//user:pass@host:0/converted?_expiration=101&_hash=EsOoXNI_3WQWk0767lgdGHxDnwoiFfvkb6hvsgNom0I&a=2&b=1#"
+        ],
+        [
+          "query",
+          [
+            "_expiration=101&_hash=EsOoXNI_3WQWk0767lgdGHxDnwoiFfvkb6hvsgNom0I&a=2&b=1",
+            false
+          ]
+        ],
+        [
+          "sort",
+          [
+            [
+              "_expiration",
+              "a",
+              "b"
+            ],
+            2
+          ]
+        ],
+        [
+          "encode",
+          [
+            [
+              "_expiration",
+              "a",
+              "b"
+            ],
+            "",
+            "&"
+          ]
+        ],
+        [
+          "string",
+          null
+        ],
+        [
+          "clock",
+          100
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_sign",
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "query-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "parse",
+          "//user:pass@host:0/p?b=1&a=2#"
+        ],
+        [
+          "query",
+          [
+            "b=1&a=2",
+            true
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": []
+  },
+  "encode-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "parse",
+          "//user:pass@host:0/p?b=1&a=2#"
+        ],
+        [
+          "query",
+          [
+            "b=1&a=2",
+            true
+          ]
+        ],
+        [
+          "sort",
+          [
+            [
+              "b",
+              "a",
+              "_expiration"
+            ],
+            2
+          ]
+        ],
+        [
+          "encode",
+          [
+            [
+              "_expiration",
+              "a",
+              "b"
+            ],
+            "",
+            "&"
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_sign"
+    ]
+  },
+  "sort-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "parse",
+          "//user:pass@host:0/p?b=1&a=2#"
+        ],
+        [
+          "query",
+          [
+            "b=1&a=2",
+            true
+          ]
+        ],
+        [
+          "sort",
+          [
+            [
+              "b",
+              "a",
+              "_expiration"
+            ],
+            2
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_sign"
+    ]
+  },
+  "translation": {
+    "expected": {
+      "result": [
+        "/x?_expiration=101&_hash=GjlG-Y9cx4WHKJjDputfLERiYhD-T2zznEfqIS8FgoA&a=1",
+        true
+      ],
+      "events": [
+        [
+          "trim",
+          "="
+        ],
+        [
+          "translate",
+          {
+            "/": "_",
+            "+": "-"
+          }
+        ],
+        [
+          "trim",
+          "="
+        ],
+        [
+          "translate",
+          {
+            "/": "_",
+            "+": "-"
+          }
+        ],
+        [
+          "trim",
+          "="
+        ],
+        [
+          "translate",
+          {
+            "/": "_",
+            "+": "-"
+          }
+        ],
+        [
+          "clock",
+          100
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_sign",
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "trim-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "trim",
+          "="
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_sign"
+    ]
+  },
+  "translate-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "trim",
+          "="
+        ],
+        [
+          "translate",
+          {
+            "/": "_",
+            "+": "-"
+          }
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_sign"
+    ]
+  },
+  "default": {
+    "expected": {
+      "result": [
+        "/default?_expiration=102&_hash=67nuyeSZLQp4XcvREgp0dlkqUxg5NmHah__VBH7RjtI"
+      ],
+      "events": [
+        [
+          "clock",
+          100
+        ],
+        [
+          "clock",
+          102
+        ]
+      ],
+      "error": [
+        "Symfony\\Component\\HttpFoundation\\Exception\\ExpiredSignedUriException",
+        "The URI has expired.",
+        false
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_sign",
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "clock-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "clock",
+          100
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_sign"
+    ]
+  },
+  "deprecated": {
+    "expected": {
+      "result": [
+        true
+      ],
+      "events": [
+        [
+          "notice",
+          [
+            16384,
+            "Since symfony/http-foundation 8.2: Not passing an expiration to \"Symfony\\Component\\HttpFoundation\\UriSigner::sign()\" is deprecated and will be required in 9.0; pass one explicitly, or set a default via the \"$defaultExpiration\" argument of \"Symfony\\Component\\HttpFoundation\\UriSigner::__construct()\"."
+          ]
+        ]
+      ],
+      "error": null
+    },
+    "routes": []
+  },
+  "query-limit": {
+    "expected": {
+      "result": [
+        false,
+        "/?_expiration=101&_hash=J6rhnxmhN47En2KfWKY3JdNdURen5nGsgFvWs6phutk&z=2"
+      ],
+      "events": [
+        [
+          "suppressed",
+          true
+        ],
+        [
+          "notice",
+          [
+            2,
+            "parse_str(): Input variable nesting level exceeded LIMIT. To increase the limit change max_input_nesting_level in php.ini."
+          ]
+        ],
+        [
+          "suppressed",
+          false
+        ],
+        [
+          "notice",
+          [
+            2,
+            "parse_str(): Input variable nesting level exceeded LIMIT. To increase the limit change max_input_nesting_level in php.ini."
+          ]
+        ]
+      ],
+      "error": null
+    },
+    "routes": []
+  },
+  "request": {
+    "expected": {
+      "result": [
+        true
+      ],
+      "events": [
+        [
+          "authority",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "clock",
+          100
+        ],
+        [
+          "authority",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "clock",
+          100
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_request",
+      "symfony_rust_uri_verify"
+    ]
+  },
+  "base-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "authority",
+          null
+        ],
+        [
+          "base",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_request"
+    ]
+  },
+  "path-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "authority",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "path",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_request"
+    ]
+  },
+  "authority-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_request"
+    ]
+  },
+  "zero-query": {
+    "expected": {
+      "result": [
+        false
+      ],
+      "events": [
+        [
+          "authority",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "parse",
+          "https://host/base/p"
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_request"
+    ]
+  },
+  "string-query": {
+    "expected": {
+      "result": [
+        false
+      ],
+      "events": [
+        [
+          "string",
+          null
+        ],
+        [
+          "authority",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "parse",
+          "https://host/base/p?0"
+        ],
+        [
+          "query",
+          [
+            "0",
+            false
+          ]
+        ]
+      ],
+      "error": null
+    },
+    "routes": []
+  },
+  "fresh": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "set",
+          "secrets"
+        ],
+        [
+          "read",
+          [
+            "secrets",
+            1
+          ]
+        ],
+        [
+          "read",
+          [
+            "secrets",
+            2
+          ]
+        ]
+      ],
+      "error": [
+        "InvalidArgumentException",
+        "A non-empty secret is required.",
+        false
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_secrets"
+    ]
+  },
+  "empty": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "set",
+          "secrets"
+        ],
+        [
+          "read",
+          [
+            "secrets",
+            1
+          ]
+        ]
+      ],
+      "error": [
+        "InvalidArgumentException",
+        "A non-empty secret is required.",
+        false
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_secrets"
+    ]
+  },
+  "read-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "set",
+          "secrets"
+        ],
+        [
+          "read",
+          [
+            "secrets",
+            1
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URI operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_uri_secrets"
+    ]
+  },
+  "recovery": {
+    "expected": {
+      "result": [
+        "https://host/base/p?_expiration=102&_hash=8_0ahoT_l34e7Kju-36JvY1ZJI5IeITDWQS1dNbT2Pk&a=1&b=2",
+        true,
+        true,
+        true
+      ],
+      "events": [
+        [
+          "clock",
+          100
+        ],
+        [
+          "clock",
+          100
+        ],
+        [
+          "clock",
+          100
+        ],
+        [
+          "clock",
+          100
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_uri_sign",
+      "symfony_rust_uri_verify"
+    ]
+  }
+}

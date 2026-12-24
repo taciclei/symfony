@@ -26,6 +26,18 @@ class AcceptHeaderItem
         private string $value,
         array $attributes = [],
     ) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            /** @var string|null $name */
+            $name = null;
+            try {
+                symfony_rust_accept_item_init($attributes, [&$name, &$value], function () use (&$name, &$value) { return $this->setAttribute($name, $value); });
+            } finally {
+                $name = $value = null;
+            }
+
+            return;
+        }
+
         foreach ($attributes as $name => $value) {
             $this->setAttribute($name, $value);
         }
@@ -36,6 +48,22 @@ class AcceptHeaderItem
      */
     public static function fromString(?string $itemValue): self
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            $parts = $attributes = [];
+            $part = null;
+            try {
+                return symfony_rust_accept_item_parse([
+                    'split' => static function () use ($itemValue, &$parts): void { $parts = HeaderUtils::split($itemValue ?? '', ';='); },
+                    'shift' => static function () use (&$parts, &$part): void { $part = array_shift($parts); },
+                    'combine' => static function () use (&$parts, &$attributes): void { $attributes = HeaderUtils::combine($parts); },
+                    'create' => static function () use (&$part, &$attributes) { return new self($part[0] ?? '', $attributes); },
+                ]);
+            } finally {
+                $parts = $attributes = [];
+                $part = null;
+            }
+        }
+
         $parts = HeaderUtils::split($itemValue ?? '', ';=');
 
         $part = array_shift($parts);
@@ -49,6 +77,15 @@ class AcceptHeaderItem
      */
     public function __toString(): string
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_accept_item_render([
+                'value' => fn () => $this->value,
+                'quality' => fn () => $this->quality,
+                'attributes' => fn () => $this->attributes,
+                'format' => fn () => HeaderUtils::toString($this->attributes, ';'),
+            ]);
+        }
+
         $string = $this->value.($this->quality < 1 ? ';q='.$this->quality : '');
         if ($this->attributes) {
             $string .= '; '.HeaderUtils::toString($this->attributes, ';');
@@ -148,6 +185,15 @@ class AcceptHeaderItem
      */
     public function setAttribute(string $name, string $value): static
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            symfony_rust_accept_item_attribute($name, [
+                'quality' => fn () => $this->quality = (float) $value,
+                'attribute' => fn () => $this->attributes[$name] = $value,
+            ]);
+
+            return $this;
+        }
+
         if ('q' === $name) {
             $this->quality = (float) $value;
         } else {

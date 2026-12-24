@@ -14,6 +14,10 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 
+use function array_key_last as lastKey;
+use function symfony_rust_missing_alias as missingAlias;
+use function symfony_rust_missing_dependencies as missingDependencies;
+
 /**
  * Removes the definitions tagged with "container.remove_if_missing" whose conditions are not met.
  *
@@ -32,36 +36,77 @@ class RemoveMissingDependenciesPass implements CompilerPassInterface
 
     public function process(ContainerBuilder $container): void
     {
-        if (!$tagged = $container->findTaggedServiceIds(self::TAG_NAME)) {
-            return;
+        if ($tagged = $container->findTaggedServiceIds(self::TAG_NAME)) {
+            $this->processTagged($container, $tagged);
         }
+    }
 
+    private function processTagged(ContainerBuilder $container, array $tagged): void
+    {
+        static $enabled;
+        $native = ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_missing_dependencies')) && ContainerBuilder::class === $container::class;
+        $step = null;
         foreach ($tagged as $id => $tags) {
             foreach ($tags as $tag) {
+                // Let PHP bind the namespaced validation functions on the first tag.
                 $this->validate($id, $tag);
+                if ($native) {
+                    $native = false;
+                    if (null !== $step = missingDependencies($container, $tagged, -1)) {
+                        break 2;
+                    }
+                }
             }
         }
 
+        // PHP handles each possible callback before Rust reads the next row.
+        // The first failing tag determines the diagnostic for that service.
         do {
             $removed = false;
-
-            foreach ($tagged as $id => $tags) {
-                if (!$container->hasDefinition($id)) {
-                    continue;
+            $offset = 0;
+            while (\is_array($step)) {
+                [$offset, $id, $failed] = $step;
+                if (null !== ($failed ??= $this->missingTag($container, $tagged[$id]))) {
+                    $this->remove($container, $id, $this->reason($failed));
+                    $removed = true;
                 }
+                $step = missingDependencies($container, $tagged, $offset);
+            }
 
-                foreach ($tags as $tag) {
-                    if ($this->holds($container, $tag)) {
+            if (true !== $step) {
+                // Finish the current sweep if a callback changed the builder layout.
+                $pending = $offset ? \array_slice($tagged, $offset, null, true) : $tagged;
+                foreach ($pending as $id => $tags) {
+                    if (!$container->hasDefinition($id)) {
                         continue;
                     }
 
-                    $this->remove($container, $id, $this->reason($tag));
-                    $removed = true;
+                    foreach ($tags as $tag) {
+                        if ($this->holds($container, $tag)) {
+                            continue;
+                        }
 
-                    break;
+                        $this->remove($container, $id, $this->reason($tag));
+                        $removed = true;
+
+                        break;
+                    }
                 }
+            } elseif ($removed) {
+                $step = missingDependencies($container, $tagged, 0);
             }
         } while ($removed);
+    }
+
+    private function missingTag(ContainerBuilder $container, array $tags): ?array
+    {
+        foreach ($tags as $tag) {
+            if (!$this->holds($container, $tag)) {
+                return $tag;
+            }
+        }
+
+        return null;
     }
 
     private function validate(string $id, array $tag): void
@@ -150,11 +195,32 @@ class RemoveMissingDependenciesPass implements CompilerPassInterface
         $container->removeDefinition($id);
         $container->log($this, \sprintf('Removed service "%s"; reason: %s.', $id, $reason));
 
-        foreach ($container->getAliases() as $alias => $target) {
-            if ($id === (string) $target) {
-                $this->remove($container, $alias, \sprintf('it aliases "%s"', $id));
+        $aliases = $container->getAliases();
+        static $enabled;
+        if ($aliases && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_missing_alias'))
+            && null !== $step = missingAlias($aliases, $id, 0)
+        ) {
+            while (\is_array($step)) {
+                [$next, $alias] = $step;
+                if (!isset($step[2]) || $id === (string) $aliases[$alias]) {
+                    $this->remove($container, $alias, \sprintf('it aliases "%s"', $id));
+                }
+                if (!$next) {
+                    break;
+                }
+                $step = missingAlias($aliases, $id, $next);
+            }
+
+            // Like foreach, keep the final target alive through removeAlias().
+            $target = $aliases[lastKey($aliases)];
+        } else {
+            foreach ($aliases as $alias => $target) {
+                if ($id === (string) $target) {
+                    $this->remove($container, $alias, \sprintf('it aliases "%s"', $id));
+                }
             }
         }
+        unset($aliases);
 
         $container->removeAlias($id);
     }

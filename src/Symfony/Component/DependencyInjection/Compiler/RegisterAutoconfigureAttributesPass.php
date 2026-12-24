@@ -18,6 +18,8 @@ use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\AutoconfigureFailedException;
 use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
 
+use function symfony_rust_attribute_registration as acceptsAttributeRegistration;
+
 /**
  * Reads #[Autoconfigure] attributes on definitions that are autoconfigured
  * and don't have the "container.ignore_attributes" tag.
@@ -39,6 +41,10 @@ final class RegisterAutoconfigureAttributesPass implements CompilerPassInterface
 
     public function accept(Definition $definition): bool
     {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $accepted = acceptsAttributeRegistration($definition)) {
+            return $accepted;
+        }
+
         return $definition->isAutoconfigured() && !$definition->hasTag('container.ignore_attributes');
     }
 

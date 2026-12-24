@@ -1,0 +1,601 @@
+mode,case,round,pinned_php_ns,extension_ns
+ordinary,empty,1,168.8325,30.89084
+ordinary,empty,2,165.80916,31.03918
+ordinary,empty,3,161.81584,29.3475
+ordinary,empty,4,168.27668,31.1175
+ordinary,empty,5,162.48916,31.29832
+ordinary,empty,6,163.52,31.43166
+ordinary,empty,7,165.2075,29.91918
+ordinary,empty,8,166.82832,29.65918
+ordinary,empty,9,163.48916,30.12166
+ordinary,empty,10,165.94834,30.91916
+ordinary,empty,11,168.01332,29.94832
+ordinary,empty,12,164.70666,30.93668
+ordinary,empty,13,169.1275,30.00166
+ordinary,empty,14,162.4075,31.12918
+ordinary,empty,15,166.8475,31.435
+ordinary,own,1,60.90916,34.07832
+ordinary,own,2,59.865,33.91582
+ordinary,own,3,59.31,33.03834
+ordinary,own,4,61.17082,34.46166
+ordinary,own,5,61.74416,34.125
+ordinary,own,6,62.26334,34.0125
+ordinary,own,7,58.9725,32.82916
+ordinary,own,8,60.33584,32.595
+ordinary,own,9,62.46834,33.15666
+ordinary,own,10,61.88166,33.89084
+ordinary,own,11,59.65918,32.87666
+ordinary,own,12,59.0425,34.33584
+ordinary,own,13,61.57416,33.84918
+ordinary,own,14,59.04832,34.27
+ordinary,own,15,62.68,33.71084
+ordinary,shared,1,36.42832,31.01668
+ordinary,shared,2,35.8375,31.46834
+ordinary,shared,3,35.31,30.32334
+ordinary,shared,4,35.42168,31.315
+ordinary,shared,5,37.35582,30.74832
+ordinary,shared,6,36.81832,31.21584
+ordinary,shared,7,36.9025,30.5275
+ordinary,shared,8,37.01416,30.2125
+ordinary,shared,9,36.30666,30.27834
+ordinary,shared,10,35.5575,32.34582
+ordinary,shared,11,35.4525,30.37832
+ordinary,shared,12,35.47666,31.96666
+ordinary,shared,13,36.965,30.13584
+ordinary,shared,14,35.21084,32.00584
+ordinary,shared,15,37.76,31.805
+ordinary,overlap,1,35.25,30.24
+ordinary,overlap,2,36.17668,30.5
+ordinary,overlap,3,35.4075,30.4075
+ordinary,overlap,4,35.25668,31.13166
+ordinary,overlap,5,36.36666,31.38168
+ordinary,overlap,6,36.63582,31.495
+ordinary,overlap,7,35.2875,30.09834
+ordinary,overlap,8,36.68082,29.79084
+ordinary,overlap,9,35.4075,30.465
+ordinary,overlap,10,35.95832,30.5975
+ordinary,overlap,11,36.14916,30.18666
+ordinary,overlap,12,35.18584,31.31668
+ordinary,overlap,13,37.03168,30.5925
+ordinary,overlap,14,36.42918,30.96334
+ordinary,overlap,15,37.51,30.88834
+ordinary,alias,1,57.11334,38.21834
+ordinary,alias,2,60.33668,40.08166
+ordinary,alias,3,58.9025,37.3075
+ordinary,alias,4,57.30334,47.46334
+ordinary,alias,5,59.23834,39.32918
+ordinary,alias,6,59.14,39.91666
+ordinary,alias,7,57.01418,39.505
+ordinary,alias,8,58.1975,40.00668
+ordinary,alias,9,58.44668,39.38416
+ordinary,alias,10,59.81334,38.52084
+ordinary,alias,11,58.45916,38.29582
+ordinary,alias,12,57.38834,39.925
+ordinary,alias,13,60.22,38.9325
+ordinary,alias,14,57.5675,40.02666
+ordinary,alias,15,59.77834,38.21666
+ordinary,self,1,59.19666,38.1875
+ordinary,self,2,63.2225,39.3625
+ordinary,self,3,59.4975,37.775
+ordinary,self,4,59.52416,39.76
+ordinary,self,5,60.79582,39.7725
+ordinary,self,6,60.82916,39.36334
+ordinary,self,7,58.26834,39.59918
+ordinary,self,8,59.03834,39.825
+ordinary,self,9,61.3175,40.89666
+ordinary,self,10,60.77332,39.71918
+ordinary,self,11,61.26584,40.00334
+ordinary,self,12,58.1575,40.47834
+ordinary,self,13,61.925,40.32916
+ordinary,self,14,58.4675,40.3025
+ordinary,self,15,60.9725,38.69
+ordinary,declared,1,231.88666,174.6575
+ordinary,declared,2,242.85,175.86332
+ordinary,declared,3,232.07832,170.64084
+ordinary,declared,4,232.35584,179.71
+ordinary,declared,5,234.7575,178.8975
+ordinary,declared,6,239.23666,172.86666
+ordinary,declared,7,234.14916,175.9375
+ordinary,declared,8,234.18334,172.01082
+ordinary,declared,9,239.08918,178.69168
+ordinary,declared,10,234.83582,178.06418
+ordinary,declared,11,241.56916,173.33834
+ordinary,declared,12,239.16416,177.36416
+ordinary,declared,13,240.00834,176.905
+ordinary,declared,14,232.84584,182.81
+ordinary,declared,15,244.7225,178.93334
+ordinary,lazy,1,240.51916,182.28668
+ordinary,lazy,2,241.01668,177.75
+ordinary,lazy,3,237.015,179.2325
+ordinary,lazy,4,235.9625,184.70582
+ordinary,lazy,5,242.61084,182.495
+ordinary,lazy,6,238.66334,180.7075
+ordinary,lazy,7,238.81916,184.30332
+ordinary,lazy,8,233.69,177.35416
+ordinary,lazy,9,243.60916,181.86584
+ordinary,lazy,10,240.07166,182.86666
+ordinary,lazy,11,248.49666,182.02584
+ordinary,lazy,12,235.70084,181.92666
+ordinary,lazy,13,242.49918,182.79418
+ordinary,lazy,14,233.8,186.00666
+ordinary,lazy,15,243.83416,183.13166
+ordinary,skipped,1,170.62666,38.11582
+ordinary,skipped,2,169.33332,38.86166
+ordinary,skipped,3,173.54084,39.18168
+ordinary,skipped,4,174.62834,40.74668
+ordinary,skipped,5,173.805,39.54166
+ordinary,skipped,6,173.1125,38.1725
+ordinary,skipped,7,173.58666,40.00834
+ordinary,skipped,8,168.6375,38.47084
+ordinary,skipped,9,175.62,38.77416
+ordinary,skipped,10,174.35916,40.98418
+ordinary,skipped,11,175.33918,40.01916
+ordinary,skipped,12,167.5525,39.75
+ordinary,skipped,13,171.24834,39.34666
+ordinary,skipped,14,171.10084,39.41
+ordinary,skipped,15,174.83166,37.775
+ordinary,factory,1,103.91082,71.88582
+ordinary,factory,2,104.03084,74.62084
+ordinary,factory,3,105.54416,75.27332
+ordinary,factory,4,104.23334,74.85666
+ordinary,factory,5,106.855,73.84082
+ordinary,factory,6,104.39082,73.355
+ordinary,factory,7,105.57416,74.88584
+ordinary,factory,8,101.8925,71.9175
+ordinary,factory,9,105.88084,71.41084
+ordinary,factory,10,104.88416,74.77334
+ordinary,factory,11,107.01,72.88832
+ordinary,factory,12,104.63666,74.09668
+ordinary,factory,13,103.61584,74.11918
+ordinary,factory,14,105.26416,75.31916
+ordinary,factory,15,105.75166,78.88918
+ordinary,aliased factory,1,104.15084,78.38
+ordinary,aliased factory,2,105.50334,75.41832
+ordinary,aliased factory,3,105.78666,73.9025
+ordinary,aliased factory,4,106.84168,77.6725
+ordinary,aliased factory,5,101.83834,77.47168
+ordinary,aliased factory,6,107.3375,74.27834
+ordinary,aliased factory,7,104.38,76.82168
+ordinary,aliased factory,8,104.42916,75.49082
+ordinary,aliased factory,9,105.93666,76.265
+ordinary,aliased factory,10,105.87584,77.48918
+ordinary,aliased factory,11,108.30416,77.72
+ordinary,aliased factory,12,106.93666,77.04584
+ordinary,aliased factory,13,106.29666,74.85332
+ordinary,aliased factory,14,107.68084,79.06334
+ordinary,aliased factory,15,105.6075,83.36
+ordinary,missing,1,174.095,41.02834
+ordinary,missing,2,171.64418,40.53166
+ordinary,missing,3,170.68084,38.98584
+ordinary,missing,4,173.92,40.76418
+ordinary,missing,5,174.83166,38.97
+ordinary,missing,6,174.7825,39.1925
+ordinary,missing,7,175.12916,40.95334
+ordinary,missing,8,169.7475,41.23668
+ordinary,missing,9,174.0675,41.31584
+ordinary,missing,10,170.285,41.75334
+ordinary,missing,11,173.30916,40.76
+ordinary,missing,12,174.39918,39.68916
+ordinary,missing,13,171.45666,40.05418
+ordinary,missing,14,173.3575,40.64166
+ordinary,missing,15,169.855,39.4025
+ordinary,unknown,1,173.63916,39.0175
+ordinary,unknown,2,166.00668,40.185
+ordinary,unknown,3,171.8375,37.85834
+ordinary,unknown,4,174.41418,39.05
+ordinary,unknown,5,167.98666,37.9325
+ordinary,unknown,6,167.18834,38.6475
+ordinary,unknown,7,174.1775,37.27168
+ordinary,unknown,8,172.37,39.01834
+ordinary,unknown,9,173.4375,38.81084
+ordinary,unknown,10,167.56084,39.0025
+ordinary,unknown,11,169.43166,39.23582
+ordinary,unknown,12,172.82584,38.0775
+ordinary,unknown,13,173.48668,39.02084
+ordinary,unknown,14,172.47168,38.79832
+ordinary,unknown,15,170.43334,37.69416
+ordinary,numeric,1,58.65916,39.05916
+ordinary,numeric,2,56.74166,39.41916
+ordinary,numeric,3,58.17416,38.97834
+ordinary,numeric,4,55.65084,40.5875
+ordinary,numeric,5,56.48834,40.30168
+ordinary,numeric,6,58.65334,40.54334
+ordinary,numeric,7,59.65584,39.38916
+ordinary,numeric,8,57.43418,40.04084
+ordinary,numeric,9,58.93166,40.1425
+ordinary,numeric,10,56.76668,40.1275
+ordinary,numeric,11,58.58832,42.61332
+ordinary,numeric,12,58.60084,39.1725
+ordinary,numeric,13,58.20084,40.16584
+ordinary,numeric,14,56.65334,40.9825
+ordinary,numeric,15,57.8225,39.77584
+ordinary,binary,1,37.6525,31.1525
+ordinary,binary,2,35.53,30.44168
+ordinary,binary,3,35.11832,31.15168
+ordinary,binary,4,35.35,31.43332
+ordinary,binary,5,35.10666,31.44666
+ordinary,binary,6,36.64332,30.58666
+ordinary,binary,7,37.26084,31.4775
+ordinary,binary,8,35.855,31.51168
+ordinary,binary,9,36.2225,31.34668
+ordinary,binary,10,35.60082,31.37084
+ordinary,binary,11,36.92168,30.49918
+ordinary,binary,12,36.94416,30.39832
+ordinary,binary,13,35.76166,31.34584
+ordinary,binary,14,35.78082,31.14
+ordinary,binary,15,35.23,31.03
+ordinary,null,1,173.08918,37.13834
+ordinary,null,2,166.80332,36.68666
+ordinary,null,3,167.49166,37.1325
+ordinary,null,4,171.71582,37.58166
+ordinary,null,5,174.4075,37.01668
+ordinary,null,6,171.67416,36.2475
+ordinary,null,7,173.9,37.43416
+ordinary,null,8,168.08166,36.98
+ordinary,null,9,170.85832,36.86418
+ordinary,null,10,172.93666,37.14332
+ordinary,null,11,171.02166,36.08584
+ordinary,null,12,168.57416,35.85
+ordinary,null,13,170.81916,36.87666
+ordinary,null,14,170.00584,37.57666
+ordinary,null,15,168.19666,37.63582
+ordinary,default alias,1,59.97082,37.01166
+ordinary,default alias,2,57.09416,36.07834
+ordinary,default alias,3,58.31584,36.635
+ordinary,default alias,4,58.185,36.33332
+ordinary,default alias,5,60.91666,35.04834
+ordinary,default alias,6,60.51084,35.28834
+ordinary,default alias,7,60.58,35.41834
+ordinary,default alias,8,57.37082,37.52582
+ordinary,default alias,9,59.73418,36.35334
+ordinary,default alias,10,57.7675,36.9625
+ordinary,default alias,11,57.74334,34.66668
+ordinary,default alias,12,57.92666,35.88916
+ordinary,default alias,13,59.53166,36.58918
+ordinary,default alias,14,60.03334,36.7125
+ordinary,default alias,15,57.97334,36.405
+ordinary,default shared,1,37.06584,28.63082
+ordinary,default shared,2,36.195,29.2375
+ordinary,default shared,3,35.06916,29.14
+ordinary,default shared,4,35.45332,29.545
+ordinary,default shared,5,35.48418,28.45668
+ordinary,default shared,6,35.29416,28.60084
+ordinary,default shared,7,38.81918,28.715
+ordinary,default shared,8,35.43666,30.4375
+ordinary,default shared,9,35.55082,29.52582
+ordinary,default shared,10,36.18166,29.18168
+ordinary,default shared,11,35.36082,28.32584
+ordinary,default shared,12,37.17168,28.97166
+ordinary,default shared,13,36.725,28.52584
+ordinary,default shared,14,36.32168,29.29416
+ordinary,default shared,15,35.67334,29.025
+ordinary,default own,1,60.05582,32.19416
+ordinary,default own,2,59.08832,31.47334
+ordinary,default own,3,58.15668,32.14166
+ordinary,default own,4,61.13,32.3075
+ordinary,default own,5,59.21834,31.40084
+ordinary,default own,6,59.62666,31.7725
+ordinary,default own,7,62.8375,31.04918
+ordinary,default own,8,59.555,32.33084
+ordinary,default own,9,59.98334,32.79082
+ordinary,default own,10,58.77168,32.55918
+ordinary,default own,11,59.875,30.61334
+ordinary,default own,12,61.69582,32.01334
+ordinary,default own,13,61.20916,31.59168
+ordinary,default own,14,61.08418,31.2025
+ordinary,default own,15,59.99416,30.89084
+ordinary,default declared,1,234.92584,171.82918
+ordinary,default declared,2,233.5125,171.03666
+ordinary,default declared,3,228.63084,167.22916
+ordinary,default declared,4,231.925,172.39916
+ordinary,default declared,5,237.87334,174.62334
+ordinary,default declared,6,233.69,173.21668
+ordinary,default declared,7,238.33832,172.5725
+ordinary,default declared,8,233.75834,173.785
+ordinary,default declared,9,232.27,174.46832
+ordinary,default declared,10,237.20916,172.10168
+ordinary,default declared,11,235.2625,172.90332
+ordinary,default declared,12,236.72666,173.73582
+ordinary,default declared,13,233.83834,169.62918
+ordinary,default declared,14,234.24582,171.67168
+ordinary,default declared,15,238.1125,178.00916
+preload,empty,1,163.145,266.825
+preload,empty,2,162.82666,265.9825
+preload,empty,3,162.71416,261.55584
+preload,empty,4,164.15166,263.3475
+preload,empty,5,163.75166,265.53666
+preload,empty,6,163.58084,261.68166
+preload,empty,7,165.275,274.565
+preload,empty,8,164.15666,268.37416
+preload,empty,9,163.7375,271.265
+preload,empty,10,162.5325,272.22166
+preload,empty,11,159.08666,259.81166
+preload,empty,12,161.86166,261.97916
+preload,empty,13,164.62416,262.56916
+preload,empty,14,161.23,266.51084
+preload,empty,15,164.30334,273.04084
+preload,own,1,59.66668,154.55918
+preload,own,2,60.46834,151.54832
+preload,own,3,59.22668,154.355
+preload,own,4,60.9425,152.45582
+preload,own,5,60.95,152.73416
+preload,own,6,60.9375,148.665
+preload,own,7,63.2425,154.3625
+preload,own,8,58.6825,148.06
+preload,own,9,62.19916,154.23834
+preload,own,10,61.63166,155.97668
+preload,own,11,60.40832,150.52082
+preload,own,12,60.63666,148.32168
+preload,own,13,61.42668,156.02666
+preload,own,14,59.775,147.03416
+preload,own,15,61.78418,153.16666
+preload,shared,1,35.1475,63.43
+preload,shared,2,36.71666,61.81916
+preload,shared,3,36.7875,63.91666
+preload,shared,4,36.90666,63.42832
+preload,shared,5,37.89334,63.805
+preload,shared,6,36.27584,63.91666
+preload,shared,7,36.7925,63.77168
+preload,shared,8,36.08832,62.21666
+preload,shared,9,36.52416,63.81416
+preload,shared,10,37.46916,64.3975
+preload,shared,11,36.75166,61.67084
+preload,shared,12,36.1225,63.17082
+preload,shared,13,36.41834,65.515
+preload,shared,14,36.03584,64.76168
+preload,shared,15,35.79584,63.6175
+preload,overlap,1,35.8575,63.65082
+preload,overlap,2,36.11334,64.30418
+preload,overlap,3,36.33668,64.82834
+preload,overlap,4,35.54166,64.66918
+preload,overlap,5,37.57,63.61166
+preload,overlap,6,35.28916,64.4675
+preload,overlap,7,38.56584,65.82666
+preload,overlap,8,36.78916,64.03832
+preload,overlap,9,36.31832,64.38332
+preload,overlap,10,36.12666,69.76584
+preload,overlap,11,37.7775,62.63666
+preload,overlap,12,35.92834,62.21166
+preload,overlap,13,36.65834,63.88334
+preload,overlap,14,36.98832,63.97416
+preload,overlap,15,35.74666,64.46334
+preload,alias,1,59.71418,138.43582
+preload,alias,2,56.81332,141.43668
+preload,alias,3,59.63584,140.4175
+preload,alias,4,56.79916,140.64584
+preload,alias,5,60.20168,141.92084
+preload,alias,6,57.52084,136.44918
+preload,alias,7,59.34834,143.99416
+preload,alias,8,57.10166,138.28834
+preload,alias,9,57.99332,136.14666
+preload,alias,10,56.9175,143.555
+preload,alias,11,59.8025,137.6525
+preload,alias,12,57.13416,138.09834
+preload,alias,13,60.6525,140.8525
+preload,alias,14,59.79332,139.48668
+preload,alias,15,59.84916,137.6675
+preload,self,1,60.53668,146.11666
+preload,self,2,58.1025,146.2425
+preload,self,3,60.75584,145.71666
+preload,self,4,58.32,147.94668
+preload,self,5,60.81084,143.72166
+preload,self,6,58.62666,142.16416
+preload,self,7,59.7675,147.3475
+preload,self,8,57.66916,142.61084
+preload,self,9,58.51582,147.01168
+preload,self,10,59.0525,151.45334
+preload,self,11,59.7625,142.7825
+preload,self,12,59.7725,143.26834
+preload,self,13,60.66834,144.995
+preload,self,14,59.42334,141.84582
+preload,self,15,62.18168,143.64082
+preload,declared,1,241.72918,314.55
+preload,declared,2,235.67584,314.25416
+preload,declared,3,233.53082,313.37834
+preload,declared,4,236.755,318.365
+preload,declared,5,240.43668,314.18418
+preload,declared,6,232.77834,317.70416
+preload,declared,7,236.61166,328.96
+preload,declared,8,229.84916,315.51666
+preload,declared,9,235.6575,318.0325
+preload,declared,10,232.9575,315.52832
+preload,declared,11,233.79584,312.40082
+preload,declared,12,233.53416,313.27668
+preload,declared,13,242.17584,315.72668
+preload,declared,14,233.3125,317.78916
+preload,declared,15,240.5775,317.83916
+preload,lazy,1,242.62,320.38916
+preload,lazy,2,237.89834,320.17334
+preload,lazy,3,242.93584,319.73084
+preload,lazy,4,242.24166,321.785
+preload,lazy,5,244.07834,325.1475
+preload,lazy,6,233.97834,319.74334
+preload,lazy,7,234.82,332.365
+preload,lazy,8,234.6275,318.52416
+preload,lazy,9,237.94916,322.6025
+preload,lazy,10,240.18334,325.36582
+preload,lazy,11,234.67332,312.68834
+preload,lazy,12,239.865,313.21334
+preload,lazy,13,242.02834,317.56084
+preload,lazy,14,234.96668,317.57166
+preload,lazy,15,240.82166,325.71084
+preload,skipped,1,175.11,262.40416
+preload,skipped,2,169.2775,264.34834
+preload,skipped,3,174.47834,265.2125
+preload,skipped,4,167.3175,263.28334
+preload,skipped,5,174.1675,263.21916
+preload,skipped,6,173.4075,267.25666
+preload,skipped,7,168.93666,264.76
+preload,skipped,8,167.71668,268.7375
+preload,skipped,9,170.20584,261.18334
+preload,skipped,10,166.37582,262.51334
+preload,skipped,11,170.49166,258.57166
+preload,skipped,12,170.84334,265.0025
+preload,skipped,13,173.94084,263.09666
+preload,skipped,14,169.27082,260.74582
+preload,skipped,15,175.785,267.6575
+preload,factory,1,105.21416,219.57084
+preload,factory,2,105.035,217.57666
+preload,factory,3,104.29666,216.24584
+preload,factory,4,103.34916,222.24084
+preload,factory,5,103.93918,215.41582
+preload,factory,6,105.07082,216.63334
+preload,factory,7,101.54,213.87918
+preload,factory,8,103.8,221.28916
+preload,factory,9,104.00834,213.85666
+preload,factory,10,104.87416,215.795
+preload,factory,11,106.31166,210.70666
+preload,factory,12,100.945,216.65334
+preload,factory,13,109.32668,214.45334
+preload,factory,14,102.9975,219.81918
+preload,factory,15,106.24666,216.8675
+preload,aliased factory,1,105.20416,215.945
+preload,aliased factory,2,103.13834,219.74334
+preload,aliased factory,3,107.0525,221.74834
+preload,aliased factory,4,106.79,217.06334
+preload,aliased factory,5,103.46834,222.495
+preload,aliased factory,6,107.53668,218.72918
+preload,aliased factory,7,105.68166,216.16834
+preload,aliased factory,8,102.75416,226.4825
+preload,aliased factory,9,102,224.25832
+preload,aliased factory,10,107.30166,216.7675
+preload,aliased factory,11,103.3775,212.97334
+preload,aliased factory,12,104.62334,217.41332
+preload,aliased factory,13,105.70584,217.88
+preload,aliased factory,14,104.38166,221.06582
+preload,aliased factory,15,108.645,218.78416
+preload,missing,1,168.86084,264.27584
+preload,missing,2,168.00668,269.465
+preload,missing,3,175.36584,262.88582
+preload,missing,4,170.39084,264.07668
+preload,missing,5,170.43334,268.83666
+preload,missing,6,172.7075,270.87082
+preload,missing,7,168.69584,273.9475
+preload,missing,8,169.9725,275.7175
+preload,missing,9,168.91416,264.13334
+preload,missing,10,170.98418,261.11332
+preload,missing,11,166.41666,259.715
+preload,missing,12,168.61418,266.9275
+preload,missing,13,167.5175,271.52082
+preload,missing,14,171.99332,270.59082
+preload,missing,15,174.5575,263.76416
+preload,unknown,1,169.6275,262.25666
+preload,unknown,2,167.87166,262.03668
+preload,unknown,3,170.06084,268.09584
+preload,unknown,4,167.79916,263.15166
+preload,unknown,5,167.85168,268.02416
+preload,unknown,6,162.5675,271.3275
+preload,unknown,7,163.94584,268.83332
+preload,unknown,8,165.72584,262.98084
+preload,unknown,9,164.3425,259.4725
+preload,unknown,10,170.82584,263.265
+preload,unknown,11,165.675,257.4675
+preload,unknown,12,165.78334,262.61168
+preload,unknown,13,167.66584,392.34916
+preload,unknown,14,169.16418,269.28332
+preload,unknown,15,169.825,262.5875
+preload,numeric,1,55.8525,136.94
+preload,numeric,2,56.78334,141.185
+preload,numeric,3,58.14,141.44334
+preload,numeric,4,55.5875,141.17916
+preload,numeric,5,58.35916,144.56
+preload,numeric,6,56.56166,140.40834
+preload,numeric,7,57.95,139.88332
+preload,numeric,8,55.36582,140.49918
+preload,numeric,9,55.19668,141.26832
+preload,numeric,10,58.36666,137.035
+preload,numeric,11,59.60416,136.38084
+preload,numeric,12,58.425,141.61918
+preload,numeric,13,56.8875,284.005
+preload,numeric,14,56.97916,138.33584
+preload,numeric,15,59.6325,138.895
+preload,binary,1,35.19668,61.74334
+preload,binary,2,37.49,62.35334
+preload,binary,3,35.65584,62.785
+preload,binary,4,35.14,69.705
+preload,binary,5,37.19916,62.92916
+preload,binary,6,37.6575,62.92334
+preload,binary,7,36.93416,63.73334
+preload,binary,8,36.8275,62.21666
+preload,binary,9,35.91834,62.2325
+preload,binary,10,36.95584,63.04084
+preload,binary,11,36.86418,61.32584
+preload,binary,12,36.62334,64.75416
+preload,binary,13,35.45082,208.13
+preload,binary,14,37.17916,63.15666
+preload,binary,15,38.115,61.06084
+preload,null,1,165.79668,264.86
+preload,null,2,170.8775,263.49168
+preload,null,3,165.32334,264.4275
+preload,null,4,166.30418,266.06332
+preload,null,5,169.9425,259.42168
+preload,null,6,169.97832,265.11584
+preload,null,7,167.51084,274.40332
+preload,null,8,168.57166,267.465
+preload,null,9,167.66418,259.675
+preload,null,10,172.78,262.03582
+preload,null,11,166.75084,258.67166
+preload,null,12,170.36168,261.20668
+preload,null,13,167,420.22582
+preload,null,14,165.36416,261.75082
+preload,null,15,173.60168,257.55332
+preload,default alias,1,57.7225,142.21334
+preload,default alias,2,57.44668,137.77918
+preload,default alias,3,58.09832,140.995
+preload,default alias,4,58.77418,138.05918
+preload,default alias,5,58.595,139.98666
+preload,default alias,6,59.76334,141.6675
+preload,default alias,7,59.22084,140.80418
+preload,default alias,8,59.49582,140.15168
+preload,default alias,9,60.31916,141.65582
+preload,default alias,10,59.6825,138.88084
+preload,default alias,11,57.2125,134.88
+preload,default alias,12,60.34666,138.29166
+preload,default alias,13,58.045,142.49334
+preload,default alias,14,59.7275,140.2375
+preload,default alias,15,60.26834,136.60418
+preload,default shared,1,37.495,64.88584
+preload,default shared,2,35.7375,64.64666
+preload,default shared,3,37.04332,63.94334
+preload,default shared,4,36.86166,62.5525
+preload,default shared,5,36.94166,64.45666
+preload,default shared,6,36.65416,64.3925
+preload,default shared,7,35.81666,64.45166
+preload,default shared,8,36.59418,64.91834
+preload,default shared,9,35.36416,64.96582
+preload,default shared,10,37.34166,61.80084
+preload,default shared,11,35.61668,61.8225
+preload,default shared,12,36.27834,61.8925
+preload,default shared,13,35.61334,63.99416
+preload,default shared,14,36.8975,62.18668
+preload,default shared,15,37.14334,61.07666
+preload,default own,1,60.3375,153.65
+preload,default own,2,58.98668,153.66582
+preload,default own,3,58.6,147.95332
+preload,default own,4,60.34166,148.9725
+preload,default own,5,60.55082,148.3075
+preload,default own,6,59.55,153.87834
+preload,default own,7,61.51084,148.41416
+preload,default own,8,62.08416,147.28166
+preload,default own,9,59.22584,151.37918
+preload,default own,10,61.18832,149.2175
+preload,default own,11,59.40334,149.26166
+preload,default own,12,59.79832,150.655
+preload,default own,13,59.2525,152.54418
+preload,default own,14,61.58084,150.55416
+preload,default own,15,62.59084,146.74418
+preload,default declared,1,235.95916,320.4825
+preload,default declared,2,236.5825,321.555
+preload,default declared,3,231.87,307.17668
+preload,default declared,4,237.02332,317.79416
+preload,default declared,5,236.345,313.22166
+preload,default declared,6,236.12334,322.9975
+preload,default declared,7,237.535,325.75582
+preload,default declared,8,243.47582,317.41584
+preload,default declared,9,235.68166,313.03916
+preload,default declared,10,231.08666,316.34582
+preload,default declared,11,237.9825,310.1375
+preload,default declared,12,238.78834,310.02
+preload,default declared,13,231.53918,320.61834
+preload,default declared,14,233.7425,315.62334
+preload,default declared,15,240.14166,307.44834

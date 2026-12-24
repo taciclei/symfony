@@ -1,0 +1,650 @@
+{
+  "query-hook": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "events": [
+        [
+          {
+            "bytes": "7175657279"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "64696666"
+          },
+          [
+            [
+              {
+                "bytes": "6b6579"
+              }
+            ],
+            [
+              {
+                "bytes": "6b6579"
+              }
+            ]
+          ]
+        ]
+      ],
+      "warnings": [],
+      "observations": {
+        "reference": false,
+        "parameters": [
+          {
+            "bytes": "6b6579"
+          }
+        ]
+      }
+    },
+    "routes": [
+      "query"
+    ]
+  },
+  "query-hook-reference": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "events": [
+        [
+          {
+            "bytes": "7175657279"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "64696666"
+          },
+          [
+            [
+              {
+                "bytes": "6b6579"
+              }
+            ],
+            [
+              {
+                "bytes": "6b6579"
+              }
+            ]
+          ]
+        ]
+      ],
+      "warnings": [
+        [
+          8,
+          {
+            "bytes": "4f6e6c79207661726961626c65732073686f756c6420626520706173736564206279207265666572656e6365"
+          }
+        ]
+      ],
+      "observations": {
+        "reference": false,
+        "parameters": [
+          {
+            "bytes": "6b6579"
+          },
+          {
+            "bytes": "686f6f6b"
+          },
+          {
+            "bytes": "72657461696e6564"
+          }
+        ]
+      }
+    },
+    "routes": [
+      "query"
+    ]
+  },
+  "query-hook-error": {
+    "expected": {
+      "result": null,
+      "error": [
+        {
+          "bytes": "4c6f676963457863657074696f6e"
+        },
+        {
+          "bytes": "6d6174636865722063616c6c6261636b206661696c6564"
+        },
+        true
+      ],
+      "events": [
+        [
+          {
+            "bytes": "7175657279"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "64696666"
+          },
+          [
+            [
+              {
+                "bytes": "6b6579"
+              }
+            ],
+            [
+              {
+                "bytes": "6b6579"
+              }
+            ]
+          ]
+        ]
+      ],
+      "warnings": [],
+      "observations": []
+    },
+    "routes": [
+      "query"
+    ]
+  },
+  "query-hook-object": {
+    "expected": {
+      "result": false,
+      "error": null,
+      "events": [
+        [
+          {
+            "bytes": "7175657279"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "64696666"
+          },
+          [
+            [
+              {
+                "bytes": "6b6579"
+              }
+            ],
+            [
+              {
+                "bytes": "6b6579"
+              }
+            ]
+          ]
+        ],
+        [
+          {
+            "bytes": "726573756c742072656c6561736564"
+          },
+          null
+        ]
+      ],
+      "warnings": [],
+      "observations": {
+        "reference": false,
+        "parameters": [
+          {
+            "bytes": "6b6579"
+          }
+        ]
+      }
+    },
+    "routes": [
+      "query"
+    ]
+  },
+  "query-late": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "events": [
+        [
+          {
+            "bytes": "7175657279"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "7175657279"
+          },
+          null
+        ]
+      ],
+      "warnings": [],
+      "observations": {
+        "warm": true,
+        "reference": false,
+        "parameters": [
+          {
+            "bytes": "6b6579"
+          }
+        ]
+      }
+    },
+    "routes": [
+      "query"
+    ]
+  },
+  "query-value-object": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "events": [
+        [
+          {
+            "bytes": "7175657279"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "737472696e67"
+          },
+          null
+        ]
+      ],
+      "warnings": [],
+      "observations": {
+        "reference": false,
+        "parameters": [
+          {
+            "bytes": "537472696e6761626c65"
+          }
+        ]
+      }
+    },
+    "routes": [
+      "query"
+    ]
+  },
+  "query-value-array": {
+    "expected": {
+      "result": false,
+      "error": null,
+      "events": [
+        [
+          {
+            "bytes": "7175657279"
+          },
+          null
+        ]
+      ],
+      "warnings": [
+        [
+          2,
+          {
+            "bytes": "417272617920746f20737472696e6720636f6e76657273696f6e"
+          }
+        ]
+      ],
+      "observations": {
+        "reference": false,
+        "parameters": [
+          []
+        ]
+      }
+    },
+    "routes": [
+      "query"
+    ]
+  },
+  "query-ref-orphan": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "events": [
+        [
+          {
+            "bytes": "7175657279"
+          },
+          null
+        ]
+      ],
+      "warnings": [],
+      "observations": {
+        "reference": false,
+        "parameters": [
+          {
+            "bytes": "6b6579"
+          }
+        ]
+      }
+    },
+    "routes": [
+      "query"
+    ]
+  },
+  "member-reference": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "events": [
+        [
+          {
+            "bytes": "6d6574686f6473"
+          },
+          1
+        ],
+        [
+          {
+            "bytes": "6d6574686f64"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "6d6574686f6473"
+          },
+          2
+        ]
+      ],
+      "warnings": [],
+      "observations": {
+        "request": {
+          "bytes": "504f5354"
+        }
+      }
+    },
+    "routes": [
+      "member"
+    ]
+  },
+  "member-invalid": {
+    "expected": {
+      "result": null,
+      "error": [
+        {
+          "bytes": "547970654572726f72"
+        },
+        {
+          "bytes": "56616c7565206f66207479706520737472696e672072657475726e65642066726f6d2053796d666f6e795c436f6d706f6e656e745c48747470466f756e646174696f6e5c526571756573744d6174636865725c4d6574686f64526571756573744d6174636865723a3a5f5f6765742829206d75737420626520636f6d70617469626c65207769746820756e7365742070726f70657274792053796d666f6e795c436f6d706f6e656e745c48747470466f756e646174696f6e5c526571756573744d6174636865725c4d6574686f64526571756573744d6174636865723a3a246d6574686f6473206f662074797065206172726179"
+        },
+        false
+      ],
+      "events": [
+        [
+          {
+            "bytes": "6d6574686f6473"
+          },
+          1
+        ],
+        [
+          {
+            "bytes": "6d6574686f64"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "6d6574686f6473"
+          },
+          2
+        ]
+      ],
+      "warnings": [],
+      "observations": []
+    },
+    "routes": [
+      "member"
+    ]
+  },
+  "scheme-reference": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "events": [
+        [
+          {
+            "bytes": "736368656d6573"
+          },
+          1
+        ],
+        [
+          {
+            "bytes": "736368656d65"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "736368656d6573"
+          },
+          2
+        ]
+      ],
+      "warnings": [],
+      "observations": {
+        "request": {
+          "bytes": "6874747073"
+        }
+      }
+    },
+    "routes": [
+      "member"
+    ]
+  },
+  "ips-reference": {
+    "expected": {
+      "result": false,
+      "error": null,
+      "events": [
+        [
+          {
+            "bytes": "697073"
+          },
+          1
+        ],
+        [
+          {
+            "bytes": "6970"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "697073"
+          },
+          2
+        ]
+      ],
+      "warnings": [],
+      "observations": {
+        "request": {
+          "bytes": "3139322e302e322e31"
+        }
+      }
+    },
+    "routes": [
+      "ips"
+    ]
+  },
+  "chain-invalid": {
+    "expected": {
+      "result": null,
+      "error": [
+        {
+          "bytes": "4572726f72"
+        },
+        {
+          "bytes": "43616c6c20746f2061206d656d6265722066756e6374696f6e206d6174636865732829206f6e206e756c6c"
+        },
+        false
+      ],
+      "events": [
+        [
+          {
+            "bytes": "736f75726365"
+          },
+          null
+        ]
+      ],
+      "warnings": [],
+      "observations": []
+    },
+    "routes": [
+      "chain"
+    ]
+  },
+  "chain-object": {
+    "expected": {
+      "result": null,
+      "error": [
+        {
+          "bytes": "547970654572726f72"
+        },
+        {
+          "bytes": "56616c7565206f66207479706520636c61737340616e6f6e796d6f75732072657475726e65642066726f6d2053796d666f6e795c436f6d706f6e656e745c48747470466f756e646174696f6e5c436861696e526571756573744d6174636865723a3a5f5f6765742829206d75737420626520636f6d70617469626c65207769746820756e7365742070726f70657274792053796d666f6e795c436f6d706f6e656e745c48747470466f756e646174696f6e5c436861696e526571756573744d6174636865723a3a246d61746368657273206f662074797065205472617665727361626c657c6172726179"
+        },
+        false
+      ],
+      "events": [
+        [
+          {
+            "bytes": "736f75726365"
+          },
+          null
+        ]
+      ],
+      "warnings": [],
+      "observations": []
+    },
+    "routes": [
+      "chain"
+    ]
+  },
+  "chain-warning": {
+    "expected": {
+      "result": null,
+      "error": [
+        {
+          "bytes": "547970654572726f72"
+        },
+        {
+          "bytes": "56616c7565206f66207479706520696e742072657475726e65642066726f6d2053796d666f6e795c436f6d706f6e656e745c48747470466f756e646174696f6e5c436861696e526571756573744d6174636865723a3a5f5f6765742829206d75737420626520636f6d70617469626c65207769746820756e7365742070726f70657274792053796d666f6e795c436f6d706f6e656e745c48747470466f756e646174696f6e5c436861696e526571756573744d6174636865723a3a246d61746368657273206f662074797065205472617665727361626c657c6172726179"
+        },
+        false
+      ],
+      "events": [
+        [
+          {
+            "bytes": "736f75726365"
+          },
+          null
+        ]
+      ],
+      "warnings": [],
+      "observations": []
+    },
+    "routes": [
+      "chain"
+    ]
+  },
+  "chain-result-destruction": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "events": [
+        [
+          {
+            "bytes": "736f75726365"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "6d617463686573"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "726573756c742072656c6561736564"
+          },
+          null
+        ]
+      ],
+      "warnings": [],
+      "observations": []
+    },
+    "routes": [
+      "chain"
+    ]
+  },
+  "chain-result-error": {
+    "expected": {
+      "result": null,
+      "error": [
+        {
+          "bytes": "4c6f676963457863657074696f6e"
+        },
+        {
+          "bytes": "6d6174636865722063616c6c6261636b206661696c6564"
+        },
+        true
+      ],
+      "events": [
+        [
+          {
+            "bytes": "736f75726365"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "6d617463686573"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "726573756c742072656c6561736564"
+          },
+          null
+        ]
+      ],
+      "warnings": [],
+      "observations": []
+    },
+    "routes": [
+      "chain"
+    ]
+  },
+  "chain-next-error": {
+    "expected": {
+      "result": null,
+      "error": [
+        {
+          "bytes": "4c6f676963457863657074696f6e"
+        },
+        {
+          "bytes": "6d6174636865722063616c6c6261636b206661696c6564"
+        },
+        true
+      ],
+      "events": [
+        [
+          {
+            "bytes": "736f75726365"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "6d617463686573"
+          },
+          null
+        ],
+        [
+          {
+            "bytes": "67656e657261746f722072656c6561736564"
+          },
+          null
+        ]
+      ],
+      "warnings": [],
+      "observations": []
+    },
+    "routes": [
+      "chain"
+    ]
+  }
+}

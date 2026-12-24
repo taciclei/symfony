@@ -12,8 +12,11 @@
 namespace Symfony\Component\DependencyInjection\Compiler;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Reference;
+
+use function symfony_rust_private_references as privateReferences;
 
 final class AliasDeprecatedPublicServicesPass extends AbstractRecursivePass
 {
@@ -52,10 +55,57 @@ final class AliasDeprecatedPublicServicesPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
+        static $native;
+
+        if ($isRoot && \is_array($value)) {
+            $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_private_references');
+            if ($native && !$this->aliases && null !== $last = privateReferences($value, [])) {
+                if (true !== $last) {
+                    $this->currentId = $last;
+                }
+
+                return $value;
+            }
+        } elseif ($native && $value instanceof Definition && null !== $plan = privateReferences($value, $this->aliases)) {
+            if (true !== $plan) {
+                [$arguments, $properties, $methods] = $plan;
+                if ($arguments) {
+                    $value->setArguments($this->replaceReferences($value->getArguments(), $arguments));
+                }
+                if ($properties) {
+                    $value->setProperties($this->replaceReferences($value->getProperties(), $properties));
+                }
+                if ($methods) {
+                    $calls = $value->getMethodCalls();
+                    foreach ($methods as $i => $keys) {
+                        $calls[$i][1] = $this->replaceReferences($calls[$i][1], $keys);
+                    }
+                    $value->setMethodCalls($calls);
+                }
+            }
+
+            return $value;
+        }
+
         if ($value instanceof Reference && isset($this->aliases[$id = (string) $value])) {
             return new Reference($this->aliases[$id], $value->getInvalidBehavior());
         }
 
         return parent::processValue($value, $isRoot);
+    }
+
+    private function replaceReferences(array $values, array $keys): array
+    {
+        foreach ($keys as $key) {
+            if (\is_array($key)) {
+                [$offset, $children] = $key;
+                $values[$offset] = $this->replaceReferences($values[$offset], $children);
+                continue;
+            }
+            $reference = $values[$key];
+            $values[$key] = new Reference($this->aliases[(string) $reference], $reference->getInvalidBehavior());
+        }
+
+        return $values;
     }
 }

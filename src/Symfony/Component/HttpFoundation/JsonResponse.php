@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function symfony_rust_response_json_type as jsonContentType;
+
 /**
  * Response represents an HTTP response in JSON format.
  *
@@ -28,7 +30,7 @@ class JsonResponse extends Response
     protected ?string $callback = null;
 
     // Encode <, >, ', &, and " characters in the JSON, making it also safe to be embedded into HTML.
-    public const DEFAULT_ENCODING_OPTIONS = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT;
+    public const DEFAULT_ENCODING_OPTIONS = \JSON_HEX_TAG | \JSON_HEX_APOS | \JSON_HEX_AMP | \JSON_HEX_QUOT;
 
     protected int $encodingOptions = self::DEFAULT_ENCODING_OPTIONS;
 
@@ -38,6 +40,19 @@ class JsonResponse extends Response
     public function __construct(mixed $data = null, int $status = 200, array $headers = [], bool $json = false)
     {
         parent::__construct('', $status, $headers);
+
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            symfony_rust_http_json_initialize($json, [
+                'value' => static function () use (&$data) { return $data; },
+                'numeric' => static function () use (&$data) { return is_numeric($data); },
+                'invalid' => static function () use (&$data): never { throw new \TypeError(\sprintf('"%s": If $json is set to true, argument $data must be a string or object implementing __toString(), "%s" given.', self::class.'::__construct', get_debug_type($data))); },
+                'default' => static function () use (&$data): void { $data = new \ArrayObject(); },
+                'json' => function () use (&$data) { return $this->setJson($data); },
+                'data' => function () use (&$data) { return $this->setData($data); },
+            ]);
+
+            return;
+        }
 
         if ($json && !\is_string($data) && !is_numeric($data) && !$data instanceof \Stringable) {
             throw new \TypeError(\sprintf('"%s": If $json is set to true, argument $data must be a string or object implementing __toString(), "%s" given.', __METHOD__, get_debug_type($data)));
@@ -76,17 +91,22 @@ class JsonResponse extends Response
      */
     public function setCallback(?string $callback): static
     {
+        // partially taken from https://geekality.net/2011/08/03/valid-javascript-identifier/
+        // partially taken from https://github.com/willdurand/JsonpCallbackValidator
+        //      JsonpCallbackValidator is released under the MIT License. See https://github.com/willdurand/JsonpCallbackValidator/blob/v1.1.0/LICENSE for details.
+        //      (c) William Durand <william.durand1@gmail.com>
+        $pattern = '/^[$_\p{L}][$_\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Pc}\x{200C}\x{200D}]*(?:\[(?:"(?:\\\.|[^"\\\])*"|\'(?:\\\.|[^\'\\\])*\'|\d+)\])*?$/u';
+        $reserved = [
+            'break', 'do', 'instanceof', 'typeof', 'case', 'else', 'new', 'var', 'catch', 'finally', 'return', 'void', 'continue', 'for', 'switch', 'while',
+            'debugger', 'function', 'this', 'with', 'default', 'if', 'throw', 'delete', 'in', 'try', 'class', 'enum', 'extends', 'super',  'const', 'export',
+            'import', 'implements', 'let', 'private', 'public', 'yield', 'interface', 'package', 'protected', 'static', 'null', 'true', 'false',
+        ];
+
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return self::applyCallback($this, $callback, $reserved, $pattern);
+        }
+
         if (null !== $callback) {
-            // partially taken from https://geekality.net/2011/08/03/valid-javascript-identifier/
-            // partially taken from https://github.com/willdurand/JsonpCallbackValidator
-            //      JsonpCallbackValidator is released under the MIT License. See https://github.com/willdurand/JsonpCallbackValidator/blob/v1.1.0/LICENSE for details.
-            //      (c) William Durand <william.durand1@gmail.com>
-            $pattern = '/^[$_\p{L}][$_\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Pc}\x{200C}\x{200D}]*(?:\[(?:"(?:\\\.|[^"\\\])*"|\'(?:\\\.|[^\'\\\])*\'|\d+)\])*?$/u';
-            $reserved = [
-                'break', 'do', 'instanceof', 'typeof', 'case', 'else', 'new', 'var', 'catch', 'finally', 'return', 'void', 'continue', 'for', 'switch', 'while',
-                'debugger', 'function', 'this', 'with', 'default', 'if', 'throw', 'delete', 'in', 'try', 'class', 'enum', 'extends', 'super',  'const', 'export',
-                'import', 'implements', 'let', 'private', 'public', 'yield', 'interface', 'package', 'protected', 'static', 'null', 'true', 'false',
-            ];
             $parts = explode('.', $callback);
             foreach ($parts as $part) {
                 if (!preg_match($pattern, $part) || \in_array($part, $reserved, true)) {
@@ -124,10 +144,18 @@ class JsonResponse extends Response
         try {
             $data = json_encode($data, $this->encodingOptions);
         } catch (\Exception $e) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
+                throw symfony_rust_http_json_exception($e);
+            }
+
             if ('Exception' === $e::class && str_starts_with($e->getMessage(), 'Failed calling ')) {
                 throw $e->getPrevious() ?: $e;
             }
             throw $e;
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return self::applyData($this, $data);
         }
 
         if (\JSON_THROW_ON_ERROR & $this->encodingOptions) {
@@ -168,6 +196,18 @@ class JsonResponse extends Response
      */
     protected function update(): static
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            if (self::class === $this::class && null !== $setType = jsonContentType($this->headers, $this->callback)) {
+                if ($setType) {
+                    $this->headers->set('Content-Type', 'application/json');
+                }
+
+                return $this->setContent($this->data);
+            }
+
+            return self::applyContent($this);
+        }
+
         if (null !== $this->callback) {
             // Not using application/javascript for compatibility reasons with older browsers.
             $this->headers->set('Content-Type', 'text/javascript');
@@ -182,5 +222,56 @@ class JsonResponse extends Response
         }
 
         return $this->setContent($this->data);
+    }
+
+    /**
+     * @template T of self
+     *
+     * @param T $response
+     *
+     * @return T
+     */
+    private static function applyCallback(self $response, ?string $callback, array $reserved, string $pattern): self
+    {
+        return symfony_rust_http_json_callback($callback, $reserved, [
+            'match' => static fn ($part) => preg_match($pattern, $part),
+            'invalid' => static fn () => throw new \InvalidArgumentException('The callback name is not valid.'),
+            'write' => static function () use ($response, $callback): void { $response->callback = $callback; },
+            'update' => static fn () => $response->update(),
+        ]);
+    }
+
+    /**
+     * @template T of self
+     *
+     * @param T $response
+     *
+     * @return T
+     */
+    private static function applyData(self $response, string|false $data): self
+    {
+        return symfony_rust_http_json_data(\JSON_THROW_ON_ERROR, \JSON_ERROR_NONE, [
+            'options' => static fn () => $response->encodingOptions,
+            'error' => static fn () => json_last_error(),
+            'invalid' => static fn () => throw new \InvalidArgumentException(json_last_error_msg()),
+            'set' => static fn () => $response->setJson($data),
+        ]);
+    }
+
+    /**
+     * @template T of self
+     *
+     * @param T $response
+     *
+     * @return T
+     */
+    private static function applyContent(self $response): self
+    {
+        return symfony_rust_http_json_update([
+            'callback' => static fn () => $response->callback,
+            'headers' => static fn () => $response->headers,
+            'jsonp' => static fn () => $response->setContent(\sprintf('/**/%s(%s);', $response->callback, $response->data)),
+            'data' => static fn () => $response->setContent($response->data),
+        ]);
     }
 }

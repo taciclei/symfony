@@ -15,6 +15,8 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\RequestContext;
 
+use function symfony_rust_route_localized as localizedRoute;
+
 /**
  * Generates URLs based on rules dumped by CompiledUrlGeneratorDumper.
  */
@@ -41,18 +43,28 @@ class CompiledUrlGenerator extends UrlGenerator
 
         if (null !== $locale) {
             do {
-                if (($this->compiledRoutes[$name.'.'.$locale][1]['_canonical_route'] ?? null) === $name) {
+                if (\defined('SYMFONY_RUST_ABI_1') && null !== $localized = localizedRoute($this->compiledRoutes, $name, $locale)) {
+                    if (false !== $localized) {
+                        $name = $localized;
+                        break;
+                    }
+                } elseif (($this->compiledRoutes[$name.'.'.$locale][1]['_canonical_route'] ?? null) === $name) {
                     $name .= '.'.$locale;
                     break;
                 }
             } while (false !== $locale = strstr($locale, '_', true));
         }
 
-        if (!isset($this->compiledRoutes[$name])) {
+        if (null === $route = $this->compiledRoutes[$name] ?? null) {
             throw new RouteNotFoundException(\sprintf('Unable to generate a URL for the named route "%s" as such route does not exist.', $name));
         }
 
-        [$variables, $defaults, $requirements, $tokens, $hostTokens, $requiredSchemes, $deprecations] = $this->compiledRoutes[$name] + [6 => []];
+        // The current dumper includes deprecations. Only older tables need the extra slot.
+        if (!\is_array($route) || !\array_key_exists(6, $route)) {
+            $route += [6 => []];
+        }
+        [$variables, $defaults, $requirements, $tokens, $hostTokens, $requiredSchemes, $deprecations] = $route;
+        unset($route);
 
         foreach ($deprecations as $deprecation) {
             trigger_deprecation($deprecation['package'], $deprecation['version'], $deprecation['message']);

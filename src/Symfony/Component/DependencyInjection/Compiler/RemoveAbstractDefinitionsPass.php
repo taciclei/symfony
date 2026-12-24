@@ -13,6 +13,9 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
+use function symfony_rust_abstract_removal as abstractRemoval;
+use function symfony_rust_plain_abstract as plainAbstract;
+
 /**
  * Removes abstract Definitions.
  */
@@ -23,7 +26,33 @@ class RemoveAbstractDefinitionsPass implements CompilerPassInterface
      */
     public function process(ContainerBuilder $container): void
     {
-        foreach ($container->getDefinitions() as $id => $definition) {
+        $definitions = $container->getDefinitions();
+        static $enabled;
+        if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_abstract_removal') && \function_exists('symfony_rust_plain_abstract'))
+            && ContainerBuilder::class === $container::class
+            && null !== $step = abstractRemoval($definitions, 0)
+        ) {
+            // Keep the original keys but read the next flag only after logging.
+            while (true !== $step) {
+                [$next, $id] = $step;
+                $definition = $definitions[$id];
+                if (!isset($step[2]) || $definition->isAbstract()) {
+                    if (isset($step[2]) || !plainAbstract($container, (array) $definition)) {
+                        $container->resolveEnvPlaceholders($definition);
+                    }
+                    $container->removeDefinition($id);
+                    $container->log($this, \sprintf('Removed service "%s"; reason: abstract.', $id));
+                }
+                if (!$next) {
+                    return;
+                }
+                $step = abstractRemoval($definitions, $next);
+            }
+
+            return;
+        }
+
+        foreach ($definitions as $id => $definition) {
             if ($definition->isAbstract()) {
                 $container->resolveEnvPlaceholders($definition);
                 $container->removeDefinition($id);

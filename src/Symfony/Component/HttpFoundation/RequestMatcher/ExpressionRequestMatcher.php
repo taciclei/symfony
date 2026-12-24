@@ -16,6 +16,9 @@ use Symfony\Component\ExpressionLanguage\ExpressionLanguage;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestMatcherInterface;
 
+use function symfony_rust_matcher_decode as decodePath;
+use function symfony_rust_matcher_direct as hasDirectReader;
+
 /**
  * ExpressionRequestMatcher uses an expression to match a Request.
  *
@@ -31,10 +34,31 @@ class ExpressionRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
+        if (\defined('SYMFONY_RUST_ABI_1') && (!\function_exists('symfony_rust_matcher_direct') || !hasDirectReader($request))) {
+            // PHP must bind rawurldecode at the original call site before
+            // Rust can select direct reads for this request class.
+            static $plan = [
+                static fn (Request $request) => [
+                    $request->getMethod(),
+                    rawurldecode($request->getPathInfo()),
+                    $request->getHost(),
+                    $request->getClientIp(),
+                    $request->attributes->all(),
+                ],
+                symfony_rust_matcher_context_shape(),
+            ];
+
+            $language = $this->language;
+            $expression = $this->expression;
+            $values = symfony_rust_matcher_context($plan, $request);
+
+            return $language->evaluate($expression, $values);
+        }
+
         return $this->language->evaluate($this->expression, [
             'request' => $request,
             'method' => $request->getMethod(),
-            'path' => rawurldecode($request->getPathInfo()),
+            'path' => \defined('SYMFONY_RUST_ABI_1') ? decodePath($request->getPathInfo()) : rawurldecode($request->getPathInfo()),
             'host' => $request->getHost(),
             'ip' => $request->getClientIp(),
             'attributes' => $request->attributes->all(),

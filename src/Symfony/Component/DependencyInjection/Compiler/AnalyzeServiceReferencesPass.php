@@ -20,6 +20,9 @@ use Symfony\Component\DependencyInjection\Exception\LogicException;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\ExpressionLanguage\Expression;
 
+use function symfony_rust_connect_aliases as connectAliases;
+use function symfony_rust_connect_references as connectReferences;
+
 /**
  * Run this pass before passes that need to know more about the relation of
  * your services.
@@ -68,9 +71,22 @@ class AnalyzeServiceReferencesPass extends AbstractRecursivePass
         $this->definitions = $container->getDefinitions();
         $this->aliases = $container->getAliases();
 
-        foreach ($this->aliases as $id => $alias) {
-            $targetId = $this->getDefinitionId((string) $alias);
-            $this->graph->connect($id, $alias, $targetId, null !== $targetId ? $this->container->getDefinition($targetId) : null, null);
+        static $enabled;
+        if ($this->aliases) {
+            $connected = ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_connect_aliases'))
+                ? connectAliases($this, $container, null)
+                : false;
+            if (!$connected) {
+                foreach ($this->aliases as $id => $alias) {
+                    $targetId = $this->getDefinitionId((string) $alias);
+                    $this->graph->connect($id, $alias, $targetId, null !== $targetId ? $this->container->getDefinition($targetId) : null, null);
+
+                    // A cold graph can resume once PHP has autoloaded both records.
+                    if (null === $connected && null !== $targetId && ($connected = connectAliases($this, $this->container, (string) $id))) {
+                        break;
+                    }
+                }
+            }
         }
 
         try {
@@ -139,6 +155,17 @@ class AnalyzeServiceReferencesPass extends AbstractRecursivePass
                 return $value;
             }
             $this->currentDefinition = $value;
+
+            // Validate a whole root before writing any edges. The first node
+            // and edge autoload still belongs to the original traversal.
+            static $enabled;
+            if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_connect_references'))
+                && ServiceReferenceGraph::class === $this->graph::class
+                && !$this->byConstructor && !$this->byFactory && !$this->byMultiUseArgument
+                && connectReferences($this, $this->container, $value)
+            ) {
+                return $value;
+            }
         } elseif ($this->currentDefinition === $value) {
             return $value;
         }

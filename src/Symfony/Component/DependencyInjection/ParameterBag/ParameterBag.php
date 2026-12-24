@@ -17,6 +17,11 @@ use Symfony\Component\DependencyInjection\Exception\ParameterCircularReferenceEx
 use Symfony\Component\DependencyInjection\Exception\ParameterNotFoundException;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
 
+use function symfony_rust_parameter_escape as parameterEscape;
+use function symfony_rust_parameter_failed as parameterFailed;
+use function symfony_rust_parameter_tokens as parameterTokens;
+use function symfony_rust_parameter_unescape as parameterUnescape;
+
 /**
  * Holds parameters.
  *
@@ -221,11 +226,15 @@ class ParameterBag implements ParameterBagInterface
      */
     public function resolveString(string $value, array $resolving = []): mixed
     {
-        // we do this to deal with non string values (Boolean, integer, ...)
-        // as the preg_replace_callback throw an exception when trying
-        // a non-string in a parameter value
-        if (preg_match('/^%([^%\s]+)%$/D', $value, $match)) {
-            $key = $match[1];
+        // A whole placeholder preserves the type returned by get(). The
+        // other form alternates literal text with parameter names.
+        $tokens = \defined('SYMFONY_RUST_ABI_1') ? parameterTokens($value) : null;
+        if (false === $tokens) {
+            return $value;
+        }
+        $match = null;
+        if (\is_string($tokens) || (null === $tokens && preg_match('/^%([^%\s]+)%$/D', $value, $match))) {
+            $key = $tokens ?? $match[1];
 
             if (isset($resolving[$key])) {
                 throw new ParameterCircularReferenceException(array_keys($resolving));
@@ -236,28 +245,41 @@ class ParameterBag implements ParameterBagInterface
             return $this->resolved ? $this->escapeValue($this->get($key)) : $this->resolveValue($this->get($key), $resolving);
         }
 
-        return preg_replace_callback('/%%|%([^%\s]+)%/', function ($match) use ($resolving, $value) {
-            // skip %%
-            if (!isset($match[1])) {
-                return '%%';
+        if (null === $tokens) {
+            return preg_replace_callback('/%%|%([^%\s]+)%/', fn ($match) => isset($match[1]) ? $this->resolveEmbedded($match[1], $value, $resolving) : '%%', $value);
+        }
+
+        $result = $tokens[0];
+        try {
+            for ($i = 1, $count = \count($tokens); $i < $count; $i += 2) {
+                $result .= $this->resolveEmbedded($tokens[$i], $value, $resolving);
+                $result .= $tokens[$i + 1];
             }
+        } catch (\Throwable $e) {
+            parameterFailed();
 
-            $key = $match[1];
-            if (isset($resolving[$key])) {
-                throw new ParameterCircularReferenceException(array_keys($resolving));
-            }
+            throw $e;
+        }
 
-            $resolved = $this->get($key);
+        return $result;
+    }
 
-            if (!\is_string($resolved) && !is_numeric($resolved)) {
-                throw new RuntimeException(\sprintf('A string value must be composed of strings and/or numbers, but found parameter "%s" of type "%s" inside string value "%s".', $key, get_debug_type($resolved), $value));
-            }
+    private function resolveEmbedded(string $key, string $value, array $resolving): mixed
+    {
+        if (isset($resolving[$key])) {
+            throw new ParameterCircularReferenceException(array_keys($resolving));
+        }
 
-            $resolved = (string) $resolved;
-            $resolving[$key] = true;
+        $resolved = $this->get($key);
 
-            return $this->isResolved() ? $this->escapeValue($resolved) : $this->resolveString($resolved, $resolving);
-        }, $value);
+        if (!\is_string($resolved) && !is_numeric($resolved)) {
+            throw new RuntimeException(\sprintf('A string value must be composed of strings and/or numbers, but found parameter "%s" of type "%s" inside string value "%s".', $key, get_debug_type($resolved), $value));
+        }
+
+        $resolved = (string) $resolved;
+        $resolving[$key] = true;
+
+        return $this->isResolved() ? $this->escapeValue($resolved) : $this->resolveString($resolved, $resolving);
     }
 
     public function isResolved(): bool
@@ -268,10 +290,17 @@ class ParameterBag implements ParameterBagInterface
     public function escapeValue(mixed $value): mixed
     {
         if (\is_string($value)) {
-            return str_replace('%', '%%', $value);
+            return (\defined('SYMFONY_RUST_ABI_1') ? parameterEscape($value) : null) ?? str_replace('%', '%%', $value);
         }
 
         if (\is_array($value)) {
+            if (!$value) {
+                return [];
+            }
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $escaped = parameterEscape($value)) {
+                return $escaped;
+            }
+
             $result = [];
             foreach ($value as $k => $v) {
                 $result[$k] = $this->escapeValue($v);
@@ -286,10 +315,17 @@ class ParameterBag implements ParameterBagInterface
     public function unescapeValue(mixed $value): mixed
     {
         if (\is_string($value)) {
-            return str_replace('%%', '%', $value);
+            return (\defined('SYMFONY_RUST_ABI_1') ? parameterUnescape($value) : null) ?? str_replace('%%', '%', $value);
         }
 
         if (\is_array($value)) {
+            if (!$value) {
+                return [];
+            }
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $unescaped = parameterUnescape($value)) {
+                return $unescaped;
+            }
+
             $result = [];
             foreach ($value as $k => $v) {
                 $result[$k] = $this->unescapeValue($v);

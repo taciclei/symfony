@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function symfony_rust_cache_target as cacheTargetHeader;
+
 /**
  * Cache directives addressed to one cache, as defined by RFC 9213.
  *
@@ -44,6 +46,15 @@ final class TargetedCacheControl
         private readonly ResponseHeaderBag $headers,
         string $target,
     ) {
+        // Let PHP bind the unqualified preg_match() on its first call.
+        static $native = null;
+        if ($native && null !== $header = cacheTargetHeader($target)) {
+            $this->header = $header;
+
+            return;
+        }
+        $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_cache_target');
+
         if (!preg_match(self::TARGET_REGEX, $target)) {
             throw new \InvalidArgumentException(\sprintf('The cache-control target "%s" is not a valid token.', $target));
         }
@@ -98,6 +109,9 @@ final class TargetedCacheControl
         }
 
         $directives = $this->all();
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return $this->write(symfony_rust_targeted_update($directives, strtolower($directive), $value));
+        }
         $directives[strtolower($directive)] = $value;
 
         return $this->write($directives);
@@ -106,6 +120,9 @@ final class TargetedCacheControl
     public function remove(string $directive): static
     {
         $directives = $this->all();
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return $this->write(symfony_rust_targeted_update($directives, strtolower($directive), false));
+        }
         unset($directives[strtolower($directive)]);
 
         return $this->write($directives);
@@ -130,7 +147,12 @@ final class TargetedCacheControl
             return [];
         }
 
-        return HeaderUtils::combine(HeaderUtils::split(implode(', ', $header), ',='));
+        $value = implode(', ', $header);
+        if (\defined('SYMFONY_RUST_ABI_1') && class_exists(HeaderUtils::class, false) && null !== $directives = symfony_rust_header_utils_directives($value, true)) {
+            return $directives;
+        }
+
+        return HeaderUtils::combine(HeaderUtils::split($value, ',='));
     }
 
     /**

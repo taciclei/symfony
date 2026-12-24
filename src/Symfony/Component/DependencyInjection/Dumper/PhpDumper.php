@@ -48,6 +48,62 @@ use Symfony\Component\DependencyInjection\Variable;
 use Symfony\Component\ErrorHandler\DebugClassLoader;
 use Symfony\Component\ExpressionLanguage\Expression;
 
+use function preg_replace as replacePattern;
+use function symfony_rust_alias_entries as aliasEntries;
+use function symfony_rust_array_dump as arrayDump;
+use function symfony_rust_circular_methods as circularMethods;
+use function symfony_rust_closure_dump as closureDump;
+use function symfony_rust_constructor_arguments as constructorArguments;
+use function symfony_rust_container_header as containerHeader;
+use function symfony_rust_directory_plan as directoryPlan;
+use function symfony_rust_dumper_method as dumperMethod;
+use function symfony_rust_dumper_text as dumperText;
+use function symfony_rust_dumper_variable as dumperVariable;
+use function symfony_rust_env_closure_dump as envClosureDump;
+use function symfony_rust_expression_dump as expressionDump;
+use function symfony_rust_factory_entries as factoryEntries;
+use function symfony_rust_factory_tables as factoryTables;
+use function symfony_rust_function_configurator as functionConfigurator;
+use function symfony_rust_include_builtins as includeBuiltins;
+use function symfony_rust_inherited_methods as inheritedMethods;
+use function symfony_rust_inline_graph as inlineGraph;
+use function symfony_rust_inline_variables as inlineVariables;
+use function symfony_rust_instance_binding as instanceBinding;
+use function symfony_rust_instance_expression as instanceExpression;
+use function symfony_rust_instance_guard as instanceGuard;
+use function symfony_rust_instance_sharing as instanceSharing;
+use function symfony_rust_instance_statement as instanceStatement;
+use function symfony_rust_iterator_dump as iteratorDump;
+use function symfony_rust_literal_builtins as literalBuiltins;
+use function symfony_rust_literal_class as literalClass;
+use function symfony_rust_locator_dump as locatorDump;
+use function symfony_rust_object_factory as objectFactory;
+use function symfony_rust_parameter_block as parameterBlock;
+use function symfony_rust_parameter_defaults as parameterDefaults;
+use function symfony_rust_parameter_dump as parameterDump;
+use function symfony_rust_parameter_export as parameterExport;
+use function symfony_rust_parameter_failed as parameterFailed;
+use function symfony_rust_parameter_metadata as parameterMetadata;
+use function symfony_rust_preload_classes as preloadClasses;
+use function symfony_rust_private_ids as privateIds;
+use function symfony_rust_proxy_candidates as proxyCandidates;
+use function symfony_rust_relative_path as relativePath;
+use function symfony_rust_removed_entries as removedEntries;
+use function symfony_rust_service_accessor as serviceAccessor;
+use function symfony_rust_service_block as serviceBlock;
+use function symfony_rust_service_call as serviceCall;
+use function symfony_rust_service_class as serviceClass;
+use function symfony_rust_service_conditionals as serviceConditionals;
+use function symfony_rust_service_configurator as serviceConfigurator;
+use function symfony_rust_service_header as serviceHeader;
+use function symfony_rust_service_includes as serviceIncludes;
+use function symfony_rust_service_methods as serviceMethods;
+use function symfony_rust_service_properties as serviceProperties;
+use function symfony_rust_simple_root as simpleRoot;
+use function symfony_rust_synthetic_entries as syntheticEntries;
+use function symfony_rust_trivial_instance as trivialInstance;
+use function symfony_rust_unshared_factory as unsharedFactory;
+
 /**
  * PhpDumper dumps a service container as a PHP class.
  *
@@ -76,6 +132,8 @@ class PhpDumper extends Dumper
     private ExpressionLanguage $expressionLanguage;
     private ?string $targetDirRegex = null;
     private int $targetDirMaxMatches;
+    /** @var list<string>|null */
+    private ?array $targetDirPlan = null;
     private string $docStar;
     private array $serviceIdToMethodNameMap;
     private array $usedMethodNames;
@@ -137,6 +195,7 @@ class PhpDumper extends Dumper
     {
         $this->locatedIds = [];
         $this->targetDirRegex = null;
+        $this->targetDirPlan = null;
         $this->inlinedRequires = [];
         $this->exportedVariables = [];
         $this->dynamicParameters = [];
@@ -262,19 +321,8 @@ class PhpDumper extends Dumper
                 EOF;
             $files = [];
             $preloadedFiles = [];
-            $ids = $this->container->getRemovedIds();
-            foreach ($this->container->getDefinitions() as $id => $definition) {
-                if (!$definition->isPublic() && '.' !== ($id[0] ?? '-')) {
-                    $ids[$id] = true;
-                }
-            }
-            if ($ids = array_keys($ids)) {
-                sort($ids);
-                $c = "<?php\n\nreturn [\n";
-                foreach ($ids as $id) {
-                    $c .= '    '.$this->doExport($id)." => true,\n";
-                }
-                $files['removed-ids.php'] = $c."];\n";
+            if ('' !== $removed = $this->addRemovedIds(true)) {
+                $files['removed-ids.php'] = $removed;
             }
 
             if (!$this->inlineFactories) {
@@ -393,6 +441,7 @@ class PhpDumper extends Dumper
         }
 
         $this->targetDirRegex = null;
+        $this->targetDirPlan = null;
         $this->inlinedRequires = [];
         $this->circularReferences = [];
         $this->locatedIds = [];
@@ -572,8 +621,33 @@ class PhpDumper extends Dumper
         $alreadyGenerated = [];
         $strip = '' === $this->docStar;
         $proxyDumper = $this->getProxyDumper();
+        $native = \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_proxy_candidates');
+        /** @var mixed $asGhostObject A proxy dumper can retain this reference and change its type. */
+        $asGhostObject = null;
+        $skip = 0;
+        if ($native && 1 < \count($this->sortedDefinitions)) {
+            // A callback can change later definitions. Skip only the leading
+            // services that precede the first potential callback.
+            $skip = proxyCandidates($this->sortedDefinitions);
+            if ($skip === \count($this->sortedDefinitions)) {
+                return [];
+            }
+        }
+
         foreach ($this->sortedDefinitions as $id => $definition) {
-            if (!$definition = $this->isProxyCandidate($definition, $asGhostObject, $id)) {
+            if ($skip) {
+                --$skip;
+                continue;
+            }
+            // Reset the flag even for eager services and keep PHP's type check on re-entry.
+            if ($native && \is_string($id) && (!isset($asGhostObject) || \is_bool($asGhostObject))
+                && null !== $candidate = proxyCandidates($definition)
+            ) {
+                $asGhostObject = false;
+                if (!$candidate || !$this->hasProxyDumper || !$this->getProxyDumper()->isProxyCandidate($definition, $asGhostObject, $id)) {
+                    continue;
+                }
+            } elseif (!$definition = $this->isProxyCandidate($definition, $asGhostObject, $id)) {
                 continue;
             }
             // the proxy class name derives from the "proxy" tags too, so one class can need several proxies
@@ -605,16 +679,27 @@ class PhpDumper extends Dumper
                 continue;
             }
 
+            $code = '';
             if ($this->inlineRequires) {
                 $lineage = [];
                 $this->collectLineage($class, $lineage);
 
-                $code = '';
-                foreach (array_diff_key(array_flip($lineage), $this->inlinedRequires) as $file => $class) {
-                    if ($this->inlineFactories) {
-                        $this->inlinedRequires[$file] = true;
+                static $bound;
+                if ($bound && null !== $batch = serviceIncludes($lineage, $this->inlinedRequires, $this->inlineFactories ? 'inline_proxy' : 'proxy')) {
+                    if (\is_string($batch)) {
+                        $code = $batch;
+                    } else {
+                        $code = $batch[0];
+                        $this->inlinedRequires += $batch[1];
                     }
-                    $code .= \sprintf("include_once %s;\n", $file);
+                } else {
+                    foreach (array_diff_key(array_flip($lineage), $this->inlinedRequires) as $file => $class) {
+                        if ($this->inlineFactories) {
+                            $this->inlinedRequires[$file] = true;
+                        }
+                        $code .= \sprintf("include_once %s;\n", $file);
+                    }
+                    $bound ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_includes') && \function_exists('symfony_rust_include_builtins') && includeBuiltins();
                 }
 
                 $proxyCode = $code.$proxyCode;
@@ -665,8 +750,14 @@ class PhpDumper extends Dumper
                 }
             }
 
-            foreach (array_diff_key(array_flip($lineage), $this->inlinedRequires) as $file => $class) {
-                $code .= \sprintf("        include_once %s;\n", $file);
+            static $bound;
+            if ($bound && null !== $batch = serviceIncludes($lineage, $this->inlinedRequires, 'service')) {
+                $code = $batch;
+            } else {
+                foreach (array_diff_key(array_flip($lineage), $this->inlinedRequires) as $file => $class) {
+                    $code .= \sprintf("        include_once %s;\n", $file);
+                }
+                $bound ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_includes') && \function_exists('symfony_rust_include_builtins') && includeBuiltins();
             }
         }
 
@@ -691,42 +782,77 @@ class PhpDumper extends Dumper
      */
     private function addServiceInstance(string $id, Definition $definition, bool $isSimpleInstance): string
     {
-        $class = $this->dumpValue($definition->getClass());
+        static $enabled, $classBound = 0;
+        $asGhostObject = false;
+        $prepared = ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_class'))
+            ? serviceClass($this, $definition, $classBound)
+            : null;
+        if (true === $prepared || \is_string($prepared)) {
+            if (true !== $prepared) {
+                $this->exportedVariables[$definition->getClass()] = $prepared;
+            }
+            $isProxyCandidate = null;
+        } else {
+            $class = $this->dumpValue($definition->getClass());
 
-        if (str_starts_with($class, "'") && !str_contains($class, '$') && !preg_match('/^\'(?:\\\{2})?[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\\\{2}[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)*\'$/', $class)) {
-            throw new InvalidArgumentException(\sprintf('"%s" is not a valid class name for the "%s" service.', $class, $id));
+            if (str_starts_with($class, "'") && !str_contains($class, '$') && !preg_match('/^\'(?:\\\{2})?[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\\\{2}[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)*\'$/', $class)) {
+                throw new InvalidArgumentException(\sprintf('"%s" is not a valid class name for the "%s" service.', $class, $id));
+            }
+
+            // Bind the original calls only after PHP has accepted the class.
+            if (null !== $prepared) {
+                $classBound |= $prepared;
+            }
+            $isProxyCandidate = $this->isProxyCandidate($definition, $asGhostObject, $id);
         }
 
-        $asGhostObject = false;
-        $isProxyCandidate = $this->isProxyCandidate($definition, $asGhostObject, $id);
+        static $bound = false;
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_instance_sharing')
+            && \is_array($plan = instanceSharing($this, $id, $definition, $isSimpleInstance, null !== $isProxyCandidate, $bound))
+        ) {
+            // Keep the last method row alive through construction, just as foreach does.
+            [$prefix, $serviceAccessor] = $plan;
+            $shouldShareInline = null !== $serviceAccessor;
+        } else {
+            $lastWitherIndex = null;
+            foreach ($definition->getMethodCalls() as $k => $call) {
+                if ($call[2] ?? false) {
+                    $lastWitherIndex = $k;
+                }
+            }
 
-        $lastWitherIndex = null;
-        foreach ($definition->getMethodCalls() as $k => $call) {
-            if ($call[2] ?? false) {
-                $lastWitherIndex = $k;
+            $shouldShareInline = !$isProxyCandidate && $definition->isShared() && !isset($this->singleUsePrivateIds[$id]) && null === $lastWitherIndex;
+            $serviceAccessor = $this->getServiceAccessor($id);
+            $return = match (true) {
+                $shouldShareInline && !isset($this->circularReferences[$id]) && $isSimpleInstance => 'return '.$serviceAccessor.' = ',
+                $shouldShareInline || !$isSimpleInstance => '$instance = ',
+                default => 'return ',
+            };
+            $prefix = '        '.$return;
+            // Bind the original export calls before skipping getServiceAccessor().
+            if (false === ($plan ?? null)) {
+                $bound = true;
             }
         }
 
-        $shouldShareInline = !$isProxyCandidate && $definition->isShared() && !isset($this->singleUsePrivateIds[$id]) && null === $lastWitherIndex;
-        $serviceAccessor = $this->getServiceAccessor($id);
-        $return = match (true) {
-            $shouldShareInline && !isset($this->circularReferences[$id]) && $isSimpleInstance => 'return '.$serviceAccessor.' = ',
-            $shouldShareInline || !$isSimpleInstance => '$instance = ',
-            default => 'return ',
-        };
-
-        $code = $this->addNewInstance($definition, '        '.$return, $id, $asGhostObject);
+        $code = $this->addNewInstance($definition, $prefix, $id, $asGhostObject);
 
         if ($shouldShareInline && isset($this->circularReferences[$id])) {
             // sharing before the service is fully configured is required to break the
             // circular reference, but then a failing setter/configurator must evict it
             $this->sharesBeforeSetup = !$isSimpleInstance;
 
-            $code .= \sprintf(
-                "\n        if (isset(%s)) {\n            return %1\$s;\n        }\n\n        %s%1\$s = \$instance;\n",
-                $serviceAccessor,
-                $isSimpleInstance ? 'return ' : ''
-            );
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_instance_guard')
+                && null !== $guard = instanceGuard($serviceAccessor, $isSimpleInstance)
+            ) {
+                $code .= $guard;
+            } else {
+                $code .= \sprintf(
+                    "\n        if (isset(%s)) {\n            return %1\$s;\n        }\n\n        %s%1\$s = \$instance;\n",
+                    $serviceAccessor,
+                    $isSimpleInstance ? 'return ' : ''
+                );
+            }
         }
 
         return $code;
@@ -734,11 +860,39 @@ class PhpDumper extends Dumper
 
     private function getServiceAccessor(string $id): string
     {
-        return \sprintf('$container->%s[%s]', $this->container->getDefinition($id)->isPublic() ? 'services' : 'privates', $this->doExport($id));
+        static $bound = false;
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_accessor')
+            && \is_string($accessor = serviceAccessor($this, $id, $bound))
+        ) {
+            return $accessor;
+        }
+
+        $code = \sprintf('$container->%s[%s]', $this->container->getDefinition($id)->isPublic() ? 'services' : 'privates', $this->doExport($id));
+        if (false === ($accessor ?? null)) {
+            $bound = true;
+        }
+
+        return $code;
     }
 
     private function isTrivialInstance(Definition $definition): bool
     {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_trivial_instance')) {
+            if (\is_bool($inline = trivialInstance($definition))) {
+                return $inline;
+            }
+            if (null !== $inline) {
+                // Bind var_export at its original call site for subsequent PHP exports.
+                static $exportBound = false;
+                if (!$exportBound) {
+                    $this->doExport(null);
+                    $exportBound = true;
+                }
+
+                return (bool) $inline;
+            }
+        }
+
         if ($definition->hasErrors()) {
             return true;
         }
@@ -794,19 +948,41 @@ class PhpDumper extends Dumper
 
     private function addServiceMethodCalls(Definition $definition, string $variableName, ?string $sharedNonLazyId): string
     {
+        static $bound = 0;
+        $methods = $definition->getMethodCalls();
+        if (Definition::class === $definition::class) {
+            if (!$methods) {
+                return '';
+            }
+            if (null !== $sharedNonLazyId && 'instance' === $variableName) {
+                if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_circular_methods') && \function_exists('sprintf')
+                    && \is_array($native = circularMethods($this, $methods, $definition, $sharedNonLazyId, $bound))
+                ) {
+                    if ($native[1]) {
+                        $this->sharesBeforeSetup = true;
+                    }
+
+                    return $native[0];
+                }
+            } elseif (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_methods') && \function_exists('sprintf')
+                && \is_string($native = serviceMethods($this, $methods, $variableName, $bound))
+            ) {
+                return $native;
+            }
+        }
+
         $lastWitherIndex = null;
-        foreach ($definition->getMethodCalls() as $k => $call) {
+        foreach ($methods as $k => $call) {
             if ($call[2] ?? false) {
                 $lastWitherIndex = $k;
             }
         }
 
+        unset($methods);
+
         $calls = '';
         foreach ($definition->getMethodCalls() as $k => $call) {
-            $arguments = [];
-            foreach ($call[1] as $i => $value) {
-                $arguments[] = (\is_string($i) ? $i.': ' : '').$this->dumpValue($value);
-            }
+            $arguments = $this->dumpArguments($call[1], $value);
 
             $witherAssignation = '';
 
@@ -821,14 +997,31 @@ class PhpDumper extends Dumper
             $calls .= $this->wrapServiceConditionals($call[1], \sprintf("        %s\$%s->%s(%s);\n", $witherAssignation, $variableName, $call[0], implode(', ', $arguments)));
         }
 
+        if (isset($native)) {
+            $bound |= $native;
+        }
+
         return $calls;
     }
 
     private function addServiceProperties(Definition $definition, string $variableName = 'instance'): string
     {
+        if (!$properties = $definition->getProperties()) {
+            return '';
+        }
+        static $bound = 0;
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_properties') && \function_exists('sprintf')
+            && \is_string($native = serviceProperties($this, $properties, $variableName, $bound))
+        ) {
+            return $native;
+        }
+
         $code = '';
-        foreach ($definition->getProperties() as $name => $value) {
+        foreach ($properties as $name => $value) {
             $code .= \sprintf("        \$%s->%s = %s;\n", $variableName, $name, $this->dumpValue($value));
+        }
+        if (isset($native)) {
+            $bound |= $native;
         }
 
         return $code;
@@ -841,16 +1034,32 @@ class PhpDumper extends Dumper
         }
 
         if (\is_array($callable)) {
+            static $bound = 0;
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_configurator') && \function_exists('sprintf')
+                && \is_string($native = serviceConfigurator($this, $callable, $variableName, $bound))
+            ) {
+                return $native;
+            }
             if ($callable[0] instanceof Reference
                 || ($callable[0] instanceof Definition && $this->definitionVariables->offsetExists($callable[0]))
             ) {
-                return \sprintf("        %s->%s(\$%s);\n", $this->dumpValue($callable[0]), $callable[1], $variableName);
+                $code = \sprintf("        %s->%s(\$%s);\n", $this->dumpValue($callable[0]), $callable[1], $variableName);
+                if (isset($native)) {
+                    $bound |= $native;
+                }
+
+                return $code;
             }
 
             $class = $this->dumpValue($callable[0]);
             // If the class is a string we can optimize away
             if (str_starts_with($class, "'") && !str_contains($class, '$')) {
-                return \sprintf("        %s::%s(\$%s);\n", $this->dumpLiteralClass($class), $callable[1], $variableName);
+                $code = \sprintf("        %s::%s(\$%s);\n", $this->dumpLiteralClass($class), $callable[1], $variableName);
+                if (isset($native)) {
+                    $bound |= $native;
+                }
+
+                return $code;
             }
 
             if (str_starts_with($class, 'new ')) {
@@ -858,6 +1067,12 @@ class PhpDumper extends Dumper
             }
 
             return \sprintf("        [%s, '%s'](\$%s);\n", $this->dumpValue($callable[0]), $callable[1], $variableName);
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_function_configurator')
+            && null !== $code = functionConfigurator($callable, $variableName)
+        ) {
+            return $code;
         }
 
         return \sprintf("        %s(\$%s);\n", $callable, $variableName);
@@ -870,65 +1085,76 @@ class PhpDumper extends Dumper
         $this->variableCount = 0;
         $this->referenceVariables[$id] = new Variable('instance');
 
-        $return = [];
+        static $headerBound = 0;
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_header')
+            && \is_array($header = serviceHeader($this, $id, $definition, $headerBound))
+        ) {
+            [$file, $code, $methodName] = $header;
+            $asFile = null !== $file;
+        } else {
+            $return = [];
 
-        if ($class = $definition->getClass()) {
-            $class = $class instanceof Parameter ? '%'.$class.'%' : $this->container->resolveEnvPlaceholders($class);
-            $return[] = \sprintf(str_starts_with($class, '%') ? '@return object A %1$s instance' : '@return \%s', ltrim($class, '\\'));
-        } elseif ($factory = $definition->getFactory()) {
-            if (\is_string($factory) && !str_starts_with($factory, '@=')) {
-                $return[] = \sprintf('@return object An instance returned by %s()', $factory);
-            } elseif (\is_array($factory) && (\is_string($factory[0]) || $factory[0] instanceof Definition || $factory[0] instanceof Reference)) {
-                $class = $factory[0] instanceof Definition ? $factory[0]->getClass() : (string) $factory[0];
+            if ($class = $definition->getClass()) {
                 $class = $class instanceof Parameter ? '%'.$class.'%' : $this->container->resolveEnvPlaceholders($class);
-                $return[] = \sprintf('@return object An instance returned by %s::%s()', $class, $factory[1]);
+                $return[] = \sprintf(str_starts_with($class, '%') ? '@return object A %1$s instance' : '@return \%s', ltrim($class, '\\'));
+            } elseif ($factory = $definition->getFactory()) {
+                if (\is_string($factory) && !str_starts_with($factory, '@=')) {
+                    $return[] = \sprintf('@return object An instance returned by %s()', $factory);
+                } elseif (\is_array($factory) && (\is_string($factory[0]) || $factory[0] instanceof Definition || $factory[0] instanceof Reference)) {
+                    $class = $factory[0] instanceof Definition ? $factory[0]->getClass() : (string) $factory[0];
+                    $class = $class instanceof Parameter ? '%'.$class.'%' : $this->container->resolveEnvPlaceholders($class);
+                    $return[] = \sprintf('@return object An instance returned by %s::%s()', $class, $factory[1]);
+                }
             }
-        }
 
-        if ($definition->isDeprecated()) {
-            if ($return && str_starts_with($return[\count($return) - 1], '@return')) {
-                $return[] = '';
+            if ($definition->isDeprecated()) {
+                if ($return && str_starts_with($return[\count($return) - 1], '@return')) {
+                    $return[] = '';
+                }
+
+                $deprecation = $definition->getDeprecation($id);
+                $return[] = \sprintf('@deprecated %s', ($deprecation['package'] || $deprecation['version'] ? "Since {$deprecation['package']} {$deprecation['version']}: " : '').$deprecation['message']);
             }
 
-            $deprecation = $definition->getDeprecation($id);
-            $return[] = \sprintf('@deprecated %s', ($deprecation['package'] || $deprecation['version'] ? "Since {$deprecation['package']} {$deprecation['version']}: " : '').$deprecation['message']);
-        }
+            $return = str_replace("\n     * \n", "\n     *\n", implode("\n     * ", $return));
+            $return = $this->container->resolveEnvPlaceholders($return);
 
-        $return = str_replace("\n     * \n", "\n     *\n", implode("\n     * ", $return));
-        $return = $this->container->resolveEnvPlaceholders($return);
+            $shared = $definition->isShared() ? ' shared' : '';
+            $public = $definition->isPublic() ? 'public' : 'private';
+            $autowired = $definition->isAutowired() ? ' autowired' : '';
+            $asFile = $this->asFiles && !$this->inlineFactories && !$this->isHotPath($definition);
+            $methodName = $this->generateMethodName($id);
 
-        $shared = $definition->isShared() ? ' shared' : '';
-        $public = $definition->isPublic() ? 'public' : 'private';
-        $autowired = $definition->isAutowired() ? ' autowired' : '';
-        $asFile = $this->asFiles && !$this->inlineFactories && !$this->isHotPath($definition);
-        $methodName = $this->generateMethodName($id);
+            if ($asFile || $definition->isLazy()) {
+                $lazyInitialization = ', $lazyLoad = true';
+            } else {
+                $lazyInitialization = '';
+            }
 
-        if ($asFile || $definition->isLazy()) {
-            $lazyInitialization = ', $lazyLoad = true';
-        } else {
-            $lazyInitialization = '';
-        }
+            $code = <<<EOF
 
-        $code = <<<EOF
+                    /*{$this->docStar}
+                     * Gets the $public '$id'$shared$autowired service.
+                     *
+                     * $return
+                EOF;
+            $code = str_replace('*/', '*\/', $code).<<<EOF
 
-                /*{$this->docStar}
-                 * Gets the $public '$id'$shared$autowired service.
-                 *
-                 * $return
-            EOF;
-        $code = str_replace('*/', '*\/', $code).<<<EOF
+                     */
+                    protected static function {$methodName}(\$container$lazyInitialization)
+                    {
 
-                 */
-                protected static function {$methodName}(\$container$lazyInitialization)
-                {
+                EOF;
 
-            EOF;
-
-        if ($asFile) {
-            $file = $methodName.'.php';
-            $code = str_replace("protected static function {$methodName}(", 'public static function do(', $code);
-        } else {
-            $file = null;
+            if ($asFile) {
+                $file = $methodName.'.php';
+                $code = str_replace("protected static function {$methodName}(", 'public static function do(', $code);
+            } else {
+                $file = null;
+            }
+            if (isset($header)) {
+                $headerBound |= $header;
+            }
         }
 
         if ($definition->hasErrors() && $e = $definition->getErrors()) {
@@ -949,7 +1175,17 @@ class PhpDumper extends Dumper
             }
 
             if (!$definition->isShared()) {
-                $factory = \sprintf('$container->factories%s[%s]', $definition->isPublic() ? '' : "['service_container']", $this->doExport($id));
+                static $factoryBound = false;
+                if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_unshared_factory')
+                    && \is_string($slot = unsharedFactory($definition, $id, $factoryBound))
+                ) {
+                    $factory = $slot;
+                } else {
+                    $factory = \sprintf('$container->factories%s[%s]', $definition->isPublic() ? '' : "['service_container']", $this->doExport($id));
+                    if (false === ($slot ?? null)) {
+                        $factoryBound = true;
+                    }
+                }
             }
 
             $asGhostObject = false;
@@ -974,7 +1210,17 @@ class PhpDumper extends Dumper
             $c = $this->addServiceInclude($id, $definition, null !== $isProxyCandidate);
 
             if ('' !== $c && $isProxyCandidate && !$definition->isShared()) {
-                $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
+                static $includeBound = false;
+                if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_block')
+                    && \is_string($block = serviceBlock($c, $includeBound))
+                ) {
+                    $c = $block;
+                } else {
+                    $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
+                    if (false === ($block ?? null)) {
+                        $includeBound = true;
+                    }
+                }
                 $code .= "        static \$include = true;\n\n";
                 $code .= "        if (\$include) {\n";
                 $code .= $c;
@@ -988,16 +1234,35 @@ class PhpDumper extends Dumper
 
             if ($this->sharesBeforeSetup) {
                 $this->sharesBeforeSetup = false;
-                $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
-
-                $c = \sprintf("        try {\n%s        } catch (\\Throwable \$e) {\n            unset(%s);\n\n            throw \$e;\n        }\n", $c, $this->getServiceAccessor($id));
+                static $cleanupBound = false;
+                if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_accessor')
+                    && \is_string($guard = serviceAccessor($this, $id, $cleanupBound, $c))
+                ) {
+                    $c = $guard;
+                } else {
+                    $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
+                    $c = \sprintf("        try {\n%s        } catch (\\Throwable \$e) {\n            unset(%s);\n\n            throw \$e;\n        }\n", $c, $this->getServiceAccessor($id));
+                    if (false === ($guard ?? null)) {
+                        $cleanupBound = true;
+                    }
+                }
             }
 
             if (!$isProxyCandidate && !$definition->isShared()) {
-                $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
-                $lazyloadInitialization = $definition->isLazy() ? ', $lazyLoad = true' : '';
+                static $lazyBound = false;
+                if (isset($factory) && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_unshared_factory')
+                    && \is_string($closure = unsharedFactory($definition, $factory, $lazyBound, $c))
+                ) {
+                    $c = $closure;
+                } else {
+                    $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
+                    if (false === ($closure ?? null)) {
+                        $lazyBound = true;
+                    }
+                    $lazyloadInitialization = $definition->isLazy() ? ', $lazyLoad = true' : '';
 
-                $c = \sprintf("        %s = function (\$container%s) {\n%s        };\n\n        return %1\$s(\$container);\n", $factory, $lazyloadInitialization, $c);
+                    $c = \sprintf("        %s = function (\$container%s) {\n%s        };\n\n        return %1\$s(\$container);\n", $factory, $lazyloadInitialization, $c);
+                }
             }
 
             $code .= $c;
@@ -1012,6 +1277,21 @@ class PhpDumper extends Dumper
     }
 
     private function addInlineVariables(string $id, Definition $definition, array $arguments, bool $forConstructor): string
+    {
+        if ($arguments && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_inline_variables')
+            && null !== $leaves = inlineVariables($this, $id, $arguments)
+        ) {
+            if (true === $leaves) {
+                return '';
+            }
+
+            return $this->emitInlineLeaves($id, $definition, $leaves, $forConstructor);
+        }
+
+        return $this->emitInlineLeaves($id, $definition, $arguments, $forConstructor);
+    }
+
+    private function emitInlineLeaves(string $id, Definition $definition, array $arguments, bool $forConstructor): string
     {
         $code = '';
 
@@ -1030,34 +1310,45 @@ class PhpDumper extends Dumper
 
     private function addInlineReference(string $id, Definition $definition, string $targetId, bool $forConstructor): string
     {
-        while ($this->container->hasAlias($targetId)) {
-            $targetId = (string) $this->container->getAlias($targetId);
-        }
-
-        [$callCount, $behavior] = $this->serviceCalls[$targetId];
-
-        if ($id === $targetId) {
-            return $this->addInlineService($id, $definition, $definition);
-        }
-
-        if ('service_container' === $targetId || isset($this->referenceVariables[$targetId])) {
-            return '';
-        }
-
-        if ($this->container->hasDefinition($targetId) && ($def = $this->container->getDefinition($targetId)) && !$def->isShared()) {
-            return '';
-        }
-
-        $hasSelfRef = isset($this->circularReferences[$id][$targetId]) && !isset($this->definitionVariables[$definition]) && !($this->hasProxyDumper && $definition->isLazy());
-
-        if ($hasSelfRef && !$forConstructor && !$forConstructor = !$this->circularReferences[$id][$targetId]) {
-            $code = $this->addInlineService($id, $definition, $definition);
-        } else {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_inline_variables')
+            && null !== $assignment = inlineVariables($this, $id, $targetId)
+        ) {
+            if (true === $assignment) {
+                return '';
+            }
+            [$targetId, $behavior] = $assignment;
+            $hasSelfRef = false;
             $code = '';
-        }
+        } else {
+            while ($this->container->hasAlias($targetId)) {
+                $targetId = (string) $this->container->getAlias($targetId);
+            }
 
-        if (isset($this->referenceVariables[$targetId]) || (2 > $callCount && (!$hasSelfRef || !$forConstructor))) {
-            return $code;
+            [$callCount, $behavior] = $this->serviceCalls[$targetId];
+
+            if ($id === $targetId) {
+                return $this->addInlineService($id, $definition, $definition);
+            }
+
+            if ('service_container' === $targetId || isset($this->referenceVariables[$targetId])) {
+                return '';
+            }
+
+            if ($this->container->hasDefinition($targetId) && ($def = $this->container->getDefinition($targetId)) && !$def->isShared()) {
+                return '';
+            }
+
+            $hasSelfRef = isset($this->circularReferences[$id][$targetId]) && !isset($this->definitionVariables[$definition]) && !($this->hasProxyDumper && $definition->isLazy());
+
+            if ($hasSelfRef && !$forConstructor && !$forConstructor = !$this->circularReferences[$id][$targetId]) {
+                $code = $this->addInlineService($id, $definition, $definition);
+            } else {
+                $code = '';
+            }
+
+            if (isset($this->referenceVariables[$targetId]) || (2 > $callCount && (!$hasSelfRef || !$forConstructor))) {
+                return $code;
+            }
         }
 
         $name = $this->getNextVariableName();
@@ -1098,20 +1389,41 @@ class PhpDumper extends Dumper
             return $code;
         }
 
-        $arguments = [$this->isLazyClosureOfService($inlineDef) ? [] : $inlineDef->getArguments(), $inlineDef->getFactory()];
+        static $rootEnabled, $filterBound = false;
+        $simpleRoot = $isRootInstance && ($rootEnabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_simple_root'))
+            && ($filterBound || !\function_exists(__NAMESPACE__.'\array_filter'))
+            ? simpleRoot($this, $id, $definition)
+            : null;
 
-        $code .= $this->addInlineVariables($id, $definition, $arguments, $forConstructor);
-
-        if ($arguments = array_filter([$inlineDef->getProperties(), $inlineDef->getMethodCalls(), $inlineDef->getConfigurator()])) {
-            $isSimpleInstance = false;
-        } elseif ($isRootInstance && $this->container->hasDefinition($id) && $this->container->getDefinition($id)->hasTag('container.tracked_for_reset')) {
-            $isSimpleInstance = false;
-        } elseif ($definition !== $inlineDef && 2 > $this->inlinedDefinitions[$inlineDef]) {
-            return $code;
+        if (null === $simpleRoot) {
+            $arguments = [$this->isLazyClosureOfService($inlineDef) ? [] : $inlineDef->getArguments(), $inlineDef->getFactory()];
+            $code .= $this->addInlineVariables($id, $definition, $arguments, $forConstructor);
         }
 
-        $asGhostObject = false;
-        $isProxyCandidate = $this->isProxyCandidate($inlineDef, $asGhostObject, $id);
+        // Use the same PHP instruction for the first binding and subsequent fallbacks.
+        if (!$filterBound || null === $simpleRoot) {
+            $arguments = array_filter([$inlineDef->getProperties(), $inlineDef->getMethodCalls(), $inlineDef->getConfigurator()]);
+            if (!$filterBound) {
+                $filterBound = !\function_exists(__NAMESPACE__.'\array_filter');
+            }
+        }
+
+        if (null !== $simpleRoot) {
+            $isSimpleInstance = $simpleRoot;
+            $isProxyCandidate = null;
+            $arguments = [];
+        } else {
+            if ($arguments) {
+                $isSimpleInstance = false;
+            } elseif ($isRootInstance && $this->container->hasDefinition($id) && $this->container->getDefinition($id)->hasTag('container.tracked_for_reset')) {
+                $isSimpleInstance = false;
+            } elseif ($definition !== $inlineDef && 2 > $this->inlinedDefinitions[$inlineDef]) {
+                return $code;
+            }
+
+            $asGhostObject = false;
+            $isProxyCandidate = $this->isProxyCandidate($inlineDef, $asGhostObject, $id);
+        }
 
         if (isset($this->definitionVariables[$inlineDef])) {
             $isSimpleInstance = false;
@@ -1128,7 +1440,7 @@ class PhpDumper extends Dumper
 
             if ('' !== $inline = $this->addInlineVariables($id, $definition, $arguments, false)) {
                 $code .= "\n".$inline."\n";
-            } elseif ($arguments && 'instance' === $name) {
+            } elseif (($arguments || false === $simpleRoot) && 'instance' === $name) {
                 $code .= "\n";
             }
 
@@ -1189,8 +1501,45 @@ class PhpDumper extends Dumper
         }
     }
 
+    private function dumpArguments(mixed $values, mixed &$last, ?int &$statementBound = null): array
+    {
+        static $bound = 0;
+        if ($values && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_constructor_arguments')
+            && \function_exists('array_key_last') && !\function_exists(__NAMESPACE__.'\array_key_last')
+            && \is_array($batch = constructorArguments($this, $values, $bound))
+        ) {
+            $last = $values[array_key_last($values)];
+
+            return $batch;
+        }
+
+        $arguments = [];
+        foreach ($values as $i => $last) {
+            $arguments[] = (\is_string($i) ? $i.': ' : '').$this->dumpValue($last);
+        }
+        // Record the original namespace calls only after PHP completed this batch.
+        if (isset($batch)) {
+            $bound |= $batch;
+            if (null !== $statementBound) {
+                $statementBound |= $batch;
+            }
+        }
+
+        return $arguments;
+    }
+
     private function addNewInstance(Definition $definition, string $return = '', ?string $id = null, bool $asGhostObject = false): string
     {
+        static $enabled, $expressionEnabled, $statementBound = 0;
+        if (!$asGhostObject && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_instance_statement'))) {
+            $statement = ($expressionEnabled ??= \function_exists('symfony_rust_expression_dump'))
+                ? instanceStatement($this, $definition, $return, $statementBound, true)
+                : instanceStatement($this, $definition, $return, $statementBound);
+            if (\is_string($statement)) {
+                return $statement;
+            }
+        }
+
         $tail = $return ? str_repeat(')', substr_count($return, '(') - substr_count($return, ')')).";\n" : '';
 
         $arguments = [];
@@ -1202,8 +1551,17 @@ class PhpDumper extends Dumper
             return $return.$this->dumpValue(new ServiceLocatorArgument($arguments)).$tail;
         }
 
-        foreach ($definition->getArguments() as $i => $value) {
-            $arguments[] = (\is_string($i) ? $i.': ' : '').$this->dumpValue($value);
+        // An expression consumes a locator. Only skip the unused call arguments
+        // when rendering them cannot affect factory selection or dumper state.
+        if (false !== ($statement ?? null) && $values = $definition->getArguments()) {
+            $arguments = $this->dumpArguments($values, $value, $statementBound);
+            unset($values);
+        }
+
+        // Only a fully validated constructor or factory can request binding.
+        // Bind the original argument, prefix and special factory calls in PHP first.
+        if (\is_int($statement ?? null)) {
+            $statementBound |= $statement;
         }
 
         if ($callable = $definition->getFactory()) {
@@ -1227,8 +1585,27 @@ class PhpDumper extends Dumper
             }
 
             if (\is_string($callable) && str_starts_with($callable, '@=')) {
+                static $expressionBound = 0;
+                $locator = ($expressionEnabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_expression_dump'))
+                    ? expressionDump($this, $definition, $expressionBound)
+                    : null;
+                if (\is_array($locator)) {
+                    [$locator, $located, $exports] = $locator;
+                    $this->locatedIds += $located;
+                    $this->exportedVariables += $exports;
+                }
+                if (\is_string($locator)) {
+                    $this->addGetService = true;
+                } else {
+                    $sites = $locator;
+                    $locator = $this->dumpValue(new ServiceLocatorArgument($definition->getArguments()));
+                    if (null !== $sites) {
+                        $expressionBound |= $sites;
+                    }
+                }
+
                 return $return.\sprintf('(($args = %s) ? (%s) : null)',
-                    $this->dumpValue(new ServiceLocatorArgument($definition->getArguments())),
+                    $locator,
                     $this->getExpressionLanguage()->compile(substr($callable, 2), ['container' => 'container', 'args' => 'args'])
                 ).$tail;
             }
@@ -1254,7 +1631,32 @@ class PhpDumper extends Dumper
             if ($callable[0] instanceof Reference
                 || ($callable[0] instanceof Definition && $this->definitionVariables->offsetExists($callable[0]))
             ) {
-                return $return.\sprintf('%s->%s(%s)', $this->dumpValue($callable[0]), $callable[1], $arguments ? implode(', ', $arguments) : '').$tail;
+                static $objectBound = 0;
+                $native = \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_object_factory') && \function_exists('sprintf')
+                    ? objectFactory($this, $callable, $objectBound)
+                    : null;
+                if (!\is_string($native)) {
+                    $receiver = $this->dumpValue($callable[0]);
+                    $method = $callable[1];
+                }
+
+                // Bind implode at one call site for native and PHP factories.
+                $parameters = $arguments ? implode(', ', $arguments) : '';
+                if (\is_string($native)) {
+                    return $return.$native.$parameters.')'.$tail;
+                }
+
+                $code = \sprintf('%s->%s(%s)', $receiver, $method, $parameters);
+                if (null !== $native) {
+                    $objectBound |= $native;
+                }
+
+                return $return.$code.$tail;
+            }
+
+            static $factoryBound;
+            if ($factoryBound && null !== $code = instanceExpression($this, $callable, $arguments)) {
+                return $return.$code.$tail;
             }
 
             $class = $this->dumpValue($callable[0]);
@@ -1264,7 +1666,12 @@ class PhpDumper extends Dumper
                     throw new RuntimeException(\sprintf('Cannot dump definition: "%s" service is defined to be created by a factory but is missing the service reference, did you forget to define the factory service id or class?', $id ? 'The "'.$id.'"' : 'inline'));
                 }
 
-                return $return.\sprintf('%s::%s(%s)', $this->dumpLiteralClass($class), $callable[1], $arguments ? implode(', ', $arguments) : '').$tail;
+                $code = \sprintf('%s::%s(%s)', $this->dumpLiteralClass($class), $callable[1], $arguments ? implode(', ', $arguments) : '');
+                if ($arguments) {
+                    $factoryBound ??= $this->bindInstanceExpression($callable, $return, $statementBound);
+                }
+
+                return $return.$code.$tail;
             }
 
             if (str_starts_with($class, 'new ')) {
@@ -1279,7 +1686,15 @@ class PhpDumper extends Dumper
         }
 
         if (!$asGhostObject) {
-            return $return.\sprintf('new %s(%s)', $this->dumpLiteralClass($this->dumpValue($class)), implode(', ', $arguments)).$tail;
+            static $constructorBound;
+            if ($constructorBound && null !== $code = instanceExpression($this, $class, $arguments)) {
+                return $return.$code.$tail;
+            }
+
+            $code = \sprintf('new %s(%s)', $this->dumpLiteralClass($this->dumpValue($class)), implode(', ', $arguments));
+            $constructorBound ??= $this->bindInstanceExpression($class, $return, $statementBound);
+
+            return $return.$code.$tail;
         }
 
         if (!method_exists($this->container->getParameterBag()->resolveValue($class), '__construct')) {
@@ -1287,6 +1702,25 @@ class PhpDumper extends Dumper
         }
 
         return $return.\sprintf('($lazyLoad->__construct(%s) && false ?: $lazyLoad)', implode(', ', $arguments)).$tail;
+    }
+
+    private function bindInstanceExpression(mixed $target, string $prefix, int &$statementBound): bool
+    {
+        if (!\defined('SYMFONY_RUST_ABI_1') || !\function_exists('symfony_rust_instance_expression')) {
+            return false;
+        }
+        if (!\function_exists('symfony_rust_instance_binding')) {
+            return (bool) instanceExpression($this, $target, null);
+        }
+
+        // PHP just formatted the class and joined its arguments at the original call sites.
+        $sites = instanceBinding($this, $target, $prefix);
+        if (null === $sites) {
+            return false;
+        }
+        $statementBound |= $sites;
+
+        return true;
     }
 
     private function startClass(string $class, string $baseClass, bool $hasProxyClasses): string
@@ -1320,15 +1754,27 @@ class PhpDumper extends Dumper
                 {
 
             EOF;
-        $code = str_replace("    private const DEPRECATED_PARAMETERS = [];\n\n", $this->addDeprecatedParameters(), $code);
-        $code = str_replace("    private const NONEMPTY_PARAMETERS = [];\n\n", $this->addNonEmptyParameters(), $code);
+        static $enabled, $bound = 0;
+        if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_container_header'))
+            && \is_string($native = containerHeader($this, $code, $bound))
+        ) {
+            $code = $native;
+        } else {
+            $code = str_replace("    private const DEPRECATED_PARAMETERS = [];\n\n", $this->addDeprecatedParameters(), $code);
+            $code = str_replace("    private const NONEMPTY_PARAMETERS = [];\n\n", $this->addNonEmptyParameters(), $code);
 
-        if ($this->asFiles) {
-            $code = str_replace('__construct()', '__construct(private array $buildParameters = [], protected string $containerDir = __DIR__)', $code);
+            if ($this->asFiles) {
+                $code = str_replace('__construct()', '__construct(private array $buildParameters = [], protected string $containerDir = __DIR__)', $code);
 
-            if (null !== $this->targetDirRegex) {
-                $code = str_replace('$parameters = []', "\$targetDir;\n    protected \$parameters = []", $code);
-                $code .= '        $this->targetDir = \\dirname($containerDir);'."\n";
+                if (null !== $this->targetDirRegex) {
+                    $code = str_replace('$parameters = []', "\$targetDir;\n    protected \$parameters = []", $code);
+                    $code .= '        $this->targetDir = \\dirname($containerDir);'."\n";
+                }
+            }
+
+            // Each layout has its own str_replace calls. Record them only after PHP succeeds.
+            if (isset($native)) {
+                $bound |= $native;
             }
         }
 
@@ -1342,9 +1788,16 @@ class PhpDumper extends Dumper
         }
         $code .= "        \$this->services = \$this->privates = [];\n";
 
-        $code .= $this->addSyntheticIds();
-        $code .= $this->addMethodMap();
-        $code .= $this->asFiles && !$this->inlineFactories ? $this->addFileMap() : '';
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_factory_tables')
+            && null !== $tables = factoryTables($this)
+        ) {
+            $code .= $this->applyFactoryEntries($tables);
+            unset($tables);
+        } else {
+            $code .= $this->addSyntheticIds();
+            $code .= $this->addMethodMap();
+            $code .= $this->asFiles && !$this->inlineFactories ? $this->addFileMap() : '';
+        }
         $code .= $this->addAliases();
         $code .= $this->addInlineRequires($hasProxyClasses);
         $code .= <<<EOF
@@ -1413,23 +1866,74 @@ class PhpDumper extends Dumper
 
     private function addSyntheticIds(): string
     {
-        $code = '';
-        foreach ($this->sortedDefinitions as $id => $definition) {
-            if ($definition->isSynthetic() && 'service_container' !== $id) {
-                $code .= '            '.$this->doExport($id)." => true,\n";
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_synthetic_entries') && null !== $code = syntheticEntries($this->sortedDefinitions)) {
+            // Bind the original export calls once, on the first visible ID.
+            static $exportBound = false;
+            if (!$exportBound && '' !== $code) {
+                $this->doExport('');
+                $exportBound = true;
+            }
+        } else {
+            $code = '';
+            foreach ($this->sortedDefinitions as $id => $definition) {
+                if ($definition->isSynthetic() && 'service_container' !== $id) {
+                    $code .= '            '.$this->doExport($id)." => true,\n";
+                }
             }
         }
 
         return $code ? "        \$this->syntheticIds = [\n{$code}        ];\n" : '';
     }
 
-    private function addRemovedIds(): string
+    private function removedEntries(mixed $ids, bool $files): string
+    {
+        $entries = \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_removed_entries') ? removedEntries($ids, $files) : null;
+        $code = '';
+        $indent = $files ? '    ' : '            ';
+        foreach ($ids as $id) {
+            // Keep the first call on the same PHP instruction as later calls.
+            $anonymous = !$files && preg_match(ContainerBuilder::ANONYMOUS_ID_REGEXP, $id);
+            if (null !== $entries) {
+                // Bind the export calls once, on the first visible ID.
+                static $exportBound = false;
+                if (!$exportBound && '' !== $entries) {
+                    $this->doExport('');
+                    $exportBound = true;
+                }
+
+                return $entries;
+            }
+            if (!$anonymous) {
+                $code .= $indent.$this->doExport($id)." => true,\n";
+            }
+        }
+
+        return $code;
+    }
+
+    private function addRemovedIds(bool $file = false): string
     {
         $ids = $this->container->getRemovedIds();
-        foreach ($this->container->getDefinitions() as $id => $definition) {
-            if (!$definition->isPublic() && '.' !== ($id[0] ?? '-')) {
-                $ids[$id] = true;
+        $definitions = $this->container->getDefinitions();
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_private_ids') && null !== $merged = privateIds($ids, $definitions)) {
+            $ids = $merged;
+            unset($merged);
+        } else {
+            foreach ($definitions as $id => $definition) {
+                if (!$definition->isPublic() && '.' !== ($id[0] ?? '-')) {
+                    $ids[$id] = true;
+                }
             }
+        }
+        unset($definitions);
+
+        if ($file) {
+            if (!$ids = array_keys($ids)) {
+                return '';
+            }
+            sort($ids);
+
+            return "<?php\n\nreturn [\n".$this->removedEntries($ids, true)."];\n";
         }
         if (!$ids) {
             return '';
@@ -1437,16 +1941,9 @@ class PhpDumper extends Dumper
         if ($this->asFiles) {
             $code = "require \$this->containerDir.\\DIRECTORY_SEPARATOR.'removed-ids.php'";
         } else {
-            $code = '';
             $ids = array_keys($ids);
             sort($ids);
-            foreach ($ids as $id) {
-                if (preg_match(ContainerBuilder::ANONYMOUS_ID_REGEXP, $id)) {
-                    continue;
-                }
-                $code .= '            '.$this->doExport($id)." => true,\n";
-            }
-
+            $code = $this->removedEntries($ids, false);
             $code = "[\n{$code}        ]";
         }
 
@@ -1469,10 +1966,32 @@ class PhpDumper extends Dumper
         if (!$deprecated = $bag->allDeprecated()) {
             return '';
         }
-        $code = '';
-        ksort($deprecated);
-        foreach ($deprecated as $param => $deprecation) {
-            $code .= '        '.$this->doExport($param).' => ['.implode(', ', array_map($this->doExport(...), $deprecation))."],\n";
+
+        static $bound = 0;
+        if ($bound && \is_string($native = parameterMetadata($deprecated, true, $bound))) {
+            $code = $native;
+        } else {
+            $first = !$bound && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_parameter_metadata');
+            $code = '';
+            ksort($deprecated);
+            foreach ($deprecated as $param => $deprecation) {
+                $code .= '        '.$this->doExport($param).' => ['.implode(', ', array_map($this->doExport(...), $deprecation))."],\n";
+
+                // Bind the namespace calls on the first row before batching the rest.
+                if ($first) {
+                    $first = false;
+                    if (\is_string($native = parameterMetadata($deprecated, true, 0))) {
+                        $bound = 1;
+                        $code .= $native;
+                        break;
+                    }
+                }
+            }
+
+            // Multiline messages bind extra calls in doExport().
+            if (isset($native) && \is_int($native)) {
+                $bound = $native;
+            }
         }
 
         return "    private const DEPRECATED_PARAMETERS = [\n{$code}    ];\n\n";
@@ -1487,21 +2006,78 @@ class PhpDumper extends Dumper
         if (!$nonEmpty = $bag->allNonEmpty()) {
             return '';
         }
-        $code = '';
-        ksort($nonEmpty);
-        foreach ($nonEmpty as $param => $message) {
-            $code .= '        '.$this->doExport($param).' => '.$this->doExport($message).",\n";
+
+        static $bound = 0;
+        if ($bound && \is_string($native = parameterMetadata($nonEmpty, false, $bound))) {
+            $code = $native;
+        } else {
+            $first = !$bound && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_parameter_metadata');
+            $code = '';
+            ksort($nonEmpty);
+            foreach ($nonEmpty as $param => $message) {
+                $code .= '        '.$this->doExport($param).' => '.$this->doExport($message).",\n";
+
+                // Bind the namespace calls on the first row before batching the rest.
+                if ($first) {
+                    $first = false;
+                    if (\is_string($native = parameterMetadata($nonEmpty, false, 0))) {
+                        $bound = 1;
+                        $code .= $native;
+                        break;
+                    }
+                }
+            }
+
+            // Multiline messages bind extra calls in doExport().
+            if (isset($native) && \is_int($native)) {
+                $bound = $native;
+            }
         }
 
         return "    private const NONEMPTY_PARAMETERS = [\n{$code}    ];\n\n";
     }
 
+    private function factoryEntries(bool $files): ?string
+    {
+        if (!\defined('SYMFONY_RUST_ABI_1') || !\function_exists('symfony_rust_factory_entries')
+            || !isset($this->asFiles, $this->inlineFactories, $this->hotPathTag, $this->usedMethodNames, $this->serviceIdToMethodNameMap)
+        ) {
+            return null;
+        }
+        $mode = $files ? 2 : ($this->asFiles && !$this->inlineFactories ? 1 : 0);
+        if (null === $batch = factoryEntries($this->sortedDefinitions, $this->serviceIdToMethodNameMap, $this->usedMethodNames, $this->hotPathTag, $mode)) {
+            return null;
+        }
+
+        return $this->applyFactoryEntries($batch);
+    }
+
+    private function applyFactoryEntries(string|array $batch): string
+    {
+        // Bind only the unqualified functions used by this batch.
+        if ('' === $batch) {
+            return '';
+        }
+        $this->doExport('');
+        if (\is_string($batch)) {
+            return $batch;
+        }
+        if (null !== $batch[1]) {
+            $this->generateMethodName($batch[1]);
+        }
+        [, , $this->serviceIdToMethodNameMap, $this->usedMethodNames] = $batch;
+
+        return $batch[0];
+    }
+
     private function addMethodMap(): string
     {
-        $code = '';
-        foreach ($this->sortedDefinitions as $id => $definition) {
-            if (!$definition->isSynthetic() && $definition->isPublic() && (!$this->asFiles || $this->inlineFactories || $this->isHotPath($definition))) {
-                $code .= '            '.$this->doExport($id).' => '.$this->doExport($this->generateMethodName($id)).",\n";
+        if (null === $code = $this->factoryEntries(false)) {
+            $code = '';
+            foreach ($this->sortedDefinitions as $id => $definition) {
+                if (!$definition->isSynthetic() && $definition->isPublic() && (!$this->asFiles || $this->inlineFactories || $this->isHotPath($definition))) {
+                    $code .= '            '.$this->doExport($id).' => '.$this->doExport($this->generateMethodName($id)).",\n";
+                }
             }
         }
 
@@ -1518,10 +2094,12 @@ class PhpDumper extends Dumper
 
     private function addFileMap(): string
     {
-        $code = '';
-        foreach ($this->sortedDefinitions as $id => $definition) {
-            if (!$definition->isSynthetic() && $definition->isPublic() && !$this->isHotPath($definition)) {
-                $code .= \sprintf("            %s => '%s',\n", $this->doExport($id), $this->generateMethodName($id));
+        if (null === $code = $this->factoryEntries(true)) {
+            $code = '';
+            foreach ($this->sortedDefinitions as $id => $definition) {
+                if (!$definition->isSynthetic() && $definition->isPublic() && !$this->isHotPath($definition)) {
+                    $code .= \sprintf("            %s => '%s',\n", $this->doExport($id), $this->generateMethodName($id));
+                }
             }
         }
 
@@ -1530,25 +2108,30 @@ class PhpDumper extends Dumper
 
     private function addAliases(): string
     {
-        if (!$aliases = $this->container->getAliases()) {
+        if ([] === $aliases = $this->container->getAliases()) {
             return "\n        \$this->aliases = [];\n";
         }
 
-        $code = "        \$this->aliases = [\n";
         ksort($aliases);
-        foreach ($aliases as $alias => $id) {
-            if ($id->isDeprecated()) {
-                continue;
-            }
+        if (!\defined('SYMFONY_RUST_ABI_1') || !\function_exists('symfony_rust_alias_entries') || null === $code = aliasEntries($aliases)) {
+            $code = '';
+            foreach ($aliases as $alias => $id) {
+                if ($id->isDeprecated()) {
+                    continue;
+                }
 
-            $id = (string) $id;
-            while (isset($aliases[$id])) {
-                $id = (string) $aliases[$id];
+                $id = (string) $id;
+                while (isset($aliases[$id])) {
+                    $id = (string) $aliases[$id];
+                }
+                $code .= '            '.$this->doExport($alias).' => '.$this->doExport($id).",\n";
             }
-            $code .= '            '.$this->doExport($alias).' => '.$this->doExport($id).",\n";
+        } elseif ('' !== $code) {
+            // Bind the original export functions on the first visible alias.
+            $this->doExport('');
         }
 
-        return $code."        ];\n";
+        return "        \$this->aliases = [\n{$code}        ];\n";
     }
 
     private function addDeprecatedAliases(): string
@@ -1610,6 +2193,17 @@ class PhpDumper extends Dumper
             }
         }
 
+        if (($lineage || $hasProxyClasses) && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_includes')
+            && null !== $batch = serviceIncludes($lineage, $this->inlinedRequires, $hasProxyClasses ? 'hot_proxy' : 'hot')
+        ) {
+            if (\is_string($batch)) {
+                return $batch;
+            }
+            [$code, $this->inlinedRequires] = $batch;
+
+            return $code;
+        }
+
         $code = '';
 
         foreach ($lineage as $file) {
@@ -1647,25 +2241,57 @@ class PhpDumper extends Dumper
             return '';
         }
 
-        $php = [];
-        $dynamicPhp = [];
-
-        foreach ($bag->all() as $key => $value) {
-            if ($key !== $resolvedKey = $this->container->resolveEnvPlaceholders($key)) {
-                throw new InvalidArgumentException(\sprintf('Parameter name cannot use env parameters: "%s".', $resolvedKey));
-            }
-            $hasEnum = false;
-            $export = $this->exportParameters([$value], '', 12, $hasEnum);
-            $export = explode('0 => ', substr(rtrim($export, " ]\n"), 2, -1), 2);
-
-            if ($hasEnum || preg_match("/\\\$container->(?:getEnv\('(?:[-.\w\\\\]*+:)*+[\w.]*+'\)|targetDir\.'')/", $export[1])) {
-                $dynamicPhp[$key] = \sprintf('%s%s => %s,', $export[0], $this->export($key), $export[1]);
+        static $enabled, $bound = 0;
+        $enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_parameter_defaults');
+        $first = $enabled && !$bound && !$this->exportedVariables && null === $this->targetDirRegex;
+        if ($enabled && !$first && \is_array($native = parameterDefaults($this, $bag, $bound))) {
+            [$parameters, $dynamicPhp] = $native;
+            foreach ($dynamicPhp as $key => $_) {
                 $this->dynamicParameters[$key] = true;
-            } else {
-                $php[] = \sprintf('%s%s => %s,', $export[0], $this->export($key), $export[1]);
+            }
+        } else {
+            $php = [];
+            $dynamicPhp = [];
+
+            foreach ($bag->all() as $key => $value) {
+                if ($key !== $resolvedKey = $this->container->resolveEnvPlaceholders($key)) {
+                    throw new InvalidArgumentException(\sprintf('Parameter name cannot use env parameters: "%s".', $resolvedKey));
+                }
+                $hasEnum = false;
+                $export = $this->exportParameters([$value], '', 12, $hasEnum);
+                $export = explode('0 => ', substr(rtrim($export, " ]\n"), 2, -1), 2);
+
+                if ($hasEnum || preg_match("/\\\$container->(?:getEnv\('(?:[-.\w\\\\]*+:)*+[\w.]*+'\)|targetDir\.'')/", $export[1])) {
+                    $dynamicPhp[$key] = \sprintf('%s%s => %s,', $export[0], $this->export($key), $export[1]);
+                    $this->dynamicParameters[$key] = true;
+                } else {
+                    $php[] = \sprintf('%s%s => %s,', $export[0], $this->export($key), $export[1]);
+                }
+
+                // The first row binds the original PHP functions. A boolean
+                // tells Rust to skip it and whether preg_match was skipped.
+                if ($first) {
+                    $first = false;
+                    if (\is_array($native = parameterDefaults($this, $bag, $hasEnum))) {
+                        [$tail, $deferred, $native] = $native;
+                        if ('' !== $tail) {
+                            $php[] = $tail;
+                        }
+                        foreach ($deferred as $name => $row) {
+                            $dynamicPhp[$name] = $row;
+                            $this->dynamicParameters[$name] = true;
+                        }
+                        break;
+                    }
+                }
+            }
+            $parameters = \sprintf("[\n%s\n%s]", implode("\n", $php), str_repeat(' ', 8));
+
+            // Bind only the calls that completed in this method and its exporter.
+            if (isset($native)) {
+                $bound |= $native;
             }
         }
-        $parameters = \sprintf("[\n%s\n%s]", implode("\n", $php), str_repeat(' ', 8));
 
         $code = <<<'EOF'
 
@@ -1726,19 +2352,41 @@ class PhpDumper extends Dumper
 
             EOF;
 
+        // Each guard uses a separate namespace binding. A later change to
+        // PCRE limits must still call the function selected on first use.
+        static $blocks, $bindings = 0;
+        $blocks ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_parameter_block');
         if (!$this->asFiles) {
-            $code = preg_replace('/^.*buildParameters.*\n.*\n.*\n\n?/m', '', $code);
+            if ($blocks && null !== $filtered = parameterBlock($code, 1, $bindings)) {
+                $code = $filtered;
+                $bindings |= 1;
+            } else {
+                $replace = $bindings & 1 ? replacePattern(...) : preg_replace(...);
+                $code = $replace('/^.*buildParameters.*\n.*\n.*\n\n?/m', '', $code);
+            }
         }
 
         if (!$bag instanceof ParameterBag || !$bag->allDeprecated()) {
-            $code = preg_replace("/\n.*DEPRECATED_PARAMETERS.*\n.*\n.*\n/m", '', $code, 1);
+            if ($blocks && null !== $filtered = parameterBlock($code, 2, $bindings)) {
+                $code = $filtered;
+                $bindings |= 2;
+            } else {
+                $replace = $bindings & 2 ? replacePattern(...) : preg_replace(...);
+                $code = $replace("/\n.*DEPRECATED_PARAMETERS.*\n.*\n.*\n/m", '', $code, 1);
+            }
             $code = str_replace(', self::DEPRECATED_PARAMETERS', ', []', $code);
         }
 
         if (!$bag instanceof ParameterBag || !$bag->allNonEmpty()) {
             $code = str_replace(', extraMessage: self::NONEMPTY_PARAMETERS[$name] ?? null', '', $code);
             $code = str_replace(', self::NONEMPTY_PARAMETERS', '', $code);
-            $code = preg_replace("/\n.*NONEMPTY_PARAMETERS.*\n.*\n.*\n/m", '', $code, 1);
+            if ($blocks && null !== $filtered = parameterBlock($code, 4, $bindings)) {
+                $code = $filtered;
+                $bindings |= 4;
+            } else {
+                $replace = $bindings & 4 ? replacePattern(...) : preg_replace(...);
+                $code = $replace("/\n.*NONEMPTY_PARAMETERS.*\n.*\n.*\n/m", '', $code, 1);
+            }
         }
 
         if ($dynamicPhp) {
@@ -1782,6 +2430,28 @@ class PhpDumper extends Dumper
      */
     private function exportParameters(array $parameters, string $path = '', int $indent = 12, bool &$hasEnum = false): string
     {
+        static $enabled, $bound = 0, $empty = [];
+        if (!$parameters && isset($empty[$indent])) {
+            return $empty[$indent];
+        }
+
+        if ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_parameter_export')) {
+            $native = parameterExport($this, $parameters, $indent, $bound);
+            if (\is_string($native)) {
+                // A native result confirms both closing calls are bound.
+                if (!$parameters) {
+                    $empty[$indent] = $native;
+                }
+
+                return $native;
+            }
+            if (\is_array($native)) {
+                $hasEnum = true;
+
+                return $native[0];
+            }
+        }
+
         $php = [];
         foreach ($parameters as $key => $value) {
             if (\is_array($value)) {
@@ -1806,7 +2476,13 @@ class PhpDumper extends Dumper
             $php[] = \sprintf('%s%s => %s,', str_repeat(' ', $indent), $this->export($key), $value);
         }
 
-        return \sprintf("[\n%s\n%s]", implode("\n", $php), str_repeat(' ', $indent - 4));
+        $result = \sprintf("[\n%s\n%s]", implode("\n", $php), str_repeat(' ', $indent - 4));
+        // Remember only calls that completed at their original PHP sites.
+        if (isset($native)) {
+            $bound |= $native;
+        }
+
+        return $result;
     }
 
     private function endClass(): string
@@ -1824,37 +2500,82 @@ class PhpDumper extends Dumper
         }
 
         // re-indent the wrapped code
-        $code = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $code)));
+        static $conditionBound = false;
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_block')
+            && \is_string($block = serviceBlock($code, $conditionBound))
+        ) {
+            $code = $block;
+        } else {
+            $code = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $code)));
+            if (false === ($block ?? null)) {
+                $conditionBound = true;
+            }
+        }
 
         return \sprintf("        if (%s) {\n%s        }\n", $condition, $code);
     }
 
     private function getServiceConditionals(mixed $value): string
     {
-        $conditions = [];
-        foreach (ContainerBuilder::getInitializedConditionals($value) as $service) {
-            if (!$this->container->hasDefinition($service)) {
-                return 'false';
+        static $bound = 0;
+        if ((\is_array($value) || $value instanceof Reference)
+            && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_conditionals') && \function_exists('sprintf')
+            && \is_array($native = serviceConditionals($this, $value, $bound))
+        ) {
+            $conditions = $native;
+        } elseif (false === ($native ?? null)) {
+            return 'false';
+        } else {
+            $conditions = [];
+            foreach (ContainerBuilder::getInitializedConditionals($value) as $service) {
+                if (!$this->container->hasDefinition($service)) {
+                    if (isset($native)) {
+                        $bound |= $native;
+                    }
+
+                    return 'false';
+                }
+                $conditions[] = \sprintf('isset($container->%s[%s])', $this->container->getDefinition($service)->isPublic() ? 'services' : 'privates', $this->doExport($service));
             }
-            $conditions[] = \sprintf('isset($container->%s[%s])', $this->container->getDefinition($service)->isPublic() ? 'services' : 'privates', $this->doExport($service));
-        }
-        foreach (ContainerBuilder::getServiceConditionals($value) as $service) {
-            if ($this->container->hasDefinition($service) && !$this->container->getDefinition($service)->isPublic()) {
-                continue;
+            foreach (ContainerBuilder::getServiceConditionals($value) as $service) {
+                if ($this->container->hasDefinition($service) && !$this->container->getDefinition($service)->isPublic()) {
+                    continue;
+                }
+
+                $conditions[] = \sprintf('$container->has(%s)', $this->doExport($service));
             }
 
-            $conditions[] = \sprintf('$container->has(%s)', $this->doExport($service));
+            if (isset($native)) {
+                $bound |= $native;
+            }
         }
 
-        if (!$conditions) {
-            return '';
-        }
-
-        return implode(' && ', $conditions);
+        // Keep the namespace binding at the same PHP call site for both paths.
+        return $conditions ? implode(' && ', $conditions) : '';
     }
 
     private function getDefinitionsFromArguments(array $arguments, ?\SplObjectStorage $definitions = null, array &$calls = [], ?bool $byConstructor = null): \SplObjectStorage
     {
+        static $minimum;
+
+        if (null === $definitions && !$calls && null === $byConstructor && 1 === \count($arguments) && isset($arguments[0])
+            && self::class === $this::class && isset($this->container)
+            && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_inline_graph')
+            && null !== $graph = inlineGraph($this->container, $arguments[0], null !== $minimum)
+        ) {
+            $definitions = new \SplObjectStorage();
+            if (true === $graph) {
+                $definitions[$arguments[0]] = 1;
+            } else {
+                [$items, $calls] = $graph;
+                foreach ($items as [$definition, $count]) {
+                    $definitions[$definition] = $count;
+                }
+            }
+
+            return $definitions;
+        }
+
         $definitions ??= new \SplObjectStorage();
 
         foreach ($arguments as $argument) {
@@ -1870,7 +2591,9 @@ class PhpDumper extends Dumper
                 if (!isset($calls[$id])) {
                     $calls[$id] = [0, $argument->getInvalidBehavior(), $byConstructor];
                 } else {
-                    $calls[$id][1] = min($calls[$id][1], $argument->getInvalidBehavior());
+                    // Bind on the first merge, before the getter can define a namespace override.
+                    $minimum ??= min(...);
+                    $calls[$id][1] = $minimum($calls[$id][1], $argument->getInvalidBehavior());
                 }
 
                 ++$calls[$id][0];
@@ -1908,22 +2631,49 @@ class PhpDumper extends Dumper
         return $callable instanceof Reference || (\is_array($callable) && ($callable[0] ?? null) instanceof Reference);
     }
 
+    private function dumpArray(array $value, bool $interpolate): string
+    {
+        if ($value && $interpolate && false !== $param = array_search($value, $this->container->getParameterBag()->all(), true)) {
+            return $this->dumpValue("%$param%");
+        }
+        static $arrayEnabled, $emptyArray, $arrayBound = 0;
+        if (!$value && isset($emptyArray)) {
+            return $emptyArray;
+        }
+
+        if (($arrayEnabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_array_dump'))
+            && \is_string($array = arrayDump($this, $value, $interpolate, $arrayBound))
+        ) {
+            // Only a native result has validated the original namespace bindings.
+            if (!$value) {
+                $emptyArray = $array;
+            }
+
+            return $array;
+        }
+
+        $isList = array_is_list($value);
+        $code = [];
+        foreach ($value as $k => $v) {
+            $code[] = $isList ? $this->dumpValue($v, $interpolate) : \sprintf('%s => %s', $this->dumpValue($k, $interpolate), $this->dumpValue($v, $interpolate));
+        }
+
+        $result = \sprintf('[%s]', implode(', ', $code));
+        // Remember only calls that completed at their original PHP sites.
+        if (isset($array)) {
+            $arrayBound |= $array;
+        }
+
+        return $result;
+    }
+
     /**
      * @throws RuntimeException
      */
     private function dumpValue(mixed $value, bool $interpolate = true): string
     {
         if (\is_array($value)) {
-            if ($value && $interpolate && false !== $param = array_search($value, $this->container->getParameterBag()->all(), true)) {
-                return $this->dumpValue("%$param%");
-            }
-            $isList = array_is_list($value);
-            $code = [];
-            foreach ($value as $k => $v) {
-                $code[] = $isList ? $this->dumpValue($v, $interpolate) : \sprintf('%s => %s', $this->dumpValue($k, $interpolate), $this->dumpValue($v, $interpolate));
-            }
-
-            return \sprintf('[%s]', implode(', ', $code));
+            return $this->dumpArray($value, $interpolate);
         } elseif ($value instanceof ArgumentInterface) {
             if ($value instanceof LazyProxyArgument) {
                 [$reference, , $resolvedReference] = $value->getValues();
@@ -1935,12 +2685,26 @@ class PhpDumper extends Dumper
                 return $this->dumpValue($resolvedReference, $interpolate);
             }
 
-            $scope = [$this->definitionVariables, $this->referenceVariables];
+            $definitions = $this->definitionVariables;
+            $references = $this->referenceVariables;
             $this->definitionVariables = $this->referenceVariables = null;
 
             try {
                 if ($value instanceof ServiceClosureArgument) {
                     $value = $value->getValues()[0];
+                    static $closureEnabled, $closureBound = 0;
+                    if ($interpolate && ($closureEnabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_closure_dump'))) {
+                        $closure = closureDump($this, $value, $closureBound);
+                        if (\is_array($closure)) {
+                            $this->exportedVariables += $closure[1];
+
+                            return $closure[0];
+                        }
+                        if (\is_string($closure)) {
+                            return $closure;
+                        }
+                    }
+
                     $code = $this->dumpValue($value, $interpolate);
 
                     $returnedType = '';
@@ -1967,23 +2731,55 @@ class PhpDumper extends Dumper
                         $attribute = \sprintf('#[\Closure(%s)] ', $attribute);
                     }
 
-                    return \sprintf('%sfn ()%s => %s', $attribute, $returnedType, $code);
+                    $result = \sprintf('%sfn ()%s => %s', $attribute, $returnedType, $code);
+                    // Each type spelling can bind a different namespace function.
+                    if (isset($closure)) {
+                        $closureBound |= $closure;
+                    }
+
+                    return $result;
                 }
 
                 if ($value instanceof EnvClosureArgument) {
+                    static $envEnabled, $envBound = 0;
+                    if (($envEnabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_env_closure_dump'))
+                        && \is_string($env = envClosureDump($this, $value, $envBound))
+                    ) {
+                        return $env;
+                    }
+
                     $closure = \sprintf('fn () => %s', $this->export($value->getValue()));
                     $code = \sprintf('new \\%s(%s, %s)', EnvClosure::class, $closure, $this->export($value->getDefault()));
 
-                    return $value->isStringable() ? $code : (null !== $value->getDefault() ? $code.'->__invoke(...)' : $closure);
+                    $result = $value->isStringable() ? $code : (null !== $value->getDefault() ? $code.'->__invoke(...)' : $closure);
+                    // Bind only the functions used by this placeholder shape.
+                    if (isset($env)) {
+                        $envBound |= $env;
+                    }
+
+                    return $result;
                 }
 
                 if ($value instanceof TaggedClassMapArgument) {
-                    return $this->dumpValue($value->getValues(), $interpolate);
+                    return $this->dumpArray($value->getValues(), $interpolate);
                 }
 
                 if ($value instanceof IteratorArgument) {
                     if (!$values = $value->getValues()) {
                         return 'new RewindableGenerator(fn () => new \EmptyIterator(), 0)';
+                    }
+
+                    static $iteratorEnabled, $iteratorBound = 0;
+                    if ($interpolate && ($iteratorEnabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_iterator_dump'))) {
+                        $iterator = iteratorDump($this, $values, $iteratorBound);
+                        if (\is_array($iterator)) {
+                            $this->exportedVariables += $iterator[1];
+
+                            return $iterator[0];
+                        }
+                        if (\is_string($iterator)) {
+                            return $iterator;
+                        }
                     }
 
                     $code = [];
@@ -2002,10 +2798,31 @@ class PhpDumper extends Dumper
 
                     $code[] = \sprintf('        }, %s)', \count($operands) > 1 ? 'fn () => '.implode(' + ', $operands) : $operands[0]);
 
-                    return implode("\n", $code);
+                    $result = implode("\n", $code);
+                    // Wait until PHP has bound all the functions used by this iterator.
+                    if (isset($iterator)) {
+                        $iteratorBound |= $iterator;
+                    }
+
+                    return $result;
                 }
 
                 if ($value instanceof ServiceLocatorArgument) {
+                    static $locatorEnabled, $locatorBound = 0;
+                    if ($locatorEnabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_locator_dump')) {
+                        $batch = locatorDump($this, $value, $locatorBound);
+                        if (\is_array($batch)) {
+                            [$batch, $located, $exports] = $batch;
+                            $this->locatedIds += $located;
+                            $this->exportedVariables += $exports;
+                        }
+                        if (\is_string($batch)) {
+                            $this->addGetService = true;
+
+                            return $batch;
+                        }
+                    }
+
                     $serviceMap = '';
                     $serviceTypes = '';
                     foreach ($value->getValues() as $k => $v) {
@@ -2033,12 +2850,17 @@ class PhpDumper extends Dumper
                         $serviceTypes .= \sprintf("\n            %s => %s,", $this->export($k), $this->export($v instanceof TypedReference ? $v->getType() : '?'));
                         $this->locatedIds[$id] = true;
                     }
+                    // Bind namespace functions at their original sites before reusing a batch.
+                    if (isset($batch)) {
+                        $locatorBound |= $batch;
+                    }
                     $this->addGetService = true;
 
                     return \sprintf('new \%s($container->getService ??= $container->getService(...), [%s%s], [%s%s])', ServiceLocator::class, $serviceMap, $serviceMap ? "\n        " : '', $serviceTypes, $serviceTypes ? "\n        " : '');
                 }
             } finally {
-                [$this->definitionVariables, $this->referenceVariables] = $scope;
+                $this->definitionVariables = $definitions;
+                $this->referenceVariables = $references;
             }
         } elseif ($value instanceof Definition) {
             if ($value->hasErrors() && $e = $value->getErrors()) {
@@ -2083,15 +2905,44 @@ class PhpDumper extends Dumper
         } elseif ($value instanceof Parameter) {
             return $this->dumpParameter($value);
         } elseif ($interpolate && \is_string($value)) {
-            if (preg_match('/^%([^%\s]+)%$/D', $value, $match)) {
-                // we do this to deal with non string values (Boolean, integer, ...)
-                // the preg_replace_callback converts them to strings
+            static $textBound;
+            $exported = null;
+            if ($textBound && null !== $name = dumperText($value)) {
+                if (false !== $name) {
+                    return $this->dumpParameter($name);
+                }
+
+                $exported = $this->export($value);
+                $parts = dumperText($exported, true);
+                if (\is_string($parts)) {
+                    return $parts;
+                }
+                if (null !== $parts) {
+                    $code = $parts[0];
+                    try {
+                        for ($i = 1, $count = \count($parts); $i < $count; $i += 2) {
+                            $code .= "'.".$this->dumpParameter($parts[$i]).".'".$parts[$i + 1];
+                        }
+                    } catch (\Throwable $e) {
+                        parameterFailed();
+
+                        throw $e;
+                    }
+                }
+            } elseif (preg_match('/^%([^%\s]+)%$/D', $value, $match)) {
+                // A whole parameter retains its type.
                 return $this->dumpParameter($match[1]);
             }
 
-            $replaceParameters = fn ($match) => "'.".$this->dumpParameter($match[2]).".'";
+            // Resolve both namespace functions before export can register an override.
+            $result = str_replace('%%', '%', $code ?? preg_replace_callback(
+                '/(?<!%)(%)([^%\s\']+)\1/',
+                fn ($match) => "'.".$this->dumpParameter($match[2]).".'",
+                false === ($name ?? null) ? $exported : $this->export($value)
+            ));
+            $textBound ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_dumper_text') && \function_exists('symfony_rust_parameter_failed') && dumperText();
 
-            return str_replace('%%', '%', preg_replace_callback('/(?<!%)(%)([^%\s\']+)\1/', $replaceParameters, $this->export($value)));
+            return $result;
         } elseif ($value instanceof \UnitEnum) {
             return \sprintf('\%s::%s', $value::class, $value->name);
         } elseif ($value instanceof AbstractArgument) {
@@ -2113,42 +2964,82 @@ class PhpDumper extends Dumper
         if (str_contains($class, '$')) {
             return \sprintf('${($_ = %s) && false ?: "_"}', $class);
         }
+
+        static $bound;
+        if ($bound && null !== $name = literalClass($class)) {
+            return $name;
+        }
         if (!str_starts_with($class, "'") || !preg_match('/^\'(?:\\\{2})?[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\\\{2}[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)*\'$/', $class)) {
             throw new RuntimeException(\sprintf('Cannot dump definition because of invalid class name (%s).', $class ?: 'n/a'));
         }
 
         $class = substr(str_replace('\\\\', '\\', $class), 1, -1);
 
+        // Let the first successful export bind the original namespaced calls.
+        $bound ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_literal_class') && \function_exists('symfony_rust_literal_builtins') && literalBuiltins();
+
         return str_starts_with($class, '\\') ? $class : '\\'.$class;
     }
 
     private function dumpParameter(string $name): string
     {
+        static $enabled, $bound = 0;
+        if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_parameter_dump'))
+            && \is_string($native = parameterDump($this, $name, $bound))
+        ) {
+            return $native;
+        }
+
         if (!$this->container->hasParameter($name) || ($this->dynamicParameters[$name] ?? false)) {
-            return \sprintf('$container->getParameter(%s)', $this->doExport($name));
+            $code = \sprintf('$container->getParameter(%s)', $this->doExport($name));
+        } else {
+            $value = $this->container->getParameter($name);
+            $dumpedValue = $this->dumpValue($value, false);
+            $code = !$value || !\is_array($value) ? $dumpedValue : \sprintf('$container->parameters[%s]', $this->doExport($name));
         }
 
-        $value = $this->container->getParameter($name);
-        $dumpedValue = $this->dumpValue($value, false);
-
-        if (!$value || !\is_array($value)) {
-            return $dumpedValue;
+        // Only remember namespace bindings after the PHP calls succeeded.
+        if (isset($native)) {
+            $bound |= $native;
         }
 
-        return \sprintf('$container->parameters[%s]', $this->doExport($name));
+        return $code;
     }
 
     private function getServiceCall(string $id, ?Reference $reference = null): string
     {
-        while ($this->container->hasAlias($id)) {
-            $id = (string) $this->container->getAlias($id);
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_call') && \function_exists('sprintf')
+            && null !== $definition = serviceCall($this, $id, $reference)
+        ) {
+            if (true === $definition) {
+                return '$container';
+            }
+            if (\is_string($definition)) {
+                // Bind the original export site before a later namespace override.
+                static $exportBound = false;
+                if (!$exportBound && 'null' !== $definition) {
+                    $this->doExport('');
+                    $exportBound = true;
+                }
+
+                return $definition;
+            }
+            if (\is_array($definition)) {
+                [$id, $definition] = $definition;
+            }
+        } else {
+            while ($this->container->hasAlias($id)) {
+                $id = (string) $this->container->getAlias($id);
+            }
+
+            if ('service_container' === $id) {
+                return '$container';
+            }
+
+            $definition = $this->container->hasDefinition($id) ? $this->container->getDefinition($id) : null;
         }
 
-        if ('service_container' === $id) {
-            return '$container';
-        }
-
-        if ($this->container->hasDefinition($id) && $definition = $this->container->getDefinition($id)) {
+        if ($definition) {
             if ($definition->isSynthetic()) {
                 $code = \sprintf('$container->get(%s%s)', $this->doExport($id), null !== $reference ? ', '.$reference->getInvalidBehavior() : '');
             } elseif (null !== $reference && ContainerInterface::IGNORE_ON_UNINITIALIZED_REFERENCE === $reference->getInvalidBehavior()) {
@@ -2201,8 +3092,20 @@ class PhpDumper extends Dumper
         $this->usedMethodNames = [];
 
         if ($reflectionClass = $this->container->getReflectionClass($class)) {
-            foreach ($reflectionClass->getMethods() as $method) {
-                $this->usedMethodNames[strtolower($method->getName())] = true;
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_inherited_methods') && \ReflectionClass::class === $reflectionClass::class) {
+                $names = inheritedMethods($reflectionClass->name ?? null);
+            }
+
+            foreach ($names ?? $reflectionClass->getMethods() as $name => $method) {
+                // Bind the original namespaced function on the first nonempty
+                // table, even if Rust has already folded all method names.
+                $key = strtolower(isset($names) ? $name : $method->getName());
+                if (isset($names)) {
+                    $this->usedMethodNames = $names;
+
+                    return;
+                }
+                $this->usedMethodNames[$key] = true;
             }
         }
     }
@@ -2216,15 +3119,19 @@ class PhpDumper extends Dumper
             return $this->serviceIdToMethodNameMap[$id];
         }
 
-        $i = strrpos($id, '\\');
-        $name = Container::camelize(false !== $i && isset($id[1 + $i]) ? substr($id, 1 + $i) : $id);
-        $name = preg_replace('/[^a-zA-Z0-9_\x7f-\xff]/', '', $name);
-        $methodName = 'get'.$name.'Service';
-        $suffix = 1;
+        if (!\defined('SYMFONY_RUST_ABI_1') || !\function_exists('symfony_rust_dumper_method') || !isset($this->usedMethodNames)
+            || null === $methodName = dumperMethod($id, $this->usedMethodNames)
+        ) {
+            $i = strrpos($id, '\\');
+            $name = Container::camelize(false !== $i && isset($id[1 + $i]) ? substr($id, 1 + $i) : $id);
+            $name = preg_replace('/[^a-zA-Z0-9_\x7f-\xff]/', '', $name);
+            $methodName = 'get'.$name.'Service';
+            $suffix = 1;
 
-        while (isset($this->usedMethodNames[strtolower($methodName)])) {
-            ++$suffix;
-            $methodName = 'get'.$name.$suffix.'Service';
+            while (isset($this->usedMethodNames[strtolower($methodName)])) {
+                ++$suffix;
+                $methodName = 'get'.$name.$suffix.'Service';
+            }
         }
 
         $this->serviceIdToMethodNameMap[$id] = $methodName;
@@ -2235,6 +3142,20 @@ class PhpDumper extends Dumper
 
     private function getNextVariableName(): string
     {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_dumper_variable') && isset($this->variableCount, $this->reservedVariables[0])
+            && null !== $local = dumperVariable($this->variableCount, $this->reservedVariables)
+        ) {
+            if (\is_string($local)) {
+                ++$this->variableCount;
+
+                return $local;
+            }
+
+            [$name, $this->variableCount] = $local;
+
+            return $name;
+        }
+
         $firstChars = self::FIRST_CHARS;
         $firstCharsLength = \strlen($firstChars);
         $nonFirstChars = self::NON_FIRST_CHARS;
@@ -2320,9 +3241,33 @@ class PhpDumper extends Dumper
         return 1 === \count($ids);
     }
 
+    /**
+     * @return ($value is string ? string : mixed)
+     */
     private function export(mixed $value): mixed
     {
-        if (null !== $this->targetDirRegex && \is_string($value) && preg_match($this->targetDirRegex, $value, $matches, \PREG_OFFSET_CAPTURE)) {
+        if (null !== $this->targetDirRegex && \is_string($value)) {
+            static $bound = 0;
+            if ($this->targetDirPlan && null !== $relative = relativePath($this, $value, $bound)) {
+                if (\is_string($relative)) {
+                    return $relative;
+                }
+                if (false === $relative) {
+                    return $this->doExport($value, true);
+                }
+            }
+
+            // Bind preg_match at the original call site before using the directory plan.
+            $found = preg_match($this->targetDirRegex, $value, $matches, \PREG_OFFSET_CAPTURE);
+            if (null === $this->targetDirPlan && false !== $found && isset($this->targetDirMaxMatches)) {
+                $this->targetDirPlan = \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_directory_plan') && \function_exists('symfony_rust_relative_path')
+                    ? directoryPlan($this->targetDirRegex, $this->targetDirMaxMatches) ?? []
+                    : [];
+            }
+            if (!$found) {
+                return $this->doExport($value, true);
+            }
+
             $suffix = $matches[0][1] + \strlen($matches[0][0]);
             $matches[0][1] += \strlen($matches[1][0]);
             $prefix = $matches[0][1] ? $this->doExport(substr($value, 0, $matches[0][1]), true).'.' : '';
@@ -2342,6 +3287,10 @@ class PhpDumper extends Dumper
                 $dirname = \sprintf('\dirname(__DIR__, %d)', $offset + (int) $this->asFiles);
             } elseif ($this->asFiles) {
                 $dirname = "\$container->targetDir.''"; // empty string concatenation on purpose
+            }
+
+            if (isset($relative)) {
+                $bound |= $relative;
             }
 
             if ($prefix || $suffix) {
@@ -2421,6 +3370,14 @@ class PhpDumper extends Dumper
 
     private function getClasses(Definition $definition, string $id): array
     {
+        static $bound = 0;
+
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_preload_classes')
+            && \is_array($native = preloadClasses($this, $definition, $bound))
+        ) {
+            return $native;
+        }
+
         $classes = [];
 
         while ($definition instanceof Definition) {
@@ -2453,6 +3410,11 @@ class PhpDumper extends Dumper
             }
         }
 
+        // Each trim call has an independent namespace binding in PHP.
+        if (isset($native)) {
+            $bound |= $native;
+        }
+
         return $classes;
     }
 
@@ -2460,11 +3422,15 @@ class PhpDumper extends Dumper
     {
         $asGhostObject = false;
 
-        if (['Closure', 'fromCallable'] === $definition->getFactory()) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_proxy_candidates') && null !== $candidate = proxyCandidates($definition)) {
+            if (!$candidate) {
+                return null;
+            }
+        } elseif (['Closure', 'fromCallable'] === $definition->getFactory() || !$definition->isLazy()) {
             return null;
         }
 
-        if (!$definition->isLazy() || !$this->hasProxyDumper) {
+        if (!$this->hasProxyDumper) {
             return null;
         }
 

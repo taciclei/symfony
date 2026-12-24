@@ -16,6 +16,8 @@ use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Contracts\Service\ServiceProviderInterface;
 
+use function symfony_rust_subscriber_plan as subscriberPlan;
+
 /**
  * Compiler pass to inject their service locator to service subscribers.
  *
@@ -29,6 +31,20 @@ class ResolveServiceSubscribersPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
+        static $enabled;
+
+        if ($isRoot && \is_array($value)
+            && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_subscriber_plan'))
+            && self::class === static::class
+            && null !== $last = subscriberPlan($value, null)
+        ) {
+            if (true !== $last) {
+                $this->currentId = $last;
+            }
+
+            return $value;
+        }
+
         if ($value instanceof Reference && $this->serviceLocator && \in_array((string) $value, [ContainerInterface::class, ServiceProviderInterface::class], true)) {
             return new Reference($this->serviceLocator);
         }
@@ -46,6 +62,37 @@ class ResolveServiceSubscribersPass extends AbstractRecursivePass
         }
 
         try {
+            if ($enabled && self::class === static::class && null !== $plan = subscriberPlan($value, $this->serviceLocator)) {
+                if (true !== $plan) {
+                    [$arguments, $properties, $methods] = $plan;
+                    if ($arguments) {
+                        $values = $value->getArguments();
+                        foreach ($arguments as $key) {
+                            $values[$key] = new Reference($this->serviceLocator);
+                        }
+                        $value->setArguments($values);
+                    }
+                    if ($properties) {
+                        $values = $value->getProperties();
+                        foreach ($properties as $key) {
+                            $values[$key] = new Reference($this->serviceLocator);
+                        }
+                        $value->setProperties($values);
+                    }
+                    if ($methods) {
+                        $values = $value->getMethodCalls();
+                        foreach ($methods as $index => $keys) {
+                            foreach ($keys as $key) {
+                                $values[$index][1][$key] = new Reference($this->serviceLocator);
+                            }
+                        }
+                        $value->setMethodCalls($values);
+                    }
+                }
+
+                return $value;
+            }
+
             return parent::processValue($value);
         } finally {
             $this->serviceLocator = $serviceLocator;

@@ -17,6 +17,12 @@ use Symfony\Component\ExpressionLanguage\ExpressionLanguage;
 use Symfony\Component\Routing\Route;
 use Symfony\Component\Routing\RouteCollection;
 
+use function array_key_last as lastRouteKey;
+use function symfony_rust_route_cache_export as exportCache;
+use function symfony_rust_route_entry as compileEntry;
+use function symfony_rust_route_hostless as hostlessRoutes;
+use function symfony_rust_route_static_conflict as nextConflict;
+
 /**
  * CompiledUrlMatcherDumper creates PHP arrays to be used with CompiledUrlMatcher.
  *
@@ -64,7 +70,17 @@ class CompiledUrlMatcherDumper extends MatcherDumper
         // Group hosts by same-suffix, re-order when possible
         $matchHost = false;
         $routes = new StaticPrefixCollection();
-        foreach ($this->getRoutes()->all() as $name => $route) {
+        $collection = $this->getRoutes();
+        $entries = $collection->all();
+        if (self::class === $this::class && RouteCollection::class === $collection::class
+            && \defined('SYMFONY_RUST_ABI_1') && 1 < \count($entries) && hostlessRoutes($entries)) {
+            // The host tree will be discarded. Keep one insertion to bind the prefix functions.
+            $name = lastRouteKey($entries);
+            $entries = [$name => $entries[$name]];
+        }
+        unset($collection);
+
+        foreach ($entries as $name => $route) {
             if ($host = $route->getHost()) {
                 $matchHost = true;
                 $host = '/'.strtr(strrev($host), '}.{', '(/)');
@@ -82,6 +98,8 @@ class CompiledUrlMatcherDumper extends MatcherDumper
 
             $routes->addRoute($host ?: '/(.*)', [$name, $route]);
         }
+
+        unset($entries);
 
         if ($matchHost) {
             $compiledRoutes = [true];
@@ -194,11 +212,16 @@ class CompiledUrlMatcherDumper extends MatcherDumper
                 if ($hasTrailingSlash) {
                     $url = substr($url, 0, -1);
                 }
-                foreach ($dynamicRegex as [$hostRx, $rx, $prefix]) {
+                for ($i = 0, $n = \count($dynamicRegex); $i < $n;) {
+                    [$hostRx, $rx, $prefix] = $dynamicRegex[$i++];
                     if (('' === $prefix || str_starts_with($url, $prefix)) && (preg_match($rx, $url) || preg_match($rx, $url.'/')) && (!$host || !$hostRx || preg_match($hostRx, $host))) {
                         $dynamicRegex[] = [$hostRegex, $regex, $staticPrefix];
                         $dynamicRoutes->add($name, $route);
                         continue 2;
+                    }
+                    // Let PHP bind str_starts_with before skipping unrelated patterns.
+                    if (1 === $i && 8 <= $n && '' !== $prefix && \defined('SYMFONY_RUST_ABI_1')) {
+                        $i = nextConflict($dynamicRegex, $url);
                     }
                 }
 
@@ -442,6 +465,12 @@ class CompiledUrlMatcherDumper extends MatcherDumper
      */
     private function compileRoute(Route $route, string $name, string|array|null $vars, bool $hasTrailingSlash, bool $hasTrailingVar, array &$conditions): array
     {
+        // Let PHP bind both array_flip calls before using the native path.
+        static $bound = false;
+        if ($bound && \defined('SYMFONY_RUST_ABI_1') && null !== $entry = compileEntry($route, $name, $vars, $hasTrailingSlash, $hasTrailingVar)) {
+            return $entry;
+        }
+
         $defaults = $route->getDefaults();
 
         if (isset($defaults['_canonical_route'])) {
@@ -456,7 +485,7 @@ class CompiledUrlMatcherDumper extends MatcherDumper
             $condition = null;
         }
 
-        return [
+        $entry = [
             ['_route' => $name] + $defaults,
             $vars,
             array_flip($route->getMethods()) ?: null,
@@ -465,6 +494,9 @@ class CompiledUrlMatcherDumper extends MatcherDumper
             $hasTrailingVar,
             $condition,
         ];
+        $bound = true;
+
+        return $entry;
     }
 
     private function getExpressionLanguage(): ExpressionLanguage
@@ -495,11 +527,21 @@ class CompiledUrlMatcherDumper extends MatcherDumper
         if (\is_object($value)) {
             throw new \InvalidArgumentException(\sprintf('Symfony\Component\Routing\Route cannot contain objects, but "%s" given.', get_debug_type($value)));
         }
-        if (!\is_array($value)) {
-            return str_replace("\n", '\'."\n".\'', var_export($value, true));
-        }
-        if (!$value) {
+        if ([] === $value) {
             return '[]';
+        }
+
+        // Bind scalar and array functions in PHP on their first successful use.
+        static $sites = \defined('SYMFONY_RUST_ABI_1') ? 0 : -1;
+        if (0 <= $sites && \is_string($native = exportCache($value, $sites))) {
+            return $native;
+        }
+
+        if (!\is_array($value)) {
+            $result = str_replace("\n", '\'."\n".\'', var_export($value, true));
+            $sites |= $native ?? 0;
+
+            return $result;
         }
 
         $i = 0;
@@ -519,6 +561,9 @@ class CompiledUrlMatcherDumper extends MatcherDumper
             $export .= self::export($v).', ';
         }
 
-        return substr_replace($export, ']', -2);
+        $result = substr_replace($export, ']', -2);
+        $sites |= $native ?? 0;
+
+        return $result;
     }
 }

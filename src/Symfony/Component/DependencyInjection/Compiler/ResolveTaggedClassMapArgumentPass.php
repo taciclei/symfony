@@ -14,6 +14,8 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 use Symfony\Component\DependencyInjection\Argument\TaggedClassMapArgument;
 use Symfony\Component\DependencyInjection\Attribute\AsTaggedItem;
 
+use function symfony_rust_tagged_class_map as taggedClassMap;
+
 /**
  * Resolves all TaggedClassMapArgument arguments.
  *
@@ -87,6 +89,11 @@ final class ResolveTaggedClassMapArgumentPass extends AbstractRecursivePass
                 $declaredPriority = $attribute['priority'] ?? $defaultPriority;
                 $index = isset($attribute[$indexAttribute]) ? $parameterBag->resolveValue($attribute[$indexAttribute]) : ($defaultIndex ?? $class);
 
+                if (!$defaultConstraints && \is_array($attribute) && !isset($attribute['before']) && !isset($attribute['after'])) {
+                    $resources[] = [$declaredPriority ?? 0, $i, $index, $resourceId, $class, [], $declaredPriority];
+                    continue;
+                }
+
                 $constraints = [];
                 foreach (['before', 'after'] as $direction) {
                     $targets = \array_key_exists($direction, $attribute) ? $attribute[$direction] : ($defaultConstraints[$direction] ?? null);
@@ -101,7 +108,25 @@ final class ResolveTaggedClassMapArgumentPass extends AbstractRecursivePass
             }
         }
 
-        uasort($resources, static fn ($a, $b) => $b[0] <=> $a[0] ?: $a[1] <=> $b[1]);
+        // A constraint can change which class wins a duplicate key. Only
+        // project unconstrained rows before applying the PHP ordering rules.
+        static $enabled;
+        static $sortBound = false;
+        if (!$constrained && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_tagged_class_map'))
+            && null !== $classMap = taggedClassMap($resources)
+        ) {
+            $resources = [];
+        }
+        // Bind the original namespaced call on first use, including empty maps.
+        if (!$sortBound || !isset($classMap)) {
+            uasort($resources, static fn ($a, $b) => $b[0] <=> $a[0] ?: $a[1] <=> $b[1]);
+            $sortBound = true;
+        }
+        if (isset($classMap)) {
+            $value->setValues($classMap);
+
+            return $value;
+        }
 
         if ($constrained) {
             $resources = PriorityTaggedServiceUtil::applyConstraints($resources, $classById, $value->getTag(), $this->container);

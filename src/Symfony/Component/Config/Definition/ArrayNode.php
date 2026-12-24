@@ -15,6 +15,14 @@ use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Exception\InvalidTypeException;
 use Symfony\Component\Config\Definition\Exception\UnsetKeyException;
 
+use function symfony_rust_config_defaults as configDefaults;
+use function symfony_rust_config_finalize as finalizeConfig;
+use function symfony_rust_config_group as groupConfig;
+use function symfony_rust_config_keys as normalizeConfigKeys;
+use function symfony_rust_config_merge as mergeConfig;
+use function symfony_rust_config_values as normalizeConfigValues;
+use function symfony_rust_config_xml as remapConfigXml;
+
 /**
  * Represents an Array node in the config tree.
  *
@@ -53,17 +61,23 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
         }
 
         if ($this->normalizeKeys) {
-            $normalized = [];
+            if (!$value) {
+                $value = [];
+            } elseif (\defined('SYMFONY_RUST_ABI_1') && null !== $normalized = normalizeConfigKeys($value)) {
+                $value = $normalized;
+            } else {
+                $normalized = [];
 
-            foreach ($value as $k => $v) {
-                if (str_contains($k, '-') && !str_contains($k, '_') && !\array_key_exists($normalizedKey = str_replace('-', '_', $k), $value)) {
-                    $normalized[$normalizedKey] = $v;
-                } else {
-                    $normalized[$k] = $v;
+                foreach ($value as $k => $v) {
+                    if (str_contains($k, '-') && !str_contains($k, '_') && !\array_key_exists($normalizedKey = str_replace('-', '_', $k), $value)) {
+                        $normalized[$normalizedKey] = $v;
+                    } else {
+                        $normalized[$k] = $v;
+                    }
                 }
-            }
 
-            $value = $normalized;
+                $value = $normalized;
+            }
         }
 
         if (null === ($key = $this->getAttribute('wraps_arrays_into')) || !isset($this->children[$key])) {
@@ -80,7 +94,15 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             }
         }
 
-        return \array_key_exists($key, $value) ? $value : [$key => array_diff_key($value, $siblings)] + array_intersect_key($value, $siblings);
+        if (\array_key_exists($key, $value)) {
+            return $value;
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $grouped = groupConfig($value, $key, $siblings)) {
+            return $grouped;
+        }
+
+        return [$key => array_diff_key($value, $siblings)] + array_intersect_key($value, $siblings);
     }
 
     /**
@@ -190,8 +212,16 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             throw new \RuntimeException(\sprintf('The node at path "%s" has no default value.', $this->getPath()));
         }
 
+        $children = $this->children;
+        if ([] === $children) {
+            return [];
+        }
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $defaults = configDefaults($children)) {
+            return $defaults;
+        }
+
         $defaults = [];
-        foreach ($this->children as $name => $child) {
+        foreach ($children as $name => $child) {
             if ($child->hasDefaultValue()) {
                 $defaults[$name] = $child->getDefaultValue();
             }
@@ -229,41 +259,11 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             throw new UnsetKeyException(\sprintf('Unsetting key for path "%s", value: false.', $this->getPath()));
         }
 
-        foreach ($this->children as $name => $child) {
-            if (!\array_key_exists($name, $value)) {
-                if ($child->isRequired()) {
-                    $message = \sprintf('The child config "%s" under "%s" must be configured', $name, $this->getPath());
-                    if ($child->getInfo()) {
-                        $message .= \sprintf(': %s', $child->getInfo());
-                    } else {
-                        $message .= '.';
-                    }
-                    $ex = new InvalidConfigurationException($message);
-                    $ex->setPath($this->getPath());
-
-                    throw $ex;
-                }
-
-                if ($child->hasDefaultValue()) {
-                    $value[$name] = $child->getDefaultValue();
-                }
-
-                continue;
-            }
-
-            if ($child->isDeprecated()) {
-                $deprecation = $child->getDeprecation($name, $this->getPath());
-                trigger_deprecation($deprecation['package'], $deprecation['version'], $deprecation['message']);
-            }
-
-            try {
-                $value[$name] = $child->finalize($value[$name]);
-            } catch (UnsetKeyException) {
-                unset($value[$name]);
-            }
+        if (!$children = $this->children) {
+            return $value;
         }
 
-        return $value;
+        return (\defined('SYMFONY_RUST_ABI_1') ? finalizeConfig($children, $value) : null) ?? $this->finalizeChildren($children, $value);
     }
 
     protected function validateType(mixed $value): void
@@ -289,6 +289,12 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
         }
 
         $value = $this->remapXml($value);
+        if (!$value) {
+            return [];
+        }
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $normalized = normalizeConfigValues($this, $value)) {
+            return $normalized;
+        }
 
         $normalized = [];
         foreach ($value as $name => $val) {
@@ -343,16 +349,11 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
      */
     protected function remapXml(array $value): array
     {
-        foreach ($this->xmlRemappings as [$singular, $plural]) {
-            if (!isset($value[$singular])) {
-                continue;
-            }
-
-            $value[$plural] = Processor::normalizeConfig($value, $singular, $plural);
-            unset($value[$singular]);
+        if (!$mappings = $this->xmlRemappings) {
+            return $value;
         }
 
-        return $value;
+        return (\defined('SYMFONY_RUST_ABI_1') ? remapConfigXml($value, $mappings) : null) ?? $this->remapXmlValues($value, $mappings);
     }
 
     /**
@@ -371,6 +372,70 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             return $rightSide;
         }
 
+        return (\defined('SYMFONY_RUST_ABI_1') ? mergeConfig($this, $leftSide, $rightSide) : null) ?? $this->mergeChildren($leftSide, $rightSide);
+    }
+
+    protected function allowPlaceholders(): bool
+    {
+        return false;
+    }
+
+    // Pass local results by reference so replaced objects are released before the next callback.
+    private function finalizeChildren(array $children, mixed &$value): mixed
+    {
+        foreach ($children as $name => $child) {
+            if (!\array_key_exists($name, $value)) {
+                if ($child->isRequired()) {
+                    $message = \sprintf('The child config "%s" under "%s" must be configured', $name, $this->getPath());
+                    if ($child->getInfo()) {
+                        $message .= \sprintf(': %s', $child->getInfo());
+                    } else {
+                        $message .= '.';
+                    }
+                    $ex = new InvalidConfigurationException($message);
+                    $ex->setPath($this->getPath());
+
+                    throw $ex;
+                }
+
+                if ($child->hasDefaultValue()) {
+                    $value[$name] = $child->getDefaultValue();
+                }
+
+                continue;
+            }
+
+            if ($child->isDeprecated()) {
+                $deprecation = $child->getDeprecation($name, $this->getPath());
+                trigger_deprecation($deprecation['package'], $deprecation['version'], $deprecation['message']);
+            }
+
+            try {
+                $value[$name] = $child->finalize($value[$name]);
+            } catch (UnsetKeyException) {
+                unset($value[$name]);
+            }
+        }
+
+        return $value;
+    }
+
+    private function remapXmlValues(array &$value, array $mappings): array
+    {
+        foreach ($mappings as [$singular, $plural]) {
+            if (!isset($value[$singular])) {
+                continue;
+            }
+
+            $value[$plural] = Processor::normalizeConfig($value, $singular, $plural);
+            unset($value[$singular]);
+        }
+
+        return $value;
+    }
+
+    private function mergeChildren(mixed &$leftSide, mixed $rightSide): mixed
+    {
         if ($this->getAttribute('auto_enable')
             && \is_array($leftSide) && \is_array($rightSide)
             && !\array_key_exists('enabled', $leftSide) && !\array_key_exists('enabled', $rightSide)
@@ -410,10 +475,5 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
         }
 
         return $leftSide;
-    }
-
-    protected function allowPlaceholders(): bool
-    {
-        return false;
     }
 }

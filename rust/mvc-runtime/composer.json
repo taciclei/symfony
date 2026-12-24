@@ -1,0 +1,43 @@
+{
+    "name": "taciclei/symfony-rust-mvc-runtime",
+    "description": "Isolated storefront for testing Symfony route caches with Doctrine ORM and Twig",
+    "type": "project",
+    "license": "MIT",
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../..",
+            "options": {
+                "reference": "config",
+                "symlink": true,
+                "versions": {
+                    "symfony/symfony": "8.3.x-dev"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../src/Symfony/Contracts",
+            "options": {
+                "reference": "config",
+                "symlink": true,
+                "versions": {
+                    "symfony/contracts": "3.9.x-dev"
+                }
+            }
+        }
+    ],
+    "require": {
+        "php": "~8.5.0",
+        "ext-pdo_sqlite": "*",
+        "doctrine/orm": "^3.8",
+        "symfony/symfony": "^8.3@dev",
+        "twig/twig": "^3.29"
+    },
+    "config": {
+        "allow-plugins": false,
+        "sort-packages": true
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}

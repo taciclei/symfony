@@ -14,6 +14,10 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Exception\ServiceCircularReferenceException;
 
+use function array_pop as popPath;
+use function array_search as searchPath;
+use function symfony_rust_reference_cycles as referenceCycles;
+
 /**
  * Checks your services for circular references.
  *
@@ -38,10 +42,29 @@ class CheckCircularReferencesPass implements CompilerPassInterface
         $graph = $container->getCompiler()->getServiceReferenceGraph();
 
         $this->checkedNodes = [];
-        foreach ($graph->getNodes() as $node) {
+        if (!$nodes = $graph->getNodes()) {
+            return;
+        }
+
+        static $enabled, $bound = 0;
+        if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_reference_cycles'))
+            && null !== $visit = referenceCycles($nodes, $this->checkedLazyNodes ?? null, $bound)
+        ) {
+            [$this->checkedNodes, $this->currentPath, $lazy, $bound, $start] = $visit;
+            if (null !== $lazy) {
+                $this->checkedLazyNodes = $lazy;
+            }
+            if (null !== $start) {
+                throw new ServiceCircularReferenceException($this->currentPath[$start], \array_slice($this->currentPath, $start));
+            }
+
+            return;
+        }
+
+        foreach ($nodes as $node) {
             $this->currentPath = [$node->getId()];
 
-            $this->checkOutEdges($node->getOutEdges());
+            $this->checkOutEdges($node->getOutEdges(), $bound);
         }
     }
 
@@ -52,7 +75,7 @@ class CheckCircularReferencesPass implements CompilerPassInterface
      *
      * @throws ServiceCircularReferenceException when a circular reference is found
      */
-    private function checkOutEdges(array $edges): void
+    private function checkOutEdges(array $edges, int $bound): void
     {
         foreach ($edges as $edge) {
             $node = $edge->getDestNode();
@@ -72,14 +95,15 @@ class CheckCircularReferencesPass implements CompilerPassInterface
 
             // Process concrete references, otherwise defer check circular references for lazy edges.
             if (!$isLeaf || $isConcrete) {
-                $searchKey = array_search($id, $this->currentPath, true);
+                // Keep the original function binding if a later graph requires PHP.
+                $searchKey = $bound & 1 ? searchPath($id, $this->currentPath, true) : array_search($id, $this->currentPath, true);
                 $this->currentPath[] = $id;
 
                 if (false !== $searchKey) {
                     throw new ServiceCircularReferenceException($id, \array_slice($this->currentPath, $searchKey));
                 }
 
-                $this->checkOutEdges($node->getOutEdges());
+                $this->checkOutEdges($node->getOutEdges(), $bound);
 
                 $this->checkedNodes[$id] = true;
                 unset($this->checkedLazyNodes[$id]);
@@ -87,7 +111,11 @@ class CheckCircularReferencesPass implements CompilerPassInterface
                 $this->checkedLazyNodes[$id] = true;
             }
 
-            array_pop($this->currentPath);
+            if ($bound & 2) {
+                popPath($this->currentPath);
+            } else {
+                array_pop($this->currentPath);
+            }
         }
     }
 }

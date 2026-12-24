@@ -18,6 +18,8 @@ use Symfony\Component\HttpFoundation\Exception\SignedUriException;
 use Symfony\Component\HttpFoundation\Exception\UnsignedUriException;
 use Symfony\Component\HttpFoundation\Exception\UnverifiedSignedUriException;
 
+use function parse_url as parse_builtin_url;
+
 /**
  * Signs URIs and checks their signature, with an optional expiration.
  *
@@ -48,7 +50,10 @@ class UriSigner
     ) {
         $this->secrets = \is_array($secret) ? array_values($secret) : [$secret];
 
-        if (!$this->secrets || \in_array('', $this->secrets, true)) {
+        $valid = \defined('SYMFONY_RUST_ABI_1')
+            ? symfony_rust_uri_secrets(self::class === $this::class ? $this->secrets : fn () => $this->secrets)
+            : $this->secrets && !\in_array('', $this->secrets, true);
+        if (!$valid) {
             throw new \InvalidArgumentException('A non-empty secret is required.');
         }
 
@@ -86,6 +91,35 @@ class UriSigner
 
         if (isset($url['query'])) {
             parse_str($url['query'], $params);
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            static $direct;
+            if ($direct && self::class === $this::class && \is_int($expiration) && isset($this->secrets, $this->hashParameter, $this->expirationParameter)) {
+                $signed = symfony_rust_uri_signed([$url, $params, $this->secrets, $this->hashParameter, $this->expirationParameter, $expiration, $version]);
+                if (null !== $signed) {
+                    return $signed;
+                }
+            }
+
+            $calls = [
+                'hash' => function () use (&$params) { return isset($params[$this->hashParameter]); },
+                'expiry' => function () use (&$params) { return isset($params[$this->expirationParameter]); },
+                'conflict' => fn ($property) => throw new LogicException(\sprintf('URI query parameter conflict: parameter name "%s" is reserved.', $this->$property)),
+                'expire' => function ($seconds) use (&$params, &$expiration) { $params[$this->expirationParameter] = $seconds ?? $this->getExpirationTime($expiration); },
+                'sign' => function () use (&$params, &$url, &$version) { $params[$this->hashParameter] = $this->computeHash($this->secrets[0], $this->buildUrl($url, $params), $version); },
+            ];
+            try {
+                symfony_rust_uri_sign([&$calls, &$expiration]);
+            } finally {
+                $calls = [];
+            }
+
+            $signed = $this->buildUrl($url, $params);
+            // Resolve the original PHP call sites before reusing the native query codec.
+            $direct ??= symfony_rust_uri_builtin_query();
+
+            return $signed;
         }
 
         if (isset($params[$this->hashParameter])) {
@@ -155,7 +189,14 @@ class UriSigner
 
     private function computeHash(#[\SensitiveParameter] string $secret, string $uri, #[\SensitiveParameter] ?string $version = null): string
     {
-        if (null !== $version) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            static $builtin;
+            if ($builtin ??= symfony_rust_uri_builtin_digest()) {
+                return symfony_rust_uri_digest($secret, $uri, $version);
+            }
+
+            $uri = symfony_rust_uri_payload($uri, $version);
+        } elseif (null !== $version) {
             // the version is folded into the signature without ever being exposed in the URI;
             // the NUL byte safely separates it from the URI, which can never contain one
             $uri .= "\0".$version;
@@ -168,6 +209,10 @@ class UriSigner
     {
         ksort($params, \SORT_STRING);
         $url['query'] = http_build_query($params, '', '&');
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $result = symfony_rust_uri_build($url)) {
+            return $result;
+        }
 
         $scheme = isset($url['scheme']) ? $url['scheme'].'://' : (isset($url['host']) ? '//' : '');
         $host = $url['host'] ?? '';
@@ -205,15 +250,69 @@ class UriSigner
      */
     private function doVerify(string $uri, ?string $version): int
     {
-        $url = parse_url($uri);
+        static $builtin;
         $params = [];
-
-        if (isset($url['query'])) {
-            @parse_str($url['query'], $params);
+        // Read only the query until there is a signature to authenticate.
+        if ($builtin ??= \defined('SYMFONY_RUST_ABI_1') && symfony_rust_uri_builtin_parser()) {
+            $query = parse_builtin_url($uri, \PHP_URL_QUERY);
+            if (\is_string($query)) {
+                @parse_str($query, $params);
+            }
+        } else {
+            $url = parse_url($uri);
+            if (isset($url['query'])) {
+                @parse_str($url['query'], $params);
+            }
         }
 
         if (!\is_string($hash = $params[$this->hashParameter] ?? null) || '' === $hash) {
             return self::STATUS_MISSING;
+        }
+
+        if ($builtin) {
+            $url = parse_builtin_url($uri);
+            // A custom parse_str() can keep a reference to the query field.
+            $url['query'] = &$query;
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            static $anyMode, $direct;
+            if ($direct && self::class === $this::class && isset($this->secrets, $this->expirationParameter)) {
+                static $fresh = static fn (#[\SensitiveParameter] self $signer, $expiration) => $signer->now()->getTimestamp() < $expiration;
+                $status = symfony_rust_uri_verify([$url, $params, $this->secrets, $this->hashParameter, $this->expirationParameter, $version, $this, $fresh]);
+                if (0 !== $status) {
+                    return $status;
+                }
+            }
+
+            // Keep the original trim and translation call sites stable under OPcache.
+            static $translate = static fn (#[\SensitiveParameter] &$hash) => strtr(rtrim($hash, '='), ['/' => '_', '+' => '-']);
+            $unsignedUri = null;
+            $calls = [
+                'prepare' => function () use (&$params, &$url, &$unsignedUri, &$hash, $translate) {
+                    unset($params[$this->hashParameter]);
+                    $unsignedUri = $this->buildUrl($url, $params);
+                    $hash = $translate($hash);
+                },
+                'candidates' => function () use (&$unsignedUri, &$version, &$hash) {
+                    return [$this->secrets, fn (#[\SensitiveParameter] $secret) => hash_equals($this->computeHash($secret, $unsignedUri, $version), $hash)];
+                },
+                'any' => function () use (&$unsignedUri, &$version, &$hash) {
+                    return array_any($this->secrets, fn ($secret) => hash_equals($this->computeHash($secret, $unsignedUri, $version), $hash));
+                },
+                'expiration' => function () use (&$params) { return $params[$this->expirationParameter] ?? null; },
+                'fresh' => fn ($expiration) => $this->now()->getTimestamp() < $expiration,
+            ];
+            try {
+                $status = symfony_rust_uri_verify([&$calls, &$hash, &$anyMode]);
+            } finally {
+                $calls = [];
+            }
+            if (self::STATUS_VALID === $status || self::STATUS_EXPIRED === $status) {
+                $direct ??= $builtin && $anyMode && symfony_rust_uri_builtin_query();
+            }
+
+            return $status;
         }
 
         unset($params[$this->hashParameter]);
@@ -238,7 +337,12 @@ class UriSigner
     private static function normalize(Request|string $uri): string
     {
         if ($uri instanceof Request) {
-            $qs = ($qs = $uri->server->get('QUERY_STRING')) ? '?'.$qs : '';
+            $qs = $uri->server->get('QUERY_STRING');
+            if (\defined('SYMFONY_RUST_ABI_1') && (null === $qs || \is_string($qs))) {
+                return symfony_rust_uri_request($uri, $qs);
+            }
+
+            $qs = $qs ? '?'.$qs : '';
             $uri = $uri->getSchemeAndHttpHost().$uri->getBaseUrl().$uri->getPathInfo().$qs;
         }
 

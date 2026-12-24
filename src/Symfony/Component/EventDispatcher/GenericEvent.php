@@ -11,7 +11,12 @@
 
 namespace Symfony\Component\EventDispatcher;
 
+use Symfony\Component\EventDispatcher\Internal\ArgumentReads;
 use Symfony\Contracts\EventDispatcher\Event;
+
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ArgumentReads::class, false)) {
+    require_once __DIR__.'/Internal/ArgumentReads.php';
+}
 
 /**
  * Event encapsulation class.
@@ -25,6 +30,8 @@ use Symfony\Contracts\EventDispatcher\Event;
  */
 class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
 {
+    use ArgumentReads;
+
     /**
      * Encapsulate an event with $subject and $arguments.
      *
@@ -45,13 +52,12 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
         return $this->subject;
     }
 
-    /**
-     * Get argument by key.
-     *
-     * @throws \InvalidArgumentException if key is not found
-     */
-    public function getArgument(string $key): mixed
+    private function getArgumentScoped(string $key): mixed
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_generic_get($this, $key, fn () => $this->arguments, static fn ($key) => throw new \InvalidArgumentException(\sprintf('Argument "%s" not found.', $key)));
+        }
+
         if ($this->hasArgument($key)) {
             return $this->arguments[$key];
         }
@@ -91,11 +97,12 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
         return $this;
     }
 
-    /**
-     * Has argument.
-     */
-    public function hasArgument(string $key): bool
+    private function hasArgumentScoped(string $key): bool
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_generic_has($this->arguments, $key);
+        }
+
         return \array_key_exists($key, $this->arguments);
     }
 
@@ -128,6 +135,12 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
      */
     public function offsetUnset(mixed $key): void
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            symfony_rust_generic_unset($this, $key, function ($key) { unset($this->arguments[$key]); });
+
+            return;
+        }
+
         if ($this->hasArgument($key)) {
             unset($this->arguments[$key]);
         }

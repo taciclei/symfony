@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\Config\Resource;
 
+use function symfony_rust_composer_candidates as composerCandidates;
+
 /**
  * ComposerResource tracks the PHP version and Composer dependencies.
  *
@@ -58,7 +60,14 @@ class ComposerResource implements SelfCheckingResourceInterface
     {
         self::$runtimeVendors = [];
 
-        foreach (get_declared_classes() as $class) {
+        static $native;
+        $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_composer_candidates');
+        $classes = get_declared_classes();
+        if ($native) {
+            $classes = composerCandidates($classes) ?? $classes;
+        }
+
+        foreach ($classes as $class) {
             if ('C' === $class[0] && str_starts_with($class, 'ComposerAutoloaderInit')) {
                 $r = new \ReflectionClass($class);
                 $v = \dirname($r->getFileName(), 2);

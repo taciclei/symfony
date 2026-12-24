@@ -1,0 +1,3947 @@
+{
+  "default-fields": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "_id": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "time": {
+                  "milliseconds": "100000"
+                },
+                "expires_at": {
+                  "milliseconds": "107000"
+                },
+                "data": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "_id": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "time": {
+                      "milliseconds": "100000"
+                    },
+                    "expires_at": {
+                      "milliseconds": "107000"
+                    },
+                    "data": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "_id": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "time": {
+                  "milliseconds": "100000"
+                },
+                "expires_at": {
+                  "milliseconds": "107000"
+                },
+                "data": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "_id": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "time": {
+                      "milliseconds": "100000"
+                    },
+                    "expires_at": {
+                      "milliseconds": "107000"
+                    },
+                    "data": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute",
+      "ttl"
+    ]
+  },
+  "clock-late": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "construct"
+    ]
+  },
+  "merge-late": {
+    "expected": {
+      "result": {
+        "id_field": "key",
+        "data_field": "payload",
+        "time_field": "updated",
+        "expiry_field": "expires",
+        "database": "db",
+        "collection": "sessions"
+      },
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "construct"
+    ]
+  },
+  "merge-reference": {
+    "expected": {
+      "result": null,
+      "error": [
+        "Error",
+        "Symfony\\Component\\HttpFoundation\\Session\\Storage\\Handler\\array_merge(): Argument #1 ($defaults) could not be passed by reference"
+      ],
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "construct"
+    ]
+  },
+  "merge-hook": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "merge",
+          [
+            {
+              "id_field": "_id",
+              "data_field": "data",
+              "time_field": "time",
+              "expiry_field": "expires_at"
+            }
+          ]
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "100000"
+                },
+                "hook": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "100000"
+                    },
+                    "hook": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "merge",
+          [
+            {
+              "id_field": "_id",
+              "data_field": "data",
+              "time_field": "time",
+              "expiry_field": "expires_at"
+            }
+          ]
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "100000"
+                },
+                "hook": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "100000"
+                    },
+                    "hook": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute"
+    ]
+  },
+  "codec-drop-error": {
+    "expected": {
+      "result": null,
+      "error": [
+        "LogicException",
+        "codec destructor failed"
+      ],
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "codec",
+          [
+            []
+          ]
+        ],
+        [
+          "codec-drop",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "codec",
+          [
+            []
+          ]
+        ],
+        [
+          "codec-drop",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "construct",
+      "timestamp"
+    ]
+  },
+  "clock-global-multiply": {
+    "expected": {
+      "result": [
+        "bson-error",
+        "Expected integer or object, float given"
+      ],
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "construct"
+    ]
+  },
+  "construct-orphan": {
+    "expected": {
+      "result": [
+        false,
+        false,
+        "before",
+        "numeric",
+        [
+          "id_field",
+          "data_field",
+          "time_field",
+          "expiry_field",
+          "database",
+          "collection",
+          "ttl",
+          "custom",
+          0
+        ]
+      ],
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "construct"
+    ]
+  },
+  "construct-live": {
+    "expected": {
+      "result": [
+        true,
+        true,
+        "after",
+        "after",
+        [
+          "id_field",
+          "data_field",
+          "time_field",
+          "expiry_field",
+          "database",
+          "collection",
+          "ttl",
+          "custom",
+          0
+        ]
+      ],
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "construct"
+    ]
+  },
+  "write": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "107000"
+                },
+                "payload": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "107000"
+                    },
+                    "payload": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "107000"
+                },
+                "payload": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "107000"
+                    },
+                    "payload": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute",
+      "ttl"
+    ]
+  },
+  "timestamp": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "107000"
+                }
+              }
+            },
+            {
+              "multi": false
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "107000"
+                    }
+                  }
+                },
+                {
+                  "multi": false
+                }
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "107000"
+                }
+              }
+            },
+            {
+              "multi": false
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "107000"
+                    }
+                  }
+                },
+                {
+                  "multi": false
+                }
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute",
+      "timestamp",
+      "ttl"
+    ]
+  },
+  "timestamp-empty": {
+    "expected": {
+      "result": false,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "virtual-destroy",
+          [
+            {
+              "hex": "696400ff"
+            }
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "virtual-destroy",
+          [
+            {
+              "hex": "696400ff"
+            }
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "construct",
+      "timestamp"
+    ]
+  },
+  "destroy": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "delete",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "delete",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "limit": 1
+                }
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "delete",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "delete",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "limit": 1
+                }
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "construct",
+      "execute"
+    ]
+  },
+  "clear": {
+    "expected": {
+      "result": null,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "delete",
+          [
+            [],
+            []
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "delete",
+                [],
+                []
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "delete",
+          [
+            [],
+            []
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "delete",
+                [],
+                []
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "construct",
+      "execute"
+    ]
+  },
+  "gc": {
+    "expected": {
+      "result": 3,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "delete",
+          [
+            {
+              "expires": {
+                "$lt": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            []
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "delete",
+                {
+                  "expires": {
+                    "$lt": {
+                      "milliseconds": "100000"
+                    }
+                  }
+                },
+                []
+              ]
+            ]
+          ]
+        ],
+        [
+          "count",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "delete",
+          [
+            {
+              "expires": {
+                "$lt": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            []
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "delete",
+                {
+                  "expires": {
+                    "$lt": {
+                      "milliseconds": "100000"
+                    }
+                  }
+                },
+                []
+              ]
+            ]
+          ]
+        ],
+        [
+          "count",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute"
+    ]
+  },
+  "gc-null": {
+    "expected": {
+      "result": false,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "delete",
+          [
+            {
+              "expires": {
+                "$lt": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            []
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "delete",
+                {
+                  "expires": {
+                    "$lt": {
+                      "milliseconds": "100000"
+                    }
+                  }
+                },
+                []
+              ]
+            ]
+          ]
+        ],
+        [
+          "count",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "delete",
+          [
+            {
+              "expires": {
+                "$lt": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            []
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "delete",
+                {
+                  "expires": {
+                    "$lt": {
+                      "milliseconds": "100000"
+                    }
+                  }
+                },
+                []
+              ]
+            ]
+          ]
+        ],
+        [
+          "count",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute"
+    ]
+  },
+  "read-present": {
+    "expected": {
+      "result": {
+        "hex": "73746f72656400ff"
+      },
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "query-create",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              },
+              "expires": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": false,
+                "payload": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "query",
+          [
+            "db.sessions",
+            {
+              "key": {
+                "hex": "696400ff"
+              },
+              "expires": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": false,
+                "payload": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "rewind",
+          []
+        ],
+        [
+          "valid",
+          []
+        ],
+        [
+          "current",
+          []
+        ],
+        [
+          "field",
+          [
+            "payload"
+          ]
+        ],
+        [
+          "text",
+          []
+        ],
+        [
+          "drop:text",
+          []
+        ],
+        [
+          "drop:cursor",
+          []
+        ],
+        [
+          "drop:document",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "query-create",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              },
+              "expires": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": false,
+                "payload": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "query",
+          [
+            "db.sessions",
+            {
+              "key": {
+                "hex": "696400ff"
+              },
+              "expires": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": false,
+                "payload": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "rewind",
+          []
+        ],
+        [
+          "valid",
+          []
+        ],
+        [
+          "current",
+          []
+        ],
+        [
+          "field",
+          [
+            "payload"
+          ]
+        ],
+        [
+          "text",
+          []
+        ],
+        [
+          "drop:text",
+          []
+        ],
+        [
+          "drop:cursor",
+          []
+        ],
+        [
+          "drop:document",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "read"
+    ]
+  },
+  "read-empty": {
+    "expected": {
+      "result": "",
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "query-create",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              },
+              "expires": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": false,
+                "payload": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "query",
+          [
+            "db.sessions",
+            {
+              "key": {
+                "hex": "696400ff"
+              },
+              "expires": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": false,
+                "payload": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "rewind",
+          []
+        ],
+        [
+          "valid",
+          []
+        ],
+        [
+          "drop:cursor",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "query-create",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              },
+              "expires": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": false,
+                "payload": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "query",
+          [
+            "db.sessions",
+            {
+              "key": {
+                "hex": "696400ff"
+              },
+              "expires": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": false,
+                "payload": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "rewind",
+          []
+        ],
+        [
+          "valid",
+          []
+        ],
+        [
+          "drop:cursor",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "read"
+    ]
+  },
+  "read-error": {
+    "expected": {
+      "result": null,
+      "error": [
+        "LogicException",
+        "cursor failed"
+      ],
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "query-create",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              },
+              "expires": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": false,
+                "payload": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "query",
+          [
+            "db.sessions",
+            {
+              "key": {
+                "hex": "696400ff"
+              },
+              "expires": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": false,
+                "payload": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "rewind",
+          []
+        ],
+        [
+          "valid",
+          []
+        ],
+        [
+          "current",
+          []
+        ],
+        [
+          "drop:cursor",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "query-create",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              },
+              "expires": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": false,
+                "payload": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "query",
+          [
+            "db.sessions",
+            {
+              "key": {
+                "hex": "696400ff"
+              },
+              "expires": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": false,
+                "payload": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "rewind",
+          []
+        ],
+        [
+          "valid",
+          []
+        ],
+        [
+          "current",
+          []
+        ],
+        [
+          "drop:cursor",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "read"
+    ]
+  },
+  "read-collide": {
+    "expected": {
+      "result": {
+        "hex": "73746f72656400ff"
+      },
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "query-create",
+          [
+            {
+              "key": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "query",
+          [
+            "db.sessions",
+            {
+              "key": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "rewind",
+          []
+        ],
+        [
+          "valid",
+          []
+        ],
+        [
+          "current",
+          []
+        ],
+        [
+          "field",
+          [
+            "_id"
+          ]
+        ],
+        [
+          "text",
+          []
+        ],
+        [
+          "drop:text",
+          []
+        ],
+        [
+          "drop:cursor",
+          []
+        ],
+        [
+          "drop:document",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "query-create",
+          [
+            {
+              "key": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "query",
+          [
+            "db.sessions",
+            {
+              "key": {
+                "$gte": {
+                  "milliseconds": "100000"
+                }
+              }
+            },
+            {
+              "projection": {
+                "_id": true
+              },
+              "limit": 1
+            }
+          ]
+        ],
+        [
+          "rewind",
+          []
+        ],
+        [
+          "valid",
+          []
+        ],
+        [
+          "current",
+          []
+        ],
+        [
+          "field",
+          [
+            "_id"
+          ]
+        ],
+        [
+          "text",
+          []
+        ],
+        [
+          "drop:text",
+          []
+        ],
+        [
+          "drop:cursor",
+          []
+        ],
+        [
+          "drop:document",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "read"
+    ]
+  },
+  "fields-collide": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "same": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "same": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "same": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "same": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute",
+      "ttl"
+    ]
+  },
+  "field-invalid": {
+    "expected": {
+      "result": null,
+      "error": [
+        "TypeError",
+        "Cannot access offset of type array on array"
+      ],
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute",
+      "ttl"
+    ]
+  },
+  "numeric-fields": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [
+        [
+          8192,
+          "Using null as an array offset is deprecated, use an empty string instead"
+        ]
+      ],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "7": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "-4": {
+                  "milliseconds": "100000"
+                },
+                "": {
+                  "milliseconds": "107000"
+                },
+                "0": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "7": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "-4": {
+                      "milliseconds": "100000"
+                    },
+                    "": {
+                      "milliseconds": "107000"
+                    },
+                    "0": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "7": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "-4": {
+                  "milliseconds": "100000"
+                },
+                "": {
+                  "milliseconds": "107000"
+                },
+                "0": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "7": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "-4": {
+                      "milliseconds": "100000"
+                    },
+                    "": {
+                      "milliseconds": "107000"
+                    },
+                    "0": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute",
+      "ttl"
+    ]
+  },
+  "ttl-zero": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "100000"
+                },
+                "payload": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "100000"
+                    },
+                    "payload": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "100000"
+                },
+                "payload": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "100000"
+                    },
+                    "payload": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute",
+      "ttl"
+    ]
+  },
+  "ttl-null": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "1540000"
+                },
+                "payload": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "1540000"
+                    },
+                    "payload": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "1540000"
+                },
+                "payload": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "1540000"
+                    },
+                    "payload": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute",
+      "ttl"
+    ]
+  },
+  "ttl-invalid": {
+    "expected": {
+      "result": null,
+      "error": [
+        "TypeError",
+        "Symfony\\Component\\HttpFoundation\\Session\\Storage\\Handler\\MongoDbSessionHandler::getUTCDateTime(): Argument #1 ($additionalSeconds) must be of type int, array given"
+      ],
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "construct",
+      "execute",
+      "ttl"
+    ]
+  },
+  "ttl-fraction": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [
+        [
+          8192,
+          "Implicit conversion from float 1.5 to int loses precision"
+        ]
+      ],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "101000"
+                },
+                "payload": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "101000"
+                    },
+                    "payload": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "101000"
+                },
+                "payload": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "101000"
+                    },
+                    "payload": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute",
+      "ttl"
+    ]
+  },
+  "execute-error": {
+    "expected": {
+      "result": null,
+      "error": [
+        "RuntimeException",
+        "write failed"
+      ],
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "107000"
+                },
+                "payload": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "107000"
+                    },
+                    "payload": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "binary",
+          [
+            {
+              "hex": "626f647900ff"
+            },
+            0
+          ]
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "107000"
+                },
+                "payload": {
+                  "binary": "626f647900ff",
+                  "type": 0
+                }
+              }
+            },
+            {
+              "upsert": true
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "107000"
+                    },
+                    "payload": {
+                      "binary": "626f647900ff",
+                      "type": 0
+                    }
+                  }
+                },
+                {
+                  "upsert": true
+                }
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute",
+      "ttl"
+    ]
+  },
+  "codec-match": {
+    "expected": {
+      "result": false,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "codec",
+          [
+            []
+          ]
+        ],
+        [
+          "virtual-destroy",
+          [
+            {
+              "hex": "696400ff"
+            }
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "codec",
+          [
+            []
+          ]
+        ],
+        [
+          "virtual-destroy",
+          [
+            {
+              "hex": "696400ff"
+            }
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "construct",
+      "timestamp"
+    ]
+  },
+  "codec-other": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "codec",
+          [
+            []
+          ]
+        ],
+        [
+          "codec-drop",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "107000"
+                }
+              }
+            },
+            {
+              "multi": false
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "107000"
+                    }
+                  }
+                },
+                {
+                  "multi": false
+                }
+              ]
+            ]
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "codec",
+          [
+            []
+          ]
+        ],
+        [
+          "codec-drop",
+          []
+        ],
+        [
+          "ttl",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "bulk",
+          []
+        ],
+        [
+          "clock",
+          []
+        ],
+        [
+          "update",
+          [
+            {
+              "key": {
+                "hex": "696400ff"
+              }
+            },
+            {
+              "$set": {
+                "updated": {
+                  "milliseconds": "100000"
+                },
+                "expires": {
+                  "milliseconds": "107000"
+                }
+              }
+            },
+            {
+              "multi": false
+            }
+          ]
+        ],
+        [
+          "execute",
+          [
+            "db.sessions",
+            [
+              [
+                "update",
+                {
+                  "key": {
+                    "hex": "696400ff"
+                  }
+                },
+                {
+                  "$set": {
+                    "updated": {
+                      "milliseconds": "100000"
+                    },
+                    "expires": {
+                      "milliseconds": "107000"
+                    }
+                  }
+                },
+                {
+                  "multi": false
+                }
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "clock",
+      "construct",
+      "document",
+      "execute",
+      "timestamp",
+      "ttl"
+    ]
+  },
+  "codec-error": {
+    "expected": {
+      "result": null,
+      "error": [
+        "LogicException",
+        "codec failed"
+      ],
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "codec",
+          [
+            []
+          ]
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ],
+        [
+          "codec",
+          [
+            []
+          ]
+        ]
+      ]
+    },
+    "routes": [
+      "construct",
+      "timestamp"
+    ]
+  },
+  "clock-global": {
+    "expected": {
+      "result": true,
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "construct"
+    ]
+  },
+  "clock-global-overflow": {
+    "expected": {
+      "result": [
+        "bson-error",
+        "Expected integer or object, float given"
+      ],
+      "error": null,
+      "warnings": [],
+      "events": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ],
+      "released": [
+        [
+          "manager",
+          []
+        ],
+        [
+          "drop:client",
+          []
+        ]
+      ]
+    },
+    "routes": [
+      "construct"
+    ]
+  }
+}

@@ -16,6 +16,8 @@ use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\ParameterNotFoundException;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 
+use function symfony_rust_parameter_walk as parameterWalk;
+
 /**
  * Resolves all parameter placeholders "%somevalue%" to their real values.
  *
@@ -91,10 +93,41 @@ class ResolveParameterPlaceHoldersPass extends AbstractRecursivePass
             }
         }
 
-        $value = parent::processValue($value, $isRoot);
+        static $enabled;
+        static $combined = false;
+        if (\is_array($value) && $value && ($isRoot || $combined)
+            && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_parameter_walk'))
+            && self::class === static::class && ContainerBuilder::class === $this->container::class
+            && null !== $result = parameterWalk($value, $this->bag, $isRoot && $combined ? 0 : $isRoot)
+        ) {
+            if (!$isRoot) {
+                return $result;
+            }
+            while (\is_array($result)) {
+                $id = $result[1];
+                if (isset($result[2])) {
+                    if (true !== $result[2]) {
+                        $this->currentId = $result[2];
+                    }
+                    parent::processValue([$id => $value[$id]], true);
+                } else {
+                    $this->currentId = $id;
+                    $this->processValue($value[$id], true);
+                }
+                // A getter may have changed a later definition or the bag.
+                $result = $result[0] ? parameterWalk($value, $this->bag ?? null, $result[0]) : true;
+            }
+            if (true !== $result) {
+                $this->currentId = $result;
+            }
+        } else {
+            $value = parent::processValue($value, $isRoot);
+        }
 
+        // Bind both namespace calls in PHP before accepting a native array.
         if ($value && \is_array($value)) {
             $value = array_combine($this->bag->resolveValue(array_keys($value)), $value);
+            $combined = true;
         }
 
         return $value;

@@ -20,6 +20,9 @@ use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\TypedReference;
 use Symfony\Contracts\Service\Attribute\Required;
 
+use function symfony_rust_binding_leaf as hasNoBindingChildren;
+use function symfony_rust_required_members as requiredMembers;
+
 /**
  * Looks for definitions with autowiring enabled and registers their corresponding "#[Required]" properties.
  *
@@ -32,7 +35,12 @@ class AutowireRequiredPropertiesPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
-        $value = parent::processValue($value, $isRoot);
+        static $enabled;
+        $native = ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_required_members') && \function_exists('symfony_rust_binding_leaf'))
+            && self::class === static::class;
+        if (!$native || !$value instanceof Definition || Definition::class !== $value::class || !hasNoBindingChildren($value)) {
+            $value = parent::processValue($value, $isRoot);
+        }
 
         if (!$value instanceof Definition || !$value->isAutowired() || $value->isAbstract() || !$value->getClass()) {
             return $value;
@@ -42,7 +50,15 @@ class AutowireRequiredPropertiesPass extends AbstractRecursivePass
         }
 
         $properties = $value->getProperties();
-        foreach ($reflectionClass->getProperties() as $reflectionProperty) {
+        $members = null;
+        if ($native && Definition::class === $value::class && \ReflectionClass::class === $reflectionClass::class) {
+            $members = requiredMembers($reflectionClass->getName(), false);
+        }
+
+        foreach ($members ?? $reflectionClass->getProperties() as $reflectionProperty) {
+            if (null !== $members) {
+                $reflectionProperty = $reflectionClass->getProperty($reflectionProperty);
+            }
             if (!($type = $reflectionProperty->getType()) instanceof \ReflectionNamedType) {
                 continue;
             }

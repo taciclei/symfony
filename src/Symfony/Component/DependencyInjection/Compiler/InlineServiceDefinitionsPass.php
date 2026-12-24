@@ -17,6 +17,10 @@ use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\ServiceCircularReferenceException;
 use Symfony\Component\DependencyInjection\Reference;
 
+use function symfony_rust_inline_leaf as inlineLeaf;
+use function symfony_rust_inline_roots as inlineRoots;
+use function symfony_rust_inline_service as inlineService;
+
 /**
  * Inline service definitions where this is possible.
  *
@@ -65,6 +69,10 @@ class InlineServiceDefinitionsPass extends AbstractRecursivePass
                 $notInlinedIds = $this->notInlinedIds;
                 $notInlinableIds += $this->notInlinableIds;
                 $this->connectedIds = $this->notInlinedIds = $this->inlinedIds = $this->notInlinableIds = [];
+
+                if ($this->skipUnchangedRound($analyzedContainer, $notInlinedIds, $remainingInlinedIds)) {
+                    break;
+                }
 
                 foreach ($analyzedContainer->getDefinitions() as $id => $definition) {
                     if (!$this->graph->hasNode($id)) {
@@ -117,6 +125,28 @@ class InlineServiceDefinitionsPass extends AbstractRecursivePass
         }
     }
 
+    private function skipUnchangedRound(ContainerBuilder $analyzed, array $selected, array $pending): bool
+    {
+        static $enabled;
+        if ($pending || self::class !== static::class
+            || !($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_inline_roots'))
+            || null === $idle = inlineRoots($this->container, $analyzed, $this->graph, $selected)
+        ) {
+            return false;
+        }
+
+        [$last, $first] = $idle;
+        // Bind the prefix check at its original PHP call site before skipping.
+        if (null !== $first && $this->isAutowireInline($first)) {
+            return false;
+        }
+        if (null !== $last) {
+            $this->currentId = $last;
+        }
+
+        return true;
+    }
+
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
         if ($value instanceof ArgumentInterface) {
@@ -129,6 +159,12 @@ class InlineServiceDefinitionsPass extends AbstractRecursivePass
                 return $value;
             }
             $value = clone $value;
+            static $leafEnabled;
+            if (($leafEnabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_inline_leaf'))
+                && self::class === static::class && inlineLeaf($value)
+            ) {
+                return $value;
+            }
         }
 
         if (!$value instanceof Reference) {
@@ -170,16 +206,60 @@ class InlineServiceDefinitionsPass extends AbstractRecursivePass
         }
     }
 
+    private function isAutowireInline(string $id): bool
+    {
+        return str_starts_with($id, '.autowire_inline.');
+    }
+
     /**
      * Checks if the definition is inlineable.
      */
     private function isInlineableDefinition(string $id, Definition $definition): bool
     {
-        if (str_starts_with($id, '.autowire_inline.')) {
+        if ($this->isAutowireInline($id)) {
             $this->autowireInline[$id] = true;
 
             return true;
         }
+
+        static $enabled;
+        if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_inline_service'))
+            && null !== $plan = inlineService($this->graph, $id, $definition, $this->currentId)
+        ) {
+            if (\is_bool($plan)) {
+                return $plan;
+            }
+
+            if (\is_string($plan)) {
+                if (!$definition->isShared()) {
+                    $this->connectedIds[$plan] = true;
+
+                    return true;
+                }
+                $this->connectedIds[$id] = true;
+                $this->connectedIds[$plan] = true;
+                $decision = $plan;
+            } else {
+                [$decision, $connections] = $plan;
+                foreach ($connections as $srcId) {
+                    $this->connectedIds[$srcId] = true;
+                }
+                if (null === $decision) {
+                    $this->notInlinedIds[$id] = true;
+
+                    return false;
+                }
+                if (\is_bool($decision)) {
+                    return $decision;
+                }
+            }
+
+            // The owner can have custom getters or have been removed.
+            $srcDefinition = $this->container->getDefinition($decision);
+
+            return $srcDefinition->isShared() && !$srcDefinition->isLazy();
+        }
+
         if ($definition->hasErrors() || $definition->isDeprecated() || $definition->isLazy() || $definition->isSynthetic() || $definition->hasTag('container.do_not_inline')) {
             return false;
         }

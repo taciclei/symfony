@@ -11,6 +11,18 @@
 
 namespace Symfony\Component\Routing;
 
+use function array_map as mapRules;
+use function symfony_rust_route_host as plainHost;
+use function symfony_rust_route_map_builtin as usesBuiltinMap;
+use function symfony_rust_route_methods as upperMethods;
+use function symfony_rust_route_path as normalizePath;
+use function symfony_rust_route_path_builtin as usesBuiltinPatternFunctions;
+use function symfony_rust_route_requirement as stripRequirement;
+use function symfony_rust_route_scheme as matchesScheme;
+use function symfony_rust_route_scheme_builtin as usesBuiltinScheme;
+use function symfony_rust_route_schemes as lowerSchemes;
+use function symfony_rust_route_values as applyRouteValues;
+
 /**
  * A Route describes a route and its parameters.
  *
@@ -108,11 +120,18 @@ class Route
      */
     public function setPath(string $pattern): static
     {
-        $pattern = $this->extractInlineDefaultsAndRequirements($pattern);
+        static $builtin;
 
-        // A pattern must start with a slash and must not have multiple slashes at the beginning because the
-        // generated path for this route would be confused with a network path, e.g. '//domain.com/path'.
-        $this->path = '/'.ltrim(trim($pattern), '/');
+        if ($builtin && null !== $path = normalizePath($pattern)) {
+            $this->path = $path;
+        } else {
+            // Let PHP bind strpbrk, trim and ltrim before reusing the builtins.
+            $pattern = $this->extractInlineDefaultsAndRequirements($pattern, $builtin ?? false);
+
+            // A single leading slash prevents a network path such as //domain.com/path.
+            $this->path = ($builtin ? normalizePath($pattern) : null) ?? '/'.ltrim(trim($pattern), '/');
+            $builtin ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinPatternFunctions();
+        }
         $this->compiled = null;
 
         return $this;
@@ -128,7 +147,14 @@ class Route
      */
     public function setHost(?string $pattern): static
     {
-        $this->host = $this->extractInlineDefaultsAndRequirements((string) $pattern);
+        static $builtin;
+
+        if ($builtin) {
+            $this->host = plainHost($pattern) ?? $this->extractInlineDefaultsAndRequirements((string) $pattern, true);
+        } else {
+            $this->host = $this->extractInlineDefaultsAndRequirements((string) $pattern);
+            $builtin ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinPatternFunctions();
+        }
         $this->compiled = null;
 
         return $this;
@@ -155,7 +181,15 @@ class Route
      */
     public function setSchemes(string|array $schemes): static
     {
-        $this->schemes = array_map('strtolower', (array) $schemes);
+        static $builtin = \defined('SYMFONY_RUST_ABI_1') && usesBuiltinMap();
+
+        if (!$builtin) {
+            $this->schemes = array_map('strtolower', (array) $schemes);
+        } elseif ([] === $schemes) {
+            $this->schemes = $schemes;
+        } else {
+            $this->schemes = lowerSchemes($schemes) ?? mapRules('strtolower', (array) $schemes);
+        }
         $this->compiled = null;
 
         return $this;
@@ -166,6 +200,13 @@ class Route
      */
     public function hasScheme(string $scheme): bool
     {
+        static $native;
+        if ($native && null !== $matches = matchesScheme($scheme, $this)) {
+            return $matches;
+        }
+
+        $native ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinScheme();
+
         return \in_array(strtolower($scheme), $this->schemes, true);
     }
 
@@ -190,7 +231,15 @@ class Route
      */
     public function setMethods(string|array $methods): static
     {
-        $this->methods = array_map('strtoupper', (array) $methods);
+        static $builtin = \defined('SYMFONY_RUST_ABI_1') && usesBuiltinMap();
+
+        if (!$builtin) {
+            $this->methods = array_map('strtoupper', (array) $methods);
+        } elseif ([] === $methods) {
+            $this->methods = $methods;
+        } else {
+            $this->methods = upperMethods($methods) ?? mapRules('strtoupper', (array) $methods);
+        }
         $this->compiled = null;
 
         return $this;
@@ -210,6 +259,10 @@ class Route
             'compiler_class' => RouteCompiler::class,
         ];
 
+        if (\defined('SYMFONY_RUST_ABI_1') && applyRouteValues($options)) {
+            return $this;
+        }
+
         return $this->addOptions($options);
     }
 
@@ -218,10 +271,17 @@ class Route
      */
     public function addOptions(array $options): static
     {
-        foreach ($options as $name => $option) {
-            $this->options[$name] = $option;
+        if (!$options) {
+            $this->compiled = null;
+
+            return $this;
         }
-        $this->compiled = null;
+        if (!\defined('SYMFONY_RUST_ABI_1') || !applyRouteValues($options)) {
+            foreach ($options as $name => $option) {
+                $this->options[$name] = $option;
+            }
+            $this->compiled = null;
+        }
 
         return $this;
     }
@@ -264,6 +324,10 @@ class Route
     {
         $this->defaults = [];
 
+        if (!isset($defaults['_locale']) && \defined('SYMFONY_RUST_ABI_1') && applyRouteValues($defaults)) {
+            return $this;
+        }
+
         return $this->addDefaults($defaults);
     }
 
@@ -276,10 +340,17 @@ class Route
             unset($defaults['_locale']);
         }
 
-        foreach ($defaults as $name => $default) {
-            $this->defaults[$name] = $default;
+        if (!$defaults) {
+            $this->compiled = null;
+
+            return $this;
         }
-        $this->compiled = null;
+        if (!\defined('SYMFONY_RUST_ABI_1') || !applyRouteValues($defaults)) {
+            foreach ($defaults as $name => $default) {
+                $this->defaults[$name] = $default;
+            }
+            $this->compiled = null;
+        }
 
         return $this;
     }
@@ -321,6 +392,10 @@ class Route
     {
         $this->requirements = [];
 
+        if (!isset($requirements['_locale']) && \defined('SYMFONY_RUST_ABI_1') && applyRouteValues($requirements)) {
+            return $this;
+        }
+
         return $this->addRequirements($requirements);
     }
 
@@ -329,14 +404,21 @@ class Route
      */
     public function addRequirements(array $requirements): static
     {
+        if (!$requirements) {
+            $this->compiled = null;
+
+            return $this;
+        }
         if (isset($requirements['_locale']) && $this->isLocalized()) {
             unset($requirements['_locale']);
         }
 
-        foreach ($requirements as $key => $regex) {
-            $this->requirements[$key] = $this->sanitizeRequirement($key, $regex);
+        if (!\defined('SYMFONY_RUST_ABI_1') || !applyRouteValues($requirements)) {
+            foreach ($requirements as $key => $regex) {
+                $this->requirements[$key] = $this->sanitizeRequirement($key, $regex);
+            }
+            $this->compiled = null;
         }
-        $this->compiled = null;
 
         return $this;
     }
@@ -415,9 +497,9 @@ class Route
         return $this->compiled = $class::compile($this);
     }
 
-    private function extractInlineDefaultsAndRequirements(string $pattern): string
+    private function extractInlineDefaultsAndRequirements(string $pattern, bool $inline = false): string
     {
-        if (false === strpbrk($pattern, '?<:')) {
+        if (!$inline && false === strpbrk($pattern, '?<:')) {
             return $pattern;
         }
 
@@ -459,18 +541,27 @@ class Route
 
     private function sanitizeRequirement(string $key, string $regex): string
     {
-        if ('' !== $regex) {
-            if ('^' === $regex[0]) {
-                $regex = substr($regex, 1);
-            } elseif (str_starts_with($regex, '\\A')) {
-                $regex = substr($regex, 2);
-            }
-        }
+        // Bind each conditional string function in PHP on first use.
+        static $sites = \defined('SYMFONY_RUST_ABI_1') ? 0 : -1;
 
-        if (str_ends_with($regex, '$')) {
-            $regex = substr($regex, 0, -1);
-        } elseif (\strlen($regex) - 2 === strpos($regex, '\\z')) {
-            $regex = substr($regex, 0, -2);
+        if (0 <= $sites && \is_string($body = stripRequirement($regex, $sites))) {
+            $regex = $body;
+        } else {
+            $sites = $body ?? -1;
+
+            if ('' !== $regex) {
+                if ('^' === $regex[0]) {
+                    $regex = substr($regex, 1);
+                } elseif (str_starts_with($regex, '\\A')) {
+                    $regex = substr($regex, 2);
+                }
+            }
+
+            if (str_ends_with($regex, '$')) {
+                $regex = substr($regex, 0, -1);
+            } elseif (\strlen($regex) - 2 === strpos($regex, '\\z')) {
+                $regex = substr($regex, 0, -2);
+            }
         }
 
         if ('' === $regex) {

@@ -30,6 +30,11 @@ use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\DependencyInjection\TypedReference;
 use Symfony\Component\VarExporter\ProxyHelper;
 
+use function symfony_rust_autowire_alias as parseAutowiringAlias;
+use function symfony_rust_autowire_common as commonAutowiringAlias;
+use function symfony_rust_autowire_type as filterAutowiringType;
+use function symfony_rust_definition_id as resolveDefinitionId;
+
 /**
  * Inspects existing service definitions and wires the autowired ones using the type hints of their classes.
  *
@@ -419,8 +424,9 @@ class AutowirePass extends AbstractRecursivePass
                     }
                     $type = ProxyHelper::exportType($parameter);
                     $type = $type ? \sprintf('is type-hinted "%s"', preg_replace('/(^|[(|&])\\\\|^\?\\\\?/', '\1', $type)) : 'has no type-hint';
+                    $argument = \sprintf('Cannot autowire service "%s": argument "$%s" of method "%s()"', $this->currentId, $parameter->name, $class !== $this->currentId ? $class.'::'.$method : $method);
 
-                    throw new AutowiringFailedException($this->currentId, \sprintf('Cannot autowire service "%s": argument "$%s" of method "%s()" %s, you should configure its value explicitly.', $this->currentId, $parameter->name, $class !== $this->currentId ? $class.'::'.$method : $method, $type));
+                    throw new AutowiringFailedException($this->currentId, $argument.' '.$type.', you should configure its value explicitly.');
                 }
 
                 // specifically pass the default value
@@ -479,13 +485,17 @@ class AutowirePass extends AbstractRecursivePass
         }
 
         if ($filterType && strpbrk($type, '&|')) {
-            // a top-level "|" always outranks "&"
-            $glue = str_contains($type, '|') ? '|' : '&';
-            $types = array_diff(explode($glue, $type), ['int', 'string', 'array', 'bool', 'float', 'iterable', 'object', 'callable', 'null']);
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $filtered = filterAutowiringType($type)) {
+                $type = $filtered;
+            } else {
+                // a top-level "|" always outranks "&"
+                $glue = str_contains($type, '|') ? '|' : '&';
+                $types = array_diff(explode($glue, $type), ['int', 'string', 'array', 'bool', 'float', 'iterable', 'object', 'callable', 'null']);
 
-            sort($types);
+                sort($types);
 
-            $type = implode($glue, $types);
+                $type = implode($glue, $types);
+            }
         }
 
         $name = $target = (array_filter($reference->getAttributes(), static fn ($a) => $a instanceof Target)[0] ?? null)?->name;
@@ -727,7 +737,11 @@ class AutowirePass extends AbstractRecursivePass
 
     private function populateAutowiringAlias(string $id, ?string $target = null): void
     {
-        if (!preg_match('/(?(DEFINE)(?<V>[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*+))^((?&V)(?:\\\\(?&V))*+)(?: \$((?&V)))?$/', $id, $m)) {
+        if (!\defined('SYMFONY_RUST_ABI_1') || null === $m = parseAutowiringAlias($id)) {
+            if (!preg_match('/(?(DEFINE)(?<V>[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*+))^((?&V)(?:\\\\(?&V))*+)(?: \$((?&V)))?$/', $id, $m)) {
+                return;
+            }
+        } elseif (!$m) {
             return;
         }
 
@@ -761,6 +775,10 @@ class AutowirePass extends AbstractRecursivePass
             return $prefix || $name !== $parsedName && ($name = $parsedName) ? $this->getCombinedAlias($type, $name) : null;
         }
 
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $alias = commonAutowiringAlias($this->container, $types, $prefix, $suffix)) {
+            return $alias;
+        }
+
         $alias = null;
 
         foreach ($types as $type) {
@@ -780,6 +798,10 @@ class AutowirePass extends AbstractRecursivePass
 
     private function resolveAlias(string $id): string
     {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $resolved = resolveDefinitionId($this->container, $id)) {
+            return $resolved;
+        }
+
         $seen = [];
 
         while ($this->container->hasAlias($id) && !isset($seen[$id])) {

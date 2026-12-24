@@ -14,6 +14,8 @@ namespace Symfony\Component\DependencyInjection\Attribute;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Exception\LogicException;
 
+use function symfony_rust_autowire_target as parseAutowiringTarget;
+
 /**
  * An attribute to tell how a dependency is used and hint named autowiring aliases.
  *
@@ -33,6 +35,10 @@ final class Target
     {
         if (null === $this->name) {
             throw new LogicException(\sprintf('Cannot parse the name of a #[Target] attribute that has not been resolved. Did you forget to call "%s::parseName()"?', __CLASS__));
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $parsed = parseAutowiringTarget($this->name)) {
+            return $parsed;
         }
 
         return lcfirst(str_replace(' ', '', ucwords(preg_replace('/[^a-zA-Z0-9\x7f-\xff]++/', ' ', $this->name))));

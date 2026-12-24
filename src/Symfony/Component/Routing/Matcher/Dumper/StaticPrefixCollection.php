@@ -13,6 +13,9 @@ namespace Symfony\Component\Routing\Matcher\Dumper;
 
 use Symfony\Component\Routing\RouteCollection;
 
+use function symfony_rust_route_common_prefix as commonPrefix;
+use function symfony_rust_route_prefix_candidate as prefixCandidate;
+
 /**
  * Prefix tree of routes preserving routes order.
  *
@@ -63,7 +66,12 @@ class StaticPrefixCollection
     {
         [$prefix, $staticPrefix] = $this->getCommonPrefix($prefix, $prefix);
 
-        for ($i = \count($this->items) - 1; 0 <= $i; --$i) {
+        $i = \count($this->items) - 1;
+        if (3 <= $i && \defined('SYMFONY_RUST_ABI_1')) {
+            $i = prefixCandidate($prefix, $staticPrefix, $this->prefix, $this->prefixes, $this->staticPrefixes, $this->items) ?? $i;
+        }
+
+        for (; 0 <= $i; --$i) {
             $item = $this->items[$i];
 
             [$commonPrefix, $commonStaticPrefix] = $this->getCommonPrefix($prefix, $this->prefixes[$i]);
@@ -142,7 +150,12 @@ class StaticPrefixCollection
      */
     private function getCommonPrefix(string $prefix, string $anotherPrefix): array
     {
+        static $sites = \defined('SYMFONY_RUST_ABI_1') ? 0 : -1;
         $baseLength = \strlen($this->prefix);
+        if (0 <= $sites && \is_array($native = commonPrefix($prefix, $anotherPrefix, $baseLength, $sites))) {
+            return $native;
+        }
+
         $end = min(\strlen($prefix), \strlen($anotherPrefix));
         $staticLength = null;
         set_error_handler(self::handleError(...));
@@ -191,7 +204,11 @@ class StaticPrefixCollection
             } while (0b10 === (\ord($prefix[$i]) >> 6));
         }
 
-        return [substr($prefix, 0, $i), substr($prefix, 0, $staticLength ?? $i)];
+        $result = [substr($prefix, 0, $i), substr($prefix, 0, $staticLength ?? $i)];
+        // Record only calls PHP has successfully bound for this shape.
+        $sites = $native ?? -1;
+
+        return $result;
     }
 
     /**

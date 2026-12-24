@@ -19,6 +19,10 @@ use Symfony\Component\DependencyInjection\Extension\ConfigurationExtensionInterf
 use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBag;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
 
+use function symfony_rust_placeholder_bindings as placeholderBindings;
+use function symfony_rust_placeholder_parameters as placeholderParameters;
+use function symfony_rust_placeholder_values as placeholderValues;
+
 /**
  * Validates environment variable placeholders used in extension configuration with dummy values.
  *
@@ -27,6 +31,12 @@ use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
 class ValidateEnvPlaceholdersPass implements CompilerPassInterface
 {
     private const TYPE_FIXTURES = ['array' => [], 'bool' => false, 'float' => 0.0, 'int' => 0, 'string' => ''];
+
+    // Functions bound at the original PHP call sites, shared with placeholder_values.rs.
+    private const SEARCH = 1;
+    private const PREFIX = 2;
+    private const TYPE = 4;
+    private const DEFAULT_CHAIN = 8;
 
     private array $extensionConfig = [];
 
@@ -43,15 +53,39 @@ class ValidateEnvPlaceholdersPass implements CompilerPassInterface
             return;
         }
 
-        $defaultBag = new ParameterBag($resolvingBag->all());
+        static $enabled, $copied = false, $bound = 0, $checked = 0, $native = 0;
+        $enabled ??= \defined('SYMFONY_RUST_ABI_1')
+            && \function_exists('symfony_rust_placeholder_values')
+            && \function_exists('symfony_rust_placeholder_bindings')
+            && \function_exists('symfony_rust_placeholder_parameters');
+        $parameters = $resolvingBag->all();
+        $defaultBag = null;
+        // The first nonempty constructor binds ParameterBag's numeric key check.
+        if (!$enabled || ($parameters && (!$copied || !placeholderParameters($parameters)))) {
+            $defaultBag = new ParameterBag($parameters);
+            $copied = $copied || (bool) $parameters;
+            $parameters = $defaultBag->all();
+        }
         $envTypes = $resolvingBag->getProvidedTypes();
-        foreach ($resolvingBag->getEnvPlaceholders() + $resolvingBag->getUnusedEnvPlaceholders() as $env => $placeholders) {
-            $values = $this->getPlaceholderValues($env, $defaultBag, $envTypes);
+        $groups = $resolvingBag->getEnvPlaceholders() + $resolvingBag->getUnusedEnvPlaceholders();
+        $batch = null;
+        foreach ($groups as $env => $placeholders) {
+            // Check each path only once PHP has resolved its namespaced calls.
+            if ($bound !== $checked) {
+                $native = $enabled ? placeholderBindings($bound) : 0;
+                $checked = $bound;
+            }
+            if (null === $batch && $native) {
+                $batch = placeholderValues($groups, [$parameters, $envTypes, self::TYPE_FIXTURES], $native) ?? [];
+            }
+            $values = $batch[$env] ?? $this->getPlaceholderValues($env, $defaultBag ??= new ParameterBag($parameters), $envTypes, $bound);
 
             foreach ($placeholders as $placeholder) {
                 BaseNode::setPlaceholder($placeholder, $values);
             }
         }
+
+        unset($groups, $batch);
 
         $processor = new Processor();
 
@@ -108,15 +142,18 @@ class ValidateEnvPlaceholdersPass implements CompilerPassInterface
      *
      * @return array<string, mixed>
      */
-    private function getPlaceholderValues(string $env, ParameterBag $defaultBag, array $envTypes): array
+    private function getPlaceholderValues(string $env, ParameterBag $defaultBag, array $envTypes, int &$bound): array
     {
         if (false === $i = strpos($env, ':')) {
             [$default, $defaultType] = $this->getParameterDefaultAndDefaultType("env($env)", $defaultBag);
+
+            $bound |= self::SEARCH | (null === $default ? 0 : self::TYPE);
 
             return [$defaultType => $default];
         }
 
         $prefix = substr($env, 0, $i);
+        $bound |= self::SEARCH | self::PREFIX;
         if ('default' === $prefix) {
             $parts = explode(':', $env);
             array_shift($parts); // Remove 'default' prefix
@@ -124,9 +161,12 @@ class ValidateEnvPlaceholdersPass implements CompilerPassInterface
 
             [$defaultParameter, $defaultParameterType] = $this->getParameterDefaultAndDefaultType($parameter, $defaultBag);
 
+            $remaining = implode(':', $parts);
+            $bound |= self::DEFAULT_CHAIN | (null === $defaultParameter ? 0 : self::TYPE);
+
             return [
                 $defaultParameterType => $defaultParameter,
-                ...$this->getPlaceholderValues(implode(':', $parts), $defaultBag, $envTypes),
+                ...$this->getPlaceholderValues($remaining, $defaultBag, $envTypes, $bound),
             ];
         }
 
@@ -139,7 +179,7 @@ class ValidateEnvPlaceholdersPass implements CompilerPassInterface
     }
 
     /**
-     * @return array{0: string, 1: string}
+     * @return array{0: mixed, 1: string}
      */
     private function getParameterDefaultAndDefaultType(string $name, ParameterBag $defaultBag): array
     {

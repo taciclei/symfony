@@ -22,6 +22,11 @@ use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\VarExporter\DeepCloner;
 
+use function array_key_last as lastKey;
+use function symfony_rust_decorator_bindings as stackBindings;
+use function symfony_rust_decorator_stack as expandStack;
+use function symfony_rust_decorator_stacks as collectStacks;
+
 /**
  * @author Nicolas Grekas <p@tchwork.com>
  */
@@ -29,9 +34,21 @@ class ResolveDecoratorStackPass implements CompilerPassInterface
 {
     public function process(ContainerBuilder $container): void
     {
-        $stacks = [];
+        static $native;
+        $native ??= \defined('SYMFONY_RUST_ABI_1')
+            && \function_exists('symfony_rust_decorator_stacks')
+            && \function_exists('symfony_rust_decorator_stack')
+            && \function_exists('symfony_rust_decorator_bindings');
+        $definitions = $container->getDefinitions();
+        $stacks = $native ? collectStacks($definitions) : null;
+        if (null !== $stacks) {
+            $definitions = [];
+        } else {
+            $stacks = [];
+        }
 
-        foreach ($container->getDefinitions() as $id => $definition) {
+        // Custom definitions and tag decorators can change later services.
+        foreach ($definitions as $id => $definition) {
             if (!$definition->hasTag('container.stack')) {
                 continue;
             }
@@ -90,6 +107,8 @@ class ResolveDecoratorStackPass implements CompilerPassInterface
             }
         }
 
+        unset($definitions);
+
         if (!$stacks) {
             return;
         }
@@ -102,7 +121,7 @@ class ResolveDecoratorStackPass implements CompilerPassInterface
                 continue;
             }
 
-            $resolved = $this->resolveStack($stacks, [(string) $id]);
+            $resolved = $this->resolveStack($stacks, [(string) $id], $native);
 
             if ($decoratedService = $definition->getDecoratedService()) {
                 // Propagate decoration and its order constraints to the innermost definition in the stack,
@@ -134,44 +153,58 @@ class ResolveDecoratorStackPass implements CompilerPassInterface
         $container->setDefinitions($resolvedDefinitions);
     }
 
-    private function resolveStack(array $stacks, array $path): array
+    private function resolveStack(array $stacks, array $path, bool $native = false): array
     {
-        $definitions = [];
-        $id = end($path);
-        $prefix = '.'.$id.'.';
+        // Bind the original namespace calls before skipping their PHP path.
+        static $searchReady, $popReady;
+        if ($native && $searchReady && null !== $definitions = expandStack($stacks, $path[0], $popReady ?? false)) {
+            // Expanded IDs always begin with a dot. A list reports the cycle.
+            if (isset($definitions[0])) {
+                throw new ServiceCircularReferenceException($definitions[0], $definitions);
+            }
+            $decoratedId = lastKey($definitions);
+        } else {
+            $id = end($path);
+            $prefix = '.'.$id.'.';
 
-        if (!isset($stacks[$id])) {
-            return [$id => new ChildDefinition($id)];
-        }
-
-        if (key($path) !== $searchKey = array_search($id, $path, true)) {
-            throw new ServiceCircularReferenceException($id, \array_slice($path, $searchKey));
-        }
-
-        foreach ($stacks[$id] as $k => $definition) {
-            if ($definition instanceof ChildDefinition && isset($stacks[$definition->getParent()])) {
-                $path[] = $definition->getParent();
-                $definition = DeepCloner::deepClone($definition);
-            } elseif ($definition instanceof Definition) {
-                $definitions[$decoratedId = $prefix.$k] = $definition;
-                continue;
-            } elseif ($definition instanceof Reference || $definition instanceof Alias) {
-                $path[] = (string) $definition;
-            } else {
-                throw new InvalidArgumentException(\sprintf('Invalid service "%s": unexpected value of type "%s" found in the stack of decorators.', $id, get_debug_type($definition)));
+            if (!isset($stacks[$id])) {
+                return [$id => new ChildDefinition($id)];
             }
 
-            $p = $prefix.$k;
-
-            foreach ($this->resolveStack($stacks, $path) as $k => $v) {
-                $definitions[$decoratedId = $p.$k] = $definition instanceof ChildDefinition ? $definition->setParent($k) : new ChildDefinition($k);
-                $definition = null;
+            if (key($path) !== $searchKey = array_search($id, $path, true)) {
+                throw new ServiceCircularReferenceException($id, \array_slice($path, $searchKey));
             }
-            array_pop($path);
+            $searchReady ??= $native && stackBindings(false);
+            $definitions = [];
+            foreach ($stacks[$id] as $k => $definition) {
+                if ($definition instanceof ChildDefinition && isset($stacks[$definition->getParent()])) {
+                    $path[] = $definition->getParent();
+                    $definition = DeepCloner::deepClone($definition);
+                } elseif ($definition instanceof Definition) {
+                    $definitions[$decoratedId = $prefix.$k] = $definition;
+                    continue;
+                } elseif ($definition instanceof Reference || $definition instanceof Alias) {
+                    $path[] = (string) $definition;
+                } else {
+                    throw new InvalidArgumentException(\sprintf('Invalid service "%s": unexpected value of type "%s" found in the stack of decorators.', $id, get_debug_type($definition)));
+                }
+
+                $p = $prefix.$k;
+
+                foreach ($this->resolveStack($stacks, $path) as $k => $v) {
+                    $definitions[$decoratedId = $p.$k] = $definition instanceof ChildDefinition ? $definition->setParent($k) : new ChildDefinition($k);
+                    $definition = null;
+                }
+                array_pop($path);
+                $popReady ??= $searchReady && stackBindings(true);
+            }
         }
 
         if (1 === \count($path)) {
             foreach ($definitions as $k => $definition) {
+                if (\is_string($definition)) {
+                    $definitions[$k] = $definition = new ChildDefinition($definition);
+                }
                 $definition->setPublic(false)->setTags([])->setDecoratedService($decoratedId);
             }
             $definition->setDecoratedService(null);

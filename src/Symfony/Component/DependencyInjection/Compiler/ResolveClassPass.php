@@ -16,6 +16,8 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Exception\ServiceCircularReferenceException;
 
+use function symfony_rust_class_resolution as needsClassName;
+
 /**
  * @author Nicolas Grekas <p@tchwork.com>
  */
@@ -41,11 +43,11 @@ class ResolveClassPass implements CompilerPassInterface
             }
             $acyclic += array_fill_keys($path, true);
 
-            if ($definition->isSynthetic()
-                || $definition->hasErrors()
-                || null !== $definition->getClass()
-                || !preg_match('/^[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*+(?:\\\\[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*+)++$/', $id)
-            ) {
+            // Keep the PCRE call in PHP so its error state and namespace binding remain observable.
+            $resolve = \defined('SYMFONY_RUST_ABI_1') ? needsClassName($definition) : null;
+            $resolve ??= !$definition->isSynthetic() && !$definition->hasErrors() && null === $definition->getClass();
+
+            if (!$resolve || !preg_match('/^[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*+(?:\\\\[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*+)++$/', $id)) {
                 continue;
             }
             if ($container->getReflectionClass($id, false)) {

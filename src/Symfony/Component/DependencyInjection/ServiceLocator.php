@@ -20,6 +20,10 @@ use Symfony\Contracts\Service\ServiceCollectionInterface;
 use Symfony\Contracts\Service\ServiceLocatorTrait;
 use Symfony\Contracts\Service\ServiceSubscriberInterface;
 
+use function symfony_rust_factory_begin as beginFactory;
+use function symfony_rust_factory_message as factoryMessage;
+use function symfony_rust_factory_types as factoryTypes;
+
 /**
  * Gives access to a fixed set of services by name, and creates each service only when it is requested.
  *
@@ -34,6 +38,7 @@ class ServiceLocator implements ServiceCollectionInterface
 {
     use ServiceLocatorTrait {
         get as private doGet;
+        getProvidedServices as private describeFactories;
     }
 
     private ?string $externalId = null;
@@ -41,13 +46,36 @@ class ServiceLocator implements ServiceCollectionInterface
 
     public function get(string $id): mixed
     {
-        if (!$this->externalId) {
+        $context = $this->externalId;
+        $factory = \defined('SYMFONY_RUST_ABI_1') ? beginFactory() : null;
+        if (null === $factory && !$context) {
             return $this->doGet($id);
         }
 
         try {
-            return $this->doGet($id);
+            if (null === $factory) {
+                return $this->doGet($id);
+            }
+            if (\is_array($factory)) {
+                throw $this->createCircularReferenceException($id, $factory);
+            }
+
+            try {
+                return $factory($this);
+            } finally {
+                // A factory can replace its own entry. Release the callable
+                // while a recursive lookup can still see the active service.
+                try {
+                    unset($factory);
+                } finally {
+                    unset($this->loading[$id]);
+                }
+            }
         } catch (RuntimeException $e) {
+            if (!$context) {
+                throw $e;
+            }
+
             $what = \sprintf('service "%s" required by "%s"', $id, $this->externalId);
             $message = preg_replace('/service "\.service_locator\.[^"]++"/', $what, $e->getMessage());
 
@@ -79,6 +107,11 @@ class ServiceLocator implements ServiceCollectionInterface
         return $locator;
     }
 
+    public function getProvidedServices(): array
+    {
+        return $this->providedTypes ??= (\defined('SYMFONY_RUST_ABI_1') ? factoryTypes() : null) ?? $this->describeFactories();
+    }
+
     public function count(): int
     {
         return \count($this->getProvidedServices());
@@ -102,6 +135,9 @@ class ServiceLocator implements ServiceCollectionInterface
         $class = debug_backtrace(\DEBUG_BACKTRACE_PROVIDE_OBJECT | \DEBUG_BACKTRACE_IGNORE_ARGS, 4);
         $class = isset($class[3]['object']) ? $class[3]['object']::class : null;
         $externalId = $this->externalId ?: $class;
+        if (!$this->container && \defined('SYMFONY_RUST_ABI_1') && null !== $message = factoryMessage($id, $externalId, $this->factories)) {
+            return new ServiceNotFoundException($id, end($this->loading) ?: null, null, [], $message);
+        }
 
         $msg = [];
         $msg[] = \sprintf('Service "%s" not found:', $id);

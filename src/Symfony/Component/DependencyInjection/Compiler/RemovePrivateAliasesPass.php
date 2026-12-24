@@ -13,6 +13,8 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
+use function symfony_rust_alias_removal as aliasRemoval;
+
 /**
  * Remove private aliases from the container. They were only used to establish
  * dependencies between services, and these dependencies have been resolved in
@@ -27,7 +29,32 @@ class RemovePrivateAliasesPass implements CompilerPassInterface
      */
     public function process(ContainerBuilder $container): void
     {
-        foreach ($container->getAliases() as $id => $alias) {
+        $aliases = $container->getAliases();
+        static $enabled;
+        if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_alias_removal'))
+            && ContainerBuilder::class === $container::class
+            && null !== $step = aliasRemoval($container, $aliases, 0)
+        ) {
+            while (true !== $step) {
+                [$next, $id, $message] = $step;
+                if (\is_string($message)) {
+                    // Plain messages need no environment substitution.
+                    $container->removeAlias($id);
+                    $container->getCompiler()->log($this, $message);
+                } elseif (null === $message || !$aliases[$id]->isPublic()) {
+                    $container->removeAlias($id);
+                    $container->log($this, \sprintf('Removed service "%s"; reason: private alias.', $id));
+                }
+                if (!$next) {
+                    return;
+                }
+                $step = aliasRemoval($container, $aliases, $next);
+            }
+
+            return;
+        }
+
+        foreach ($aliases as $id => $alias) {
             if ($alias->isPublic()) {
                 continue;
             }

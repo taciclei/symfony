@@ -33,6 +33,49 @@ class NativeFileSessionHandler extends \SessionHandler implements ClearableSessi
      */
     public function __construct(?string $savePath = null)
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            static $native = [null, null, null];
+            $baseDir = $count = null;
+            $state = [&$savePath, &$baseDir, &$count];
+            $modes = [&$native[0], &$native[1], &$native[2]];
+            $calls = [
+                'initialize' => static function () use (&$baseDir, &$savePath) { $baseDir = $savePath ??= \ini_get('session.save_path'); },
+                'count' => static function () use (&$count, &$savePath) { $count = substr_count($savePath, ';'); },
+                'count_global' => static function () use (&$count, &$savePath) { $count = ('substr_count')($savePath, ';'); },
+                'too_many' => static function () use (&$count) { return $count > 2; },
+                'invalid' => static function () use (&$savePath) { throw new \InvalidArgumentException(\sprintf('Invalid argument $savePath \'%s\'.', $savePath)); },
+                'tail' => static function () use (&$savePath) { return ltrim(strrchr($savePath, ';'), ';'); },
+                'tail_outer_global' => static function () use (&$savePath) { return ('ltrim')(strrchr($savePath, ';'), ';'); },
+                'tail_inner_global' => static function () use (&$savePath) { return ltrim(('strrchr')($savePath, ';'), ';'); },
+                'tail_global' => static function () use (&$savePath) { return ('ltrim')(('strrchr')($savePath, ';'), ';'); },
+                'directory' => static function () use (&$baseDir) { return is_dir($baseDir); },
+                'mkdir' => static function () use (&$baseDir) { return @mkdir($baseDir, 0o777, true); },
+                'directory_error' => static function () use (&$baseDir) { throw new \RuntimeException(\sprintf('Session Storage was not able to create directory "%s".', $baseDir)); },
+                'path_ini' => static fn () => \ini_get('session.save_path'),
+                'path_write' => static function () use (&$savePath) { ini_set('session.save_path', $savePath); },
+                'handler_ini' => static fn () => \ini_get('session.save_handler'),
+                'handler_write' => static function () { ini_set('session.save_handler', 'files'); },
+            ];
+            try {
+                symfony_rust_native_file_construct([&$calls, &$state, &$modes]);
+            } finally {
+                $calls = [];
+                $state = [];
+                $modes = [];
+                try {
+                    unset($savePath);
+                } finally {
+                    try {
+                        unset($baseDir);
+                    } finally {
+                        unset($count);
+                    }
+                }
+            }
+
+            return;
+        }
+
         $baseDir = $savePath ??= \ini_get('session.save_path');
 
         if ($count = substr_count($savePath, ';')) {
@@ -58,6 +101,48 @@ class NativeFileSessionHandler extends \SessionHandler implements ClearableSessi
 
     public function clear(): void
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            static $native = [null, null, null, null];
+            $savePath = null;
+            $files = null;
+            /** @var \SplFileInfo|null $file */
+            $file = null;
+            $state = [&$savePath, &$files, &$file];
+            $modes = [&$native[0], &$native[1], &$native[2], &$native[3]];
+            $calls = [
+                'initialize' => static function () use (&$savePath) { $savePath = \ini_get('session.save_path'); },
+                'contains' => static function () use (&$savePath) { return str_contains($savePath, ';'); },
+                'contains_global' => static function () use (&$savePath) { return ('str_contains')($savePath, ';'); },
+                'tail' => static function () use (&$savePath) { return ltrim(strrchr($savePath, ';'), ';'); },
+                'tail_outer_global' => static function () use (&$savePath) { return ('ltrim')(strrchr($savePath, ';'), ';'); },
+                'tail_inner_global' => static function () use (&$savePath) { return ltrim(('strrchr')($savePath, ';'), ';'); },
+                'tail_global' => static function () use (&$savePath) { return ('ltrim')(('strrchr')($savePath, ';'), ';'); },
+                'files' => static function () use (&$files, &$savePath) { $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($savePath, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY); },
+                'filename' => static function () use (&$file) { return $file->getFilename(); },
+                'prefix' => static function () use (&$file) { return str_starts_with($file->getFilename(), self::SESSION_FILE_PREFIX); },
+                'prefix_global' => static function () use (&$file) { return ('str_starts_with')($file->getFilename(), self::SESSION_FILE_PREFIX); },
+                'unlink' => static function () use (&$file) { unlink($file->getRealPath()); },
+            ];
+            try {
+                symfony_rust_native_file_clear([&$calls, &$state, &$modes]);
+            } finally {
+                $calls = [];
+                $state = [];
+                $modes = [];
+                try {
+                    unset($savePath);
+                } finally {
+                    try {
+                        unset($files);
+                    } finally {
+                        unset($file);
+                    }
+                }
+            }
+
+            return;
+        }
+
         $savePath = \ini_get('session.save_path');
         if (str_contains($savePath, ';')) {
             $savePath = ltrim(strrchr($savePath, ';'), ';');

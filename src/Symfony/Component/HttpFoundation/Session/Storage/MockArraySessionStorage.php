@@ -52,6 +52,20 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     public function start(): bool
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            $calls = [
+                'started' => fn () => $this->started,
+                'id' => fn () => $this->id,
+                'generate' => function () { $this->id = $this->generateId(); },
+                'load' => fn () => $this->loadSession(),
+            ];
+            try {
+                return symfony_rust_mock_storage_start(false, [&$calls]);
+            } finally {
+                $calls = [];
+            }
+        }
+
         if ($this->started) {
             return true;
         }
@@ -67,6 +81,20 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     public function regenerate(bool $destroy = false, ?int $lifetime = null): bool
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            $calls = [
+                'started' => fn () => $this->started,
+                'start' => fn () => $this->start(),
+                'stamp' => function () use (&$lifetime) { $this->metadataBag->stampNew($lifetime); },
+                'generate' => function () { $this->id = $this->generateId(); },
+            ];
+            try {
+                return symfony_rust_mock_storage_regenerate([&$calls]);
+            } finally {
+                $calls = [];
+            }
+        }
+
         if (!$this->started) {
             $this->start();
         }
@@ -84,6 +112,21 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     public function setId(string $id): void
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            $calls = [
+                'started' => fn () => $this->started,
+                'error' => static fn () => throw new \LogicException('Cannot set session ID after the session has started.'),
+                'assign' => function () use (&$id) { $this->id = $id; },
+            ];
+            try {
+                symfony_rust_mock_storage_id([&$calls]);
+            } finally {
+                $calls = [];
+            }
+
+            return;
+        }
+
         if ($this->started) {
             throw new \LogicException('Cannot set session ID after the session has started.');
         }
@@ -103,6 +146,23 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     public function save(): void
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            $calls = [
+                'started' => fn () => $this->started,
+                'closed' => fn () => $this->closed,
+                'error' => static fn () => throw new \RuntimeException('Trying to save a session that was not started yet or was already closed.'),
+                'opened' => function () { $this->closed = false; },
+                'stopped' => function () { $this->started = false; },
+            ];
+            try {
+                symfony_rust_mock_storage_save([&$calls]);
+            } finally {
+                $calls = [];
+            }
+
+            return;
+        }
+
         if (!$this->started || $this->closed) {
             throw new \RuntimeException('Trying to save a session that was not started yet or was already closed.');
         }
@@ -113,6 +173,38 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     public function clear(): void
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
+            $state = [&$bags, &$bag];
+            $calls = [
+                'bags' => fn () => $this->bags,
+                'iterate' => static function () use (&$bags) {
+                    foreach ($bags as $item) {
+                        yield $item;
+                    }
+                },
+                'clear' => static function () use (&$bag) { $bag->clear(); },
+                'load' => fn () => $this->loadSession(),
+                'reset' => function () { $this->data = []; },
+            ];
+            try {
+                symfony_rust_mock_storage_clear(true, [&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($bags);
+                } finally {
+                    unset($bag);
+                }
+            }
+
+            return;
+        }
+
         // clear out the bags
         foreach ($this->bags as $bag) {
             $bag->clear();
@@ -132,6 +224,21 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     public function getBag(string $name): SessionBagInterface
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            $calls = [
+                'present' => function () use (&$name) { return isset($this->bags[$name]); },
+                'error' => static function () use (&$name) { throw new \InvalidArgumentException(\sprintf('The SessionBagInterface "%s" is not registered.', $name)); },
+                'started' => fn () => $this->started,
+                'start' => fn () => $this->start(),
+                'read' => function () use (&$name) { return $this->bags[$name]; },
+            ];
+            try {
+                return symfony_rust_mock_storage_bag([&$calls]);
+            } finally {
+                $calls = [];
+            }
+        }
+
         if (!isset($this->bags[$name])) {
             throw new \InvalidArgumentException(\sprintf('The SessionBagInterface "%s" is not registered.', $name));
         }
@@ -174,6 +281,47 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     protected function loadSession(): void
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
+            $key = null;
+            $state = [&$bags, &$bag, &$key];
+            $calls = [
+                'bags' => fn () => array_merge($this->bags, [$this->metadataBag]),
+                'iterate' => static function () use (&$bags) {
+                    foreach ($bags as $item) {
+                        yield $item;
+                    }
+                },
+                'key' => static function () use (&$bag) { return $bag->getStorageKey(); },
+                'initialize' => function () use (&$bag, &$key) {
+                    $this->data[$key] ??= [];
+                    $bag->initialize($this->data[$key]);
+                },
+                'started' => function () { $this->started = true; },
+                'opened' => function () { $this->closed = false; },
+            ];
+            try {
+                symfony_rust_mock_storage_load([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($bags);
+                } finally {
+                    try {
+                        unset($bag);
+                    } finally {
+                        unset($key);
+                    }
+                }
+            }
+
+            return;
+        }
+
         $bags = array_merge($this->bags, [$this->metadataBag]);
 
         foreach ($bags as $bag) {

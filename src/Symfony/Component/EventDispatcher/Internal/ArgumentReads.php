@@ -1,0 +1,36 @@
+<?php
+
+/*
+ * This file is part of the Symfony package.
+ *
+ * (c) Fabien Potencier <fabien@symfony.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Symfony\Component\EventDispatcher\Internal;
+
+if (!trait_exists(ArgumentReads::class, false)) {
+    /** @internal */
+    trait ArgumentReads
+    {
+        /**
+         * Get argument by key.
+         *
+         * @throws \InvalidArgumentException if key is not found
+         */
+        public function getArgument(string $key): mixed
+        {
+            return $this->getArgumentScoped($key);
+        }
+
+        /**
+         * Has argument.
+         */
+        public function hasArgument(string $key): bool
+        {
+            return $this->hasArgumentScoped($key);
+        }
+    }
+}

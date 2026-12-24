@@ -18,6 +18,10 @@ use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
 use Symfony\Component\VarExporter\DeepCloner;
 
+use function symfony_rust_autoconfigure as matchAutoconfigurationRules;
+use function symfony_rust_rule_lists as wrapAutoconfigurationRules;
+use function symfony_rust_rule_tags as orderAutoconfigurationTags;
+
 /**
  * Applies instanceof conditionals to definitions.
  *
@@ -143,12 +147,16 @@ class ResolveInstanceofConditionalsPass implements CompilerPassInterface
 
             // Tags are added from the most specific type to the least specific one
             if (1 < \count($instanceofTags)) {
-                $depths = [];
-                foreach ($instanceofTags as [$interface]) {
-                    $depths[$interface] ??= \count(class_parents($interface) ?: []) + \count(class_implements($interface) ?: []);
+                if (\defined('SYMFONY_RUST_ABI_1') && null !== $ordered = orderAutoconfigurationTags($instanceofTags)) {
+                    $instanceofTags = $ordered;
+                } else {
+                    $depths = [];
+                    foreach ($instanceofTags as [$interface]) {
+                        $depths[$interface] ??= \count(class_parents($interface) ?: []) + \count(class_implements($interface) ?: []);
+                    }
+                    uasort($instanceofTags, static fn ($a, $b) => $depths[$a[0]] <=> $depths[$b[0]]);
+                    $instanceofTags = array_values($instanceofTags);
                 }
-                uasort($instanceofTags, static fn ($a, $b) => $depths[$a[0]] <=> $depths[$b[0]]);
-                $instanceofTags = array_values($instanceofTags);
             }
 
             // Don't add tags to service decorators
@@ -205,7 +213,9 @@ class ResolveInstanceofConditionalsPass implements CompilerPassInterface
     private function mergeConditionals(array $autoconfiguredInstanceof, array $instanceofConditionals, ContainerBuilder $container): array
     {
         // make each value an array of ChildDefinition
-        $conditionals = array_map(static fn ($childDef) => [$childDef], $autoconfiguredInstanceof);
+        if (!\defined('SYMFONY_RUST_ABI_1') || null === $conditionals = wrapAutoconfigurationRules($autoconfiguredInstanceof)) {
+            $conditionals = array_map(static fn ($childDef) => [$childDef], $autoconfiguredInstanceof);
+        }
 
         foreach ($instanceofConditionals as $interface => $instanceofDef) {
             // make sure the interface/class exists (but don't validate automaticInstanceofConditionals)
@@ -246,6 +256,10 @@ class ResolveInstanceofConditionalsPass implements CompilerPassInterface
         }
 
         if ($container->getReflectionClass($class, false)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $rules = matchAutoconfigurationRules($class, $autoconfiguredInstanceof, $candidates, $this->loadedRuleTypes)) {
+                return $this->matchingRules[$class] = $rules;
+            }
+
             foreach (class_implements($class) ?: [] as $type) {
                 foreach ($this->loadedRuleTypes[strtolower($type)] ?? [] as $ruleKey) {
                     $candidates[$ruleKey] = true;

@@ -21,6 +21,7 @@ use Symfony\Component\DependencyInjection\Exception\ParameterNotFoundException;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
 use Symfony\Component\DependencyInjection\Exception\ServiceCircularReferenceException;
 use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
+use Symfony\Component\DependencyInjection\Internal\ContainerAvailability;
 use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBag;
 use Symfony\Component\DependencyInjection\ParameterBag\FrozenParameterBag;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
@@ -28,6 +29,19 @@ use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 use Symfony\Component\VarExporter\LazyObjectInterface;
 use Symfony\Contracts\Service\ResetInterface;
 use Symfony\Contracts\Service\ShutdownInterface;
+
+use function array_keys as globalKeys;
+use function array_map as globalMap;
+use function array_merge as globalMerge;
+use function array_unique as globalUnique;
+use function symfony_rust_container_creation as beginServiceCreation;
+use function symfony_rust_container_reset as resetArgumentCount;
+use function symfony_rust_container_rollback as needsPrivateCleanup;
+use function symfony_rust_listed_service_ids as listedServiceIds;
+
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ContainerAvailability::class, false)) {
+    require_once __DIR__.'/Internal/ContainerAvailability.php';
+}
 
 // Help opcache.preload discover always-needed symbols
 class_exists(RewindableGenerator::class);
@@ -53,6 +67,8 @@ class_exists(ArgumentServiceLocator::class);
  */
 class Container implements ContainerInterface, ResetInterface
 {
+    use ContainerAvailability;
+
     protected ParameterBagInterface $parameterBag;
     protected array $services = [];
     protected array $privates = [];
@@ -177,34 +193,42 @@ class Container implements ContainerInterface, ResetInterface
         $this->services[$id] = $service;
     }
 
-    public function has(string $id): bool
+    // Resolve the map by name so tracing JIT respects property hooks
+    // when calls alternate between the container and a subclass.
+    private function hasServiceEntry(string $map, mixed $id): bool
     {
-        if (isset($this->aliases[$id])) {
+        return isset($this->{$map}[$id]);
+    }
+
+    private function hasServiceScoped(string $id): bool
+    {
+        if ($this->hasServiceEntry('aliases', $id)) {
             $id = $this->aliases[$id];
         }
-        if (isset($this->services[$id])) {
+        if ($this->hasServiceEntry('services', $id)) {
             return true;
         }
         if ('service_container' === $id) {
             return true;
         }
 
-        return isset($this->fileMap[$id]) || isset($this->methodMap[$id]);
+        return $this->hasServiceEntry('fileMap', $id) || $this->hasServiceEntry('methodMap', $id);
     }
 
-    /**
-     * Gets a service.
-     *
-     * @throws ServiceCircularReferenceException When a circular reference is detected
-     * @throws ServiceNotFoundException          When the service is not defined
-     *
-     * @see Reference
-     */
-    public function get(string $id, int $invalidBehavior = self::EXCEPTION_ON_INVALID_REFERENCE): ?object
+    private function getServiceEntry(string $map, mixed $id): mixed
     {
-        return $this->services[$id]
-            ?? $this->services[$id = $this->aliases[$id] ?? $id]
-            ?? ('service_container' === $id ? $this : ($this->factories[$id] ?? self::$make ??= self::make(...))($this, $id, $invalidBehavior));
+        // Keep the map alive separately. A combined fetch can leak a
+        // temporary array returned by __get() under the tracing JIT.
+        $values = $this->{$map} ?? null;
+
+        return $values[$id] ?? null;
+    }
+
+    private function getServiceScoped(string $id, int $invalidBehavior): mixed
+    {
+        return $this->getServiceEntry('services', $id)
+            ?? $this->getServiceEntry('services', $id = $this->getServiceEntry('aliases', $id) ?? $id)
+            ?? ('service_container' === $id ? $this : ($this->getServiceEntry('factories', $id) ?? self::$make ??= self::make(...))($this, $id, $invalidBehavior));
     }
 
     /**
@@ -214,20 +238,41 @@ class Container implements ContainerInterface, ResetInterface
      */
     private static function make(self $container, string $id, int $invalidBehavior): ?object
     {
-        if (isset($container->loading[$id])) {
-            throw new ServiceCircularReferenceException($id, array_merge(array_keys($container->loading), [$id]));
+        // A native selection marks the service as loading or returns its cycle.
+        // A null result leaves the guard and map reads to PHP.
+        $source = \defined('SYMFONY_RUST_ABI_1') ? beginServiceCreation() : null;
+        if (null === $source) {
+            if (isset($container->loading[$id])) {
+                throw new ServiceCircularReferenceException($id, array_merge(array_keys($container->loading), [$id]));
+            }
+
+            $container->loading[$id] = true;
+        } elseif (\is_array($source)) {
+            throw new ServiceCircularReferenceException($id, $source);
         }
 
-        $container->loading[$id] = true;
-
         try {
-            if (isset($container->fileMap[$id])) {
-                return /* self::IGNORE_ON_UNINITIALIZED_REFERENCE */ 4 === $invalidBehavior ? null : $container->load($container->fileMap[$id]);
-            } elseif (isset($container->methodMap[$id])) {
-                return /* self::IGNORE_ON_UNINITIALIZED_REFERENCE */ 4 === $invalidBehavior ? null : $container->{$container->methodMap[$id]}($container);
+            if (\is_string($source)) {
+                return $container->{$source}($container);
+            }
+            if (true === $source) {
+                return $container->load($container->fileMap[$id]);
+            }
+            if (null === $source) {
+                if (isset($container->fileMap[$id])) {
+                    return /* self::IGNORE_ON_UNINITIALIZED_REFERENCE */ 4 === $invalidBehavior ? null : $container->load($container->fileMap[$id]);
+                } elseif (isset($container->methodMap[$id])) {
+                    return /* self::IGNORE_ON_UNINITIALIZED_REFERENCE */ 4 === $invalidBehavior ? null : $container->{$container->methodMap[$id]}($container);
+                }
             }
         } catch (\Throwable $e) {
-            unset($container->services[$id], $container->privates[$id]);
+            // Removing a public instance can change the private map in its destructor.
+            $privateOnly = \defined('SYMFONY_RUST_ABI_1') ? needsPrivateCleanup() : null;
+            if (null === $privateOnly) {
+                unset($container->services[$id], $container->privates[$id]);
+            } elseif ($privateOnly) {
+                unset($container->privates[$id]);
+            }
 
             throw $e;
         } finally {
@@ -262,12 +307,9 @@ class Container implements ContainerInterface, ResetInterface
         return null;
     }
 
-    /**
-     * Returns true if the given service has actually been initialized.
-     */
-    public function initialized(string $id): bool
+    private function initializedServiceScoped(string $id): bool
     {
-        if (isset($this->aliases[$id])) {
+        if ($this->hasServiceEntry('aliases', $id)) {
             $id = $this->aliases[$id];
         }
 
@@ -275,7 +317,7 @@ class Container implements ContainerInterface, ResetInterface
             return false;
         }
 
-        return isset($this->services[$id]);
+        return $this->hasServiceEntry('services', $id);
     }
 
     /**
@@ -287,14 +329,41 @@ class Container implements ContainerInterface, ResetInterface
         $throwable = null;
 
         try {
-            $services = ($resetter = $this->get('services_resetter', self::NULL_ON_INVALID_REFERENCE)) ? [$resetter] : $this->services + $this->privates;
+            // A dedicated resetter runs even when lazy. It replaces the entire
+            // traversal, so invoke it directly and let finally clear the maps.
+            $services = ($resetter = $this->get('services_resetter', self::NULL_ON_INVALID_REFERENCE)) ? null : $this->services + $this->privates;
+            if (null === $services) {
+                if ($resetter !== $this && $resetter instanceof ResetInterface) {
+                    if ($shutdown && ($resetter instanceof self || $resetter instanceof ShutdownInterface)) {
+                        $resetter->reset(true);
+                    } else {
+                        $resetter->reset();
+                    }
+                }
+
+                return;
+            }
+
             foreach ($services as $service) {
                 try {
-                    if ($service === $this || !$service instanceof ResetInterface || ($service !== $resetter && self::isUninitializedLazyObject($service))) {
+                    if ($service === $this || !$service instanceof ResetInterface) {
                         continue;
                     }
 
-                    if ($shutdown && ($service instanceof self || $service instanceof ShutdownInterface)) {
+                    // A negative arity skips an uninitialized service. Custom proxies
+                    // run their own lazy checks here, in the original PHP scope.
+                    $arity = \defined('SYMFONY_RUST_ABI_1') ? resetArgumentCount($service, $shutdown, $resetter) : null;
+                    if (null === $arity) {
+                        if ($service !== $resetter && self::isUninitializedLazyObject($service)) {
+                            continue;
+                        }
+                        $arity = (int) ($shutdown && ($service instanceof self || $service instanceof ShutdownInterface));
+                    } elseif (0 > $arity) {
+                        continue;
+                    }
+
+                    if ($arity) {
+                        \assert($service instanceof self || $service instanceof ShutdownInterface);
                         $service->reset(true);
                     } else {
                         $service->reset();
@@ -332,6 +401,17 @@ class Container implements ContainerInterface, ResetInterface
      */
     public function getServiceIds(): array
     {
+        static $native;
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_listed_service_ids'))
+            && null !== $ids = listedServiceIds($this, false)) {
+            if (false === $ids) {
+                // The original call site already resolved the global functions.
+                return globalMap('strval', globalUnique(globalMerge(['service_container'], globalKeys($this->fileMap), globalKeys($this->methodMap), globalKeys($this->aliases), globalKeys($this->services))));
+            }
+
+            return $ids;
+        }
+
         return array_map('strval', array_unique(array_merge(['service_container'], array_keys($this->fileMap), array_keys($this->methodMap), array_keys($this->aliases), array_keys($this->services))));
     }
 

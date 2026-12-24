@@ -22,6 +22,9 @@ use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\DependencyInjection\TypedReference;
 
+use function symfony_rust_invalid_references as invalidReferences;
+use function symfony_rust_reference_skip as skipInvalidReferences;
+
 /**
  * Emulates the invalid behavior if the reference is not found within the
  * container.
@@ -71,13 +74,21 @@ class ResolveInvalidReferencesPass implements CompilerPassInterface
         } elseif ($value instanceof ArgumentInterface) {
             $value->setValues($this->processValue($value->getValues(), $rootLevel, 1 + $level));
         } elseif ($value instanceof Definition) {
-            if ($value->isSynthetic() || $value->isAbstract() || $value->hasTag('container.excluded')) {
+            if ((\defined('SYMFONY_RUST_ABI_1') ? skipInvalidReferences($value) : null) ?? ($value->isSynthetic() || $value->isAbstract() || $value->hasTag('container.excluded'))) {
                 return $value;
             }
             $value->setArguments($this->processValue($value->getArguments(), 0));
             $value->setProperties($this->processValue($value->getProperties(), 1));
             $value->setMethodCalls($this->processValue($value->getMethodCalls(), 2));
         } elseif (\is_array($value)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $resolved = invalidReferences($this->container, $this->currentId, $value, $rootLevel, $level)) {
+                if (false === $resolved) {
+                    throw $this->signalingException;
+                }
+
+                return $resolved;
+            }
+
             $i = 0;
 
             foreach ($value as $k => $v) {

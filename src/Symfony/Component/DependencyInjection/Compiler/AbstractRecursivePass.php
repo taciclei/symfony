@@ -22,6 +22,10 @@ use Symfony\Component\DependencyInjection\ExpressionLanguage;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\ExpressionLanguage\Expression;
 
+use function symfony_rust_autowire_inline_walk as autowireInlineWalk;
+use function symfony_rust_required_walk as requiredWalk;
+use function symfony_rust_tagged_iterator_walk as taggedIteratorWalk;
+
 /**
  * @author Nicolas Grekas <p@tchwork.com>
  */
@@ -67,6 +71,34 @@ abstract class AbstractRecursivePass implements CompilerPassInterface
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
         if (\is_array($value)) {
+            if ($isRoot && (AutowireRequiredMethodsPass::class === static::class || AutowireRequiredPropertiesPass::class === static::class)) {
+                static $required;
+                if (($required ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_required_walk'))
+                    && ContainerBuilder::class === $this->container::class
+                    && null !== $step = requiredWalk($value, 0)
+                ) {
+                    return $this->processRoots($value, $step, true);
+                }
+            }
+            if ($isRoot && ResolveAutowireInlineAttributesPass::class === static::class) {
+                static $inline;
+                if (($inline ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_autowire_inline_walk'))
+                    && ContainerBuilder::class === $this->container::class
+                    && null !== $step = autowireInlineWalk($value, 0)
+                ) {
+                    return $this->processRoots($value, $step, true);
+                }
+            }
+            if ($isRoot && (ResolveTaggedIteratorArgumentPass::class === static::class || ResolveTaggedClassMapArgumentPass::class === static::class || ResolveLazyProxyPass::class === static::class)) {
+                static $enabled;
+                if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_tagged_iterator_walk'))
+                    && ContainerBuilder::class === $this->container::class
+                    && null !== $step = taggedIteratorWalk($value, 0)
+                ) {
+                    return $this->processRoots($value, $step, false);
+                }
+            }
+
             foreach ($value as $k => $v) {
                 if ((!$v || \is_scalar($v)) && $this->skipScalars) {
                     continue;
@@ -253,5 +285,43 @@ abstract class AbstractRecursivePass implements CompilerPassInterface
         }
 
         return $this->expressionLanguage;
+    }
+
+    // Keep the original snapshot alive until the recursive pass returns.
+    private function processRoots(array $value, array|string|int|true $step, bool $postOrder): array
+    {
+        while (\is_array($step)) {
+            $id = $step[1];
+            if (isset($step[2])) {
+                // A custom hasTag() can observe the preceding service ID.
+                if (true !== $step[2]) {
+                    $this->currentId = $step[2];
+                }
+                self::processValue([$id => $value[$id]], true);
+            } else {
+                $this->currentId = $id;
+                if ($postOrder) {
+                    // Apply attributes after the service's children.
+                    $this->processValue($value[$id], true);
+                } else {
+                    self::processValue($value[$id], true);
+                }
+            }
+            if (!$step[0]) {
+                return $value;
+            }
+
+            // A callback may have changed the next definition.
+            $step = match (true) {
+                !$postOrder => taggedIteratorWalk($value, $step[0]),
+                ResolveAutowireInlineAttributesPass::class === static::class => autowireInlineWalk($value, $step[0]),
+                default => requiredWalk($value, $step[0]),
+            };
+        }
+        if (true !== $step) {
+            $this->currentId = $step;
+        }
+
+        return $value;
     }
 }

@@ -13,8 +13,12 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
 use Symfony\Component\DependencyInjection\Reference;
+
+use function symfony_rust_required_references as requiredReferences;
+use function symfony_rust_service_alternatives as serviceAlternatives;
 
 /**
  * Checks that all references are pointing to a valid service.
@@ -44,6 +48,19 @@ class CheckExceptionOnInvalidReferenceBehaviorPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
+        static $enabled;
+        if (($isRoot && \is_array($value) || $value instanceof Definition)
+            && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_required_references'))
+            && self::class === static::class
+            && null !== $last = requiredReferences($this->container, $value)
+        ) {
+            if (true !== $last) {
+                $this->currentId = $last;
+            }
+
+            return $value;
+        }
+
         if (!$value instanceof Reference) {
             return parent::processValue($value, $isRoot);
         }
@@ -87,7 +104,9 @@ class CheckExceptionOnInvalidReferenceBehaviorPass extends AbstractRecursivePass
     {
         $id = (string) $ref;
         $alternatives = [];
-        foreach ($this->container->getServiceIds() as $knownId) {
+        $ids = $this->container->getServiceIds();
+        $native = \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_alternatives');
+        foreach ($ids as $knownId) {
             if ('' === $knownId || '.' === $knownId[0] || $knownId === $this->currentId) {
                 continue;
             }
@@ -95,8 +114,17 @@ class CheckExceptionOnInvalidReferenceBehaviorPass extends AbstractRecursivePass
             $lev = levenshtein($id, $knownId);
             if ($lev <= \strlen($id) / 3 || str_contains($knownId, $id)) {
                 $alternatives[] = $knownId;
+            } elseif ($native) {
+                // Both namespaced calls have now been bound. Use the same
+                // snapshot only when they resolved to the built-in functions.
+                if (null !== $matches = serviceAlternatives($id, $this->currentId, $ids)) {
+                    $alternatives = $matches;
+                    break;
+                }
+                $native = false;
             }
         }
+        unset($ids);
 
         $pass = new class extends AbstractRecursivePass {
             public Reference $ref;

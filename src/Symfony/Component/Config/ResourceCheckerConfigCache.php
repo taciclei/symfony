@@ -15,6 +15,9 @@ use Symfony\Component\Config\Resource\ResourceInterface;
 use Symfony\Component\Filesystem\Exception\IOException;
 use Symfony\Component\Filesystem\Filesystem;
 
+use function symfony_rust_config_fresh as cachedResourceFreshness;
+use function symfony_rust_config_tracking as trackConfigResources;
+
 /**
  * ResourceCheckerConfigCache uses instances of ResourceCheckerInterface
  * to check whether cached data is still fresh.
@@ -79,6 +82,9 @@ class ResourceCheckerConfigCache implements ConfigCacheInterface
         }
 
         $time = filemtime($metadata);
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $fresh = cachedResourceFreshness($meta, $this->resourceCheckers, $time)) {
+            return $fresh;
+        }
 
         foreach ($meta as $resource) {
             foreach ($this->resourceCheckers as $checker) {
@@ -122,10 +128,19 @@ class ResourceCheckerConfigCache implements ConfigCacheInterface
             $filesystem->remove([$this->metaFile, $this->metaFile.'.json']);
         } elseif (null !== $metadata) {
             $filesystem->dumpFile($this->metaFile, $ser = serialize($metadata));
-            if (0 < $elapsed = time() - $this->buildTime) {
+            $now = time();
+            if ($now > $this->buildTime) {
                 // Compare inputs with the build start using the filesystem's clock.
                 try {
-                    $filesystem->touch($this->metaFile, filemtime($this->metaFile) - $elapsed);
+                    $modified = filemtime($this->metaFile);
+                    if (false !== $modified && $modified < $now) {
+                        // The second can change between the rename and our clock read.
+                        // Sample both clocks together before subtracting the build duration.
+                        $filesystem->touch($this->metaFile);
+                        $now = time();
+                        $modified = filemtime($this->metaFile);
+                    }
+                    $filesystem->touch($this->metaFile, $modified - max(0, $now - $this->buildTime));
                 } catch (IOException) {
                     // discard touch failure (some filesystems may not support changing modification times)
                 }
@@ -136,8 +151,12 @@ class ResourceCheckerConfigCache implements ConfigCacheInterface
                 // discard chmod failure (some filesystem may not support it)
             }
 
-            $ser = preg_replace_callback('/;O:(\d+):"/', static fn ($m) => ';O:'.(9 + $m[1]).':"Tracking\\', $ser);
-            $ser = preg_replace_callback('/s:(\d+):"(\0[^\0]++\0)/', static fn ($m) => 's:'.($m[1] - \strlen($m[2])).':"', $ser);
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $tracked = trackConfigResources($ser)) {
+                $ser = $tracked;
+            } else {
+                $ser = preg_replace_callback('/;O:(\d+):"/', static fn ($m) => ';O:'.(9 + $m[1]).':"Tracking\\', $ser);
+                $ser = preg_replace_callback('/s:(\d+):"(\0[^\0]++\0)/', static fn ($m) => 's:'.($m[1] - \strlen($m[2])).':"', $ser);
+            }
             $ser = unserialize($ser, ['allowed_classes' => false]);
             $ser = @json_encode($ser, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE) ?: [];
             $ser = str_replace('"__PHP_Incomplete_Class_Name":"Tracking\\\\', '"@type":"', $ser);

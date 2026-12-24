@@ -14,6 +14,8 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
 
+use function symfony_rust_checked_arguments as argumentsChecked;
+
 /**
  * Checks if arguments of methods are properly configured.
  *
@@ -33,6 +35,10 @@ class CheckArgumentsValidityPass extends AbstractRecursivePass
     {
         if (!$value instanceof Definition) {
             return parent::processValue($value, $isRoot);
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && argumentsChecked($value)) {
+            return null;
         }
 
         $i = 0;

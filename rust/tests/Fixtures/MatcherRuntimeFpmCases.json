@@ -1,0 +1,367 @@
+{
+  "pass": {
+    "php": {
+      "matched": true,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header",
+        "query",
+        "ip"
+      ],
+      "routes": [],
+      "released": true,
+      "status": 200
+    },
+    "rust": {
+      "matched": true,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header",
+        "query",
+        "ip"
+      ],
+      "routes": [
+        "chain",
+        "headers",
+        "ips",
+        "member",
+        "port",
+        "query"
+      ],
+      "released": true,
+      "status": 200
+    }
+  },
+  "head": {
+    "php": {
+      "matched": true,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header",
+        "query",
+        "ip"
+      ],
+      "routes": [],
+      "released": true,
+      "status": 200
+    },
+    "rust": {
+      "matched": true,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header",
+        "query",
+        "ip"
+      ],
+      "routes": [
+        "chain",
+        "headers",
+        "ips",
+        "member",
+        "port",
+        "query"
+      ],
+      "released": true,
+      "status": 200
+    }
+  },
+  "method": {
+    "php": {
+      "matched": false,
+      "error": null,
+      "events": [
+        "method"
+      ],
+      "routes": [],
+      "released": true,
+      "status": 403
+    },
+    "rust": {
+      "matched": false,
+      "error": null,
+      "events": [
+        "method"
+      ],
+      "routes": [
+        "chain",
+        "member"
+      ],
+      "released": true,
+      "status": 403
+    }
+  },
+  "scheme": {
+    "php": {
+      "matched": false,
+      "error": null,
+      "events": [
+        "method",
+        "scheme"
+      ],
+      "routes": [],
+      "released": true,
+      "status": 403
+    },
+    "rust": {
+      "matched": false,
+      "error": null,
+      "events": [
+        "method",
+        "scheme"
+      ],
+      "routes": [
+        "chain",
+        "member"
+      ],
+      "released": true,
+      "status": 403
+    }
+  },
+  "port": {
+    "php": {
+      "matched": false,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port"
+      ],
+      "routes": [],
+      "released": true,
+      "status": 403
+    },
+    "rust": {
+      "matched": false,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port"
+      ],
+      "routes": [
+        "chain",
+        "member",
+        "port"
+      ],
+      "released": true,
+      "status": 403
+    }
+  },
+  "header": {
+    "php": {
+      "matched": false,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header"
+      ],
+      "routes": [],
+      "released": true,
+      "status": 403
+    },
+    "rust": {
+      "matched": false,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header"
+      ],
+      "routes": [
+        "chain",
+        "headers",
+        "member",
+        "port"
+      ],
+      "released": true,
+      "status": 403
+    }
+  },
+  "query": {
+    "php": {
+      "matched": false,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header",
+        "query"
+      ],
+      "routes": [],
+      "released": true,
+      "status": 403
+    },
+    "rust": {
+      "matched": false,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header",
+        "query"
+      ],
+      "routes": [
+        "chain",
+        "headers",
+        "member",
+        "port",
+        "query"
+      ],
+      "released": true,
+      "status": 403
+    }
+  },
+  "proxy": {
+    "php": {
+      "matched": true,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header",
+        "query",
+        "ip",
+        "header"
+      ],
+      "routes": [],
+      "released": true,
+      "status": 200
+    },
+    "rust": {
+      "matched": true,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header",
+        "query",
+        "ip",
+        "header"
+      ],
+      "routes": [
+        "chain",
+        "headers",
+        "ips",
+        "member",
+        "port",
+        "query"
+      ],
+      "released": true,
+      "status": 200
+    }
+  },
+  "error": {
+    "php": {
+      "matched": null,
+      "error": [
+        "LogicException",
+        "query hook failed"
+      ],
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header",
+        "query"
+      ],
+      "routes": [],
+      "released": true,
+      "status": 500
+    },
+    "rust": {
+      "matched": null,
+      "error": [
+        "LogicException",
+        "query hook failed"
+      ],
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header",
+        "query"
+      ],
+      "routes": [
+        "chain",
+        "headers",
+        "member",
+        "port",
+        "query"
+      ],
+      "released": true,
+      "status": 500
+    }
+  },
+  "recovery": {
+    "php": {
+      "matched": true,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header",
+        "query",
+        "ip"
+      ],
+      "routes": [],
+      "released": true,
+      "status": 200
+    },
+    "rust": {
+      "matched": true,
+      "error": null,
+      "events": [
+        "method",
+        "scheme",
+        "port",
+        "scheme",
+        "header",
+        "query",
+        "ip"
+      ],
+      "routes": [
+        "chain",
+        "headers",
+        "ips",
+        "member",
+        "port",
+        "query"
+      ],
+      "released": true,
+      "status": 200
+    }
+  }
+}

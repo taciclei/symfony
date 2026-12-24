@@ -13,6 +13,20 @@ namespace Symfony\Component\HttpFoundation;
 
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Exception\UnexpectedValueException;
+use Symfony\Component\HttpFoundation\Internal\ParameterBagConstructor;
+use Symfony\Component\HttpFoundation\Internal\ParameterBagMethods;
+
+use function symfony_rust_bag_contains as containsParameter;
+use function symfony_rust_bag_integer as readInteger;
+use function symfony_rust_parameter_value as readParameter;
+
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ParameterBagConstructor::class, false)) {
+    require_once __DIR__.'/Internal/ParameterBagConstructor.php';
+}
+
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ParameterBagMethods::class, false)) {
+    require_once __DIR__.'/Internal/ParameterBagMethods.php';
+}
 
 /**
  * ParameterBag is a container for key/value pairs.
@@ -23,34 +37,29 @@ use Symfony\Component\HttpFoundation\Exception\UnexpectedValueException;
  */
 class ParameterBag implements \IteratorAggregate, \Countable
 {
-    /**
-     * @param array<mixed> $parameters
-     */
-    public function __construct(
-        protected array $parameters = [],
-    ) {
-    }
+    use ParameterBagConstructor;
+    use ParameterBagMethods;
 
-    /**
-     * Returns the parameters.
-     *
-     * @param string|null $key The name of the parameter to return or null to get them all
-     *
-     * @return array<mixed>
-     *
-     * @throws BadRequestException if the value is not an array
-     */
-    public function all(?string $key = null): array
+    private function readArrayScoped(?string $key = null): array
     {
-        if (null === $key) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            // Throw after the callback returns so its argument cannot keep a temporary value alive in the trace.
+            $result = symfony_rust_parameter_all(
+                $key,
+                fn () => $this->parameters,
+                fn () => $this->parameters[$key] ?? [],
+                static function ($invalid) use (&$value): void { $value = $invalid; },
+            );
+            if (null !== $result) {
+                return $result;
+            }
+        } elseif (null === $key) {
             return $this->parameters;
+        } elseif (\is_array($value = $this->parameters[$key] ?? [])) {
+            return $value;
         }
 
-        if (!\is_array($value = $this->parameters[$key] ?? [])) {
-            throw new BadRequestException(\sprintf('Unexpected value for parameter "%s": expecting "array", got "%s".', $key, get_debug_type($value)));
-        }
-
-        return $value;
+        throw new BadRequestException(\sprintf('Unexpected value for parameter "%s": expecting "array", got "%s".', $key, get_debug_type($value)));
     }
 
     /**
@@ -60,6 +69,10 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function keys(): array
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_parameter_keys(fn () => $this->parameters);
+        }
+
         $keys = [];
         foreach ($this->parameters as $key => $value) {
             $keys[] = (string) $key;
@@ -88,8 +101,16 @@ class ParameterBag implements \IteratorAggregate, \Countable
         $this->parameters = array_replace($this->parameters, $parameters);
     }
 
-    public function get(string $key, mixed $default = null): mixed
+    private function readValueScoped(string $key, mixed $default = null): mixed
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            if (!\is_object($value = readParameter($this, $key, $default)) || $this !== $value) {
+                return $value;
+            }
+
+            return symfony_rust_parameter_get($key, $default, fn () => $this->parameters);
+        }
+
         return \array_key_exists($key, $this->parameters) ? $this->parameters[$key] : $default;
     }
 
@@ -98,11 +119,16 @@ class ParameterBag implements \IteratorAggregate, \Countable
         $this->parameters[$key] = $value;
     }
 
-    /**
-     * Returns true if the parameter is defined.
-     */
-    public function has(string $key): bool
+    private function readPresenceScoped(string $key): bool
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            if (null !== $present = containsParameter($this, $key)) {
+                return $present;
+            }
+
+            return symfony_rust_parameter_has($key, fn () => $this->parameters);
+        }
+
         return \array_key_exists($key, $this->parameters);
     }
 
@@ -121,6 +147,10 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function getAlpha(string $key, string $default = ''): string
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_parameter_characters($this, $key, $default, '/[^[:alpha:]]/');
+        }
+
         return preg_replace('/[^[:alpha:]]/', '', $this->getString($key, $default));
     }
 
@@ -131,6 +161,10 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function getAlnum(string $key, string $default = ''): string
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_parameter_characters($this, $key, $default, '/[^[:alnum:]]/');
+        }
+
         return preg_replace('/[^[:alnum:]]/', '', $this->getString($key, $default));
     }
 
@@ -141,6 +175,10 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function getDigits(string $key, string $default = ''): string
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_parameter_characters($this, $key, $default, '/[^[:digit:]]/');
+        }
+
         return preg_replace('/[^[:digit:]]/', '', $this->getString($key, $default));
     }
 
@@ -151,6 +189,10 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function getString(string $key, string $default = ''): string
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_parameter_string($this, $key, $default, static fn () => throw new UnexpectedValueException(\sprintf('Parameter value "%s" cannot be converted to "string".', $key)));
+        }
+
         $value = $this->get($key, $default);
         if (!\is_scalar($value) && !$value instanceof \Stringable) {
             throw new UnexpectedValueException(\sprintf('Parameter value "%s" cannot be converted to "string".', $key));
@@ -166,6 +208,14 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function getInt(string $key, int $default = 0): int
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            if (null !== $value = readInteger($this, $key, $default)) {
+                return $value;
+            }
+
+            return symfony_rust_parameter_convert($this, $key, $default, \FILTER_VALIDATE_INT, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE], static fn () => throw new UnexpectedValueException(\sprintf('Parameter value "%s" cannot be converted to "int".', $key)));
+        }
+
         return $this->filter($key, $default, \FILTER_VALIDATE_INT, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE]) ?? throw new UnexpectedValueException(\sprintf('Parameter value "%s" cannot be converted to "int".', $key));
     }
 
@@ -176,6 +226,10 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function getBoolean(string $key, bool $default = false): bool
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_parameter_convert($this, $key, $default, \FILTER_VALIDATE_BOOL, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE], static fn () => throw new UnexpectedValueException(\sprintf('Parameter value "%s" cannot be converted to "bool".', $key)));
+        }
+
         return $this->filter($key, $default, \FILTER_VALIDATE_BOOL, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE]) ?? throw new UnexpectedValueException(\sprintf('Parameter value "%s" cannot be converted to "bool".', $key));
     }
 
@@ -219,6 +273,16 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function filter(string $key, mixed $default = null, int $filter = \FILTER_DEFAULT, mixed $options = []): mixed
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_parameter_filter($this, $key, $default, $filter, $options, [
+                'scoped_filter' => static fn ($value, $filter, $options) => filter_var($value, $filter, $options),
+                'object' => static fn () => throw new UnexpectedValueException(\sprintf('Parameter value "%s" cannot be filtered.', $key)),
+                'callback' => static fn ($value, $method) => throw new \InvalidArgumentException(\sprintf('A Closure must be passed to "%s()" when FILTER_CALLBACK is used, "%s" given.', $method, get_debug_type($value))),
+                'result' => static fn () => throw new \UnexpectedValueException(\sprintf('Parameter value "%s" is invalid and flag "FILTER_NULL_ON_FAILURE" was not set.', $key)),
+                'method' => __METHOD__,
+            ]);
+        }
+
         $value = $this->get($key, $default);
 
         // Always turn $options into an array - this allows filter_var option shortcuts.
@@ -282,6 +346,10 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function filterCallback(string $key, \Closure $callback, mixed $default = null, int $flags = 0): mixed
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_parameter_callback($this, $key, $callback, $default, $flags, \FILTER_CALLBACK);
+        }
+
         $options = ['options' => $callback];
 
         if ($flags) {

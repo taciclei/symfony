@@ -27,6 +27,37 @@ class ChainRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            $values = null;
+            /** @var RequestMatcherInterface|null $matcher */
+            $matcher = null;
+            $state = [&$values, &$matcher];
+            $calls = [
+                'source' => function () use (&$values) { $values = $this->matchers; },
+                'iterate' => static function () use (&$values) {
+                    foreach ($values as $value) {
+                        yield $value;
+                    }
+                },
+                'matches' => static function () use (&$request, &$matcher) { return $matcher->matches($request); },
+            ];
+            try {
+                return symfony_rust_matcher_chain([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($values);
+                } finally {
+                    try {
+                        unset($request);
+                    } finally {
+                        unset($matcher);
+                    }
+                }
+            }
+        }
+
         foreach ($this->matchers as $matcher) {
             if (!$matcher->matches($request)) {
                 return false;

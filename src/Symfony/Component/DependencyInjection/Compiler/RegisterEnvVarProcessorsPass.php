@@ -18,6 +18,8 @@ use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBag;
 use Symfony\Component\DependencyInjection\Reference;
 
+use function symfony_rust_processor_types as processorTypes;
+
 /**
  * Creates the container.env_var_processors_locator service.
  *
@@ -30,26 +32,57 @@ class RegisterEnvVarProcessorsPass implements CompilerPassInterface
     public function process(ContainerBuilder $container): void
     {
         $bag = $container->getParameterBag();
+        $services = $container->findTaggedServiceIds('container.env_var_processor');
+        if (!$services && !$bag instanceof EnvPlaceholderParameterBag) {
+            return;
+        }
+
+        static $enabled;
+        $enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_processor_types');
+
         $types = [];
         $processors = [];
-        foreach ($container->findTaggedServiceIds('container.env_var_processor') as $id => $tags) {
+        foreach ($services as $id => $tags) {
             if (!$r = $container->getReflectionClass($class = $container->getDefinition($id)->getClass())) {
                 throw new InvalidArgumentException(\sprintf('Class "%s" used for service "%s" cannot be found.', $class, $id));
             } elseif (!$r->isSubclassOf(EnvVarProcessorInterface::class)) {
                 throw new InvalidArgumentException(\sprintf('Service "%s" must implement interface "%s".', $id, EnvVarProcessorInterface::class));
             }
-            foreach ($class::getProvidedTypes() as $prefix => $type) {
-                $processors[$prefix] = new Reference($id);
-                $types[$prefix] = self::validateProvidedTypes($type, $class);
-            }
-        }
 
-        if ($bag instanceof EnvPlaceholderParameterBag) {
-            foreach (EnvVarProcessor::getProvidedTypes() as $prefix => $type) {
-                if (!isset($types[$prefix])) {
-                    $types[$prefix] = self::validateProvidedTypes($type, EnvVarProcessor::class);
+            $provided = $class::getProvidedTypes();
+            $batch = null;
+            foreach ($provided as $prefix => $type) {
+                $processors[$prefix] = new Reference($id);
+                $types[$prefix] = $batch[$prefix] ?? self::validateProvidedTypes($type, $class);
+
+                // Bind explode() in PHP after the first Reference has loaded.
+                if (null === $batch && $enabled && 1 < \count($provided)) {
+                    $batch = processorTypes($provided, self::ALLOWED_TYPES) ?? false;
                 }
             }
+            unset($provided);
+        }
+        unset($services);
+
+        if ($bag instanceof EnvPlaceholderParameterBag) {
+            $provided = EnvVarProcessor::getProvidedTypes();
+            $native = $enabled;
+            foreach ($provided as $prefix => $type) {
+                if (isset($types[$prefix])) {
+                    continue;
+                }
+
+                $types[$prefix] = self::validateProvidedTypes($type, EnvVarProcessor::class);
+                if ($native) {
+                    $native = false;
+                    if (null !== $defaults = processorTypes($provided, self::ALLOWED_TYPES)) {
+                        // Explicit processor prefixes take precedence over the defaults.
+                        $types += $defaults;
+                        break;
+                    }
+                }
+            }
+            unset($provided);
             $bag->setProvidedTypes($types);
         }
 

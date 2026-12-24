@@ -15,6 +15,8 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
 
+use function symfony_rust_no_preload as noPreload;
+
 /**
  * Propagate the "container.no_preload" tag.
  *
@@ -34,20 +36,31 @@ class ResolveNoPreloadPass extends AbstractRecursivePass
         $this->container = $container;
 
         try {
-            foreach ($container->getDefinitions() as $id => $definition) {
-                if ($definition->isPublic() && !isset($this->resolvedIds[$id])) {
-                    $this->resolvedIds[$id] = true;
-                    $this->pendingIds[] = $id;
+            static $enabled;
+            $excluded = null;
+            if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_no_preload'))
+                && self::class === static::class && !$this->pendingIds && !$this->resolvedIds
+            ) {
+                $excluded = noPreload($container);
+            }
+
+            if (null === $excluded) {
+                foreach ($container->getDefinitions() as $id => $definition) {
+                    if ($definition->isPublic() && !isset($this->resolvedIds[$id])) {
+                        $this->resolvedIds[$id] = true;
+                        $this->pendingIds[] = $id;
+                    }
+                }
+
+                foreach ($container->getAliases() as $alias) {
+                    if ($alias->isPublic() && !isset($this->resolvedIds[$id = (string) $alias]) && $container->hasDefinition($id)) {
+                        $this->resolvedIds[$id] = true;
+                        $this->pendingIds[] = $id;
+                    }
                 }
             }
 
-            foreach ($container->getAliases() as $alias) {
-                if ($alias->isPublic() && !isset($this->resolvedIds[$id = (string) $alias]) && $container->hasDefinition($id)) {
-                    $this->resolvedIds[$id] = true;
-                    $this->pendingIds[] = $id;
-                }
-            }
-
+            // Bind array_pop on the first call even when Rust handled the walk.
             while (null !== $id = array_pop($this->pendingIds)) {
                 $this->processValue($container->getDefinition($id), true);
             }
@@ -55,6 +68,14 @@ class ResolveNoPreloadPass extends AbstractRecursivePass
             $this->resolvedIds = [];
             $this->pendingIds = [];
             $this->container = null;
+        }
+
+        if (null !== $excluded) {
+            foreach ($excluded as $definition) {
+                $definition->addTag('container.no_preload');
+            }
+
+            return;
         }
 
         foreach ($container->getDefinitions() as $definition) {

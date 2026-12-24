@@ -14,6 +14,8 @@ namespace Symfony\Component\DependencyInjection;
 use ProxyManager\Proxy\LazyLoadingInterface;
 use Symfony\Component\VarExporter\LazyObjectInterface;
 
+use function symfony_rust_tagged_reset as resetCalls;
+
 /**
  * Resets provided services.
  *
@@ -75,7 +77,28 @@ class ServicesResetter implements ServicesResetterInterface
      */
     private function resetInstance(object $service, array $methods, ?\Throwable &$throwable, bool $shutdown): void
     {
-        if ($this->isUninitializedLazyObject($service)) {
+        // A prepared list contains names for ordinary calls and the original
+        // tuples for methods that accept the shutdown argument.
+        $calls = \defined('SYMFONY_RUST_ABI_1') ? resetCalls($service, $methods, $shutdown) : null;
+        if (\is_array($calls)) {
+            foreach ($calls as $call) {
+                try {
+                    if (\is_string($call)) {
+                        $service->$call();
+                    } else {
+                        $service->{$call[0]}(true);
+                    }
+                } catch (\Throwable $e) {
+                    $throwable ??= $e;
+                }
+            }
+
+            return;
+        }
+
+        // False means the native lazy check passed but some entries require
+        // live PHP lookups. Null leaves the lazy check to the proxy itself.
+        if (null === $calls && $this->isUninitializedLazyObject($service)) {
             return;
         }
 

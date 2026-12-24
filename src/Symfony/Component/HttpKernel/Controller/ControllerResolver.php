@@ -16,6 +16,8 @@ use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Attribute\AsController;
 
+use function symfony_rust_controller_attribute as readController;
+
 /**
  * This implementation uses the '_controller' request attribute to determine
  * the controller to execute.
@@ -53,7 +55,8 @@ class ControllerResolver implements ControllerResolverInterface
      */
     public function getController(Request $request): callable|false
     {
-        if (!$controller = $request->attributes->get('_controller')) {
+        $controller = \defined('SYMFONY_RUST_ABI_1') ? readController($request, '_controller') : null;
+        if (!($controller ??= $request->attributes->get('_controller'))) {
             $this->logger?->warning('Unable to look for the controller as the "_controller" parameter is missing.');
 
             return false;
@@ -223,7 +226,9 @@ class ControllerResolver implements ControllerResolverInterface
 
     private function checkController(Request $request, callable $controller): callable
     {
-        if (!$request->attributes->get('_check_controller_is_allowed', false)) {
+        if (!((
+            \defined('SYMFONY_RUST_ABI_1') ? readController($request, '_check_controller_is_allowed') : null
+        ) ?? $request->attributes->get('_check_controller_is_allowed', false))) {
             return $controller;
         }
 

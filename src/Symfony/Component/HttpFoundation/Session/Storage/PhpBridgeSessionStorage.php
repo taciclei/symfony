@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\HttpFoundation\Session\Storage;
 
+use Symfony\Component\HttpFoundation\Session\SessionBagInterface;
 use Symfony\Component\HttpFoundation\Session\Storage\Proxy\AbstractProxy;
 
 /**
@@ -26,12 +27,38 @@ class PhpBridgeSessionStorage extends NativeSessionStorage
             throw new \LogicException('PHP extension "session" is required.');
         }
 
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            $calls = [
+                'metadata' => function () use (&$metaBag) { $this->setMetadataBag($metaBag); },
+                'handler' => function () use (&$handler) { $this->setSaveHandler($handler); },
+            ];
+            try {
+                symfony_rust_bridge_storage_construct([&$calls]);
+            } finally {
+                $calls = [];
+            }
+
+            return;
+        }
+
         $this->setMetadataBag($metaBag);
         $this->setSaveHandler($handler);
     }
 
     public function start(): bool
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            $calls = [
+                'started' => fn () => $this->started,
+                'load' => fn () => $this->loadSession(),
+            ];
+            try {
+                return symfony_rust_bridge_storage_start([&$calls]);
+            } finally {
+                $calls = [];
+            }
+        }
+
         if ($this->started) {
             return true;
         }
@@ -43,6 +70,37 @@ class PhpBridgeSessionStorage extends NativeSessionStorage
 
     public function clear(): void
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
+            $state = [&$bags, &$bag];
+            $calls = [
+                'bags' => fn () => $this->bags,
+                'iterate' => static function () use (&$bags) {
+                    foreach ($bags as $item) {
+                        yield $item;
+                    }
+                },
+                'clear' => static function () use (&$bag) { $bag->clear(); },
+                'load' => fn () => $this->loadSession(),
+            ];
+            try {
+                symfony_rust_mock_storage_clear(false, [&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($bags);
+                } finally {
+                    unset($bag);
+                }
+            }
+
+            return;
+        }
+
         // clear out the bags and nothing else that may be set
         // since the purpose of this driver is to share a handler
         foreach ($this->bags as $bag) {

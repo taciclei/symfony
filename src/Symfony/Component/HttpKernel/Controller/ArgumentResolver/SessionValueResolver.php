@@ -16,6 +16,8 @@ use Symfony\Component\HttpFoundation\Session\SessionInterface;
 use Symfony\Component\HttpKernel\Controller\ValueResolverInterface;
 use Symfony\Component\HttpKernel\ControllerMetadata\ArgumentMetadata;
 
+use function symfony_rust_session_argument as resolveSession;
+
 /**
  * Yields the Session.
  *
@@ -32,6 +34,10 @@ final class SessionValueResolver implements ValueResolverInterface
         $type = $argument->getType();
         if (SessionInterface::class !== $type && !is_subclass_of($type, SessionInterface::class)) {
             return [];
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $session = resolveSession($request, $argument)) {
+            return false !== $session && $session instanceof $type ? [$session] : [];
         }
 
         if ($request->attributes->has($argument->getName())) {

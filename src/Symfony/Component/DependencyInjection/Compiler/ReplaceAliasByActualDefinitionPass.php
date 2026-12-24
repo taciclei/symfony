@@ -12,9 +12,13 @@
 namespace Symfony\Component\DependencyInjection\Compiler;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
 use Symfony\Component\DependencyInjection\Reference;
+
+use function symfony_rust_alias_order as aliasOrder;
+use function symfony_rust_alias_replacement as aliasReplacement;
 
 /**
  * Replaces aliases with actual service definitions, effectively removing these
@@ -45,7 +49,19 @@ class ReplaceAliasByActualDefinitionPass extends AbstractRecursivePass
         // renamed to a deprecated alias ID, causing the original service ID to
         // become an alias to the deprecated one (inverting the alias chain).
         $aliases = $container->getAliases();
-        uasort($aliases, static fn ($a, $b) => $a->isDeprecated() <=> $b->isDeprecated());
+        static $enabled, $sortBound = false;
+        if ($aliases && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_alias_order'))
+            && null !== $ordered = aliasOrder($aliases)
+        ) {
+            $aliases = [];
+        }
+        // Bind the original namespaced call on first use. A custom sorter
+        // or an alias with an overridden getter receives the complete list.
+        if (!$sortBound || !isset($ordered)) {
+            uasort($aliases, static fn ($a, $b) => $a->isDeprecated() <=> $b->isDeprecated());
+            $sortBound = true;
+        }
+        $aliases = $ordered ?? $aliases;
 
         foreach ($aliases as $definitionId => $target) {
             $targetId = (string) $target;
@@ -97,6 +113,55 @@ class ReplaceAliasByActualDefinitionPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
+        static $enabled;
+        if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_alias_replacement'))
+            && self::class === static::class
+        ) {
+            if ($value instanceof Definition || ($isRoot && !$this->replacements && \is_array($value))) {
+                if (null !== $last = aliasReplacement($value, $this->replacements, null)) {
+                    if (true !== $last) {
+                        $this->currentId = $last;
+                    }
+
+                    return $value;
+                }
+            } elseif (!$isRoot && $this->replacements && \is_array($value) && $value) {
+                // Keep the same input snapshot as the original foreach.
+                $source = $value;
+                $offset = 0;
+                do {
+                    $step = aliasReplacement($source, $this->replacements, $offset);
+                    if (true === $step) {
+                        return $value;
+                    }
+                    if (null === $step) {
+                        if (!$offset) {
+                            return parent::processValue($value, $isRoot);
+                        }
+
+                        // A callback or nested argument needs PHP. Earlier
+                        // entries have already been replaced and logged.
+                        foreach ($source as $key => $item) {
+                            if (0 < $offset-- || !$item || \is_scalar($item)) {
+                                continue;
+                            }
+                            if ($item !== $processed = $this->processValue($item)) {
+                                $value[$key] = $processed;
+                            }
+                        }
+
+                        return $value;
+                    }
+                    [$offset, $key, $referenceId, $newId, $behavior] = $step;
+                    $replacement = new Reference($newId, $behavior);
+                    $this->container->log($this, \sprintf('Changed reference of service "%s" previously pointing to "%s" to "%s".', $this->currentId, $referenceId, $newId));
+                    $value[$key] = $replacement;
+                } while ($offset);
+
+                return $value;
+            }
+        }
+
         if ($value instanceof Reference && isset($this->replacements[$referenceId = (string) $value])) {
             // Perform the replacement
             $newId = $this->replacements[$referenceId];

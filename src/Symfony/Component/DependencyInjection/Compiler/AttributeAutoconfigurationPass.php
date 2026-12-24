@@ -17,6 +17,10 @@ use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\LogicException;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
 
+use function symfony_rust_attribute_lookup as lookupAttributeConfigurators;
+use function symfony_rust_attribute_recursive as acceptsAttributeDefinition;
+use function symfony_rust_attribute_targets as attributeTargets;
+
 /**
  * @author Alexander M. Turek <me@derrabus.de>
  */
@@ -56,6 +60,23 @@ final class AttributeAutoconfigurationPass extends AbstractRecursivePass
                     throw new LogicException(\sprintf('Argument "$%s" of attribute autoconfigurator should have a type, use one or more of "\ReflectionClass|\ReflectionMethod|\ReflectionProperty|\ReflectionParameter|\Reflector" in "%s" on line "%d".', $reflectorParameter->getName(), $callableReflector->getFileName(), $callableReflector->getStartLine()));
                 }
 
+                if (\defined('SYMFONY_RUST_ABI_1') && null !== $targets = attributeTargets($types)) {
+                    // The native mask follows the same class, method, property and parameter order.
+                    if ($targets & 1) {
+                        $this->classAttributeConfigurators[$attributeName][] = $callable;
+                    }
+                    if ($targets & 2) {
+                        $this->methodAttributeConfigurators[$attributeName][] = $callable;
+                    }
+                    if ($targets & 4) {
+                        $this->propertyAttributeConfigurators[$attributeName][] = $callable;
+                    }
+                    if ($targets & 8) {
+                        $this->parameterAttributeConfigurators[$attributeName][] = $callable;
+                    }
+                    continue;
+                }
+
                 foreach (['Class', 'Method', 'Property', 'Parameter'] as $symbol) {
                     if (['Reflector'] === $types || \in_array('Reflection'.$symbol, $types, true)) {
                         $this->{lcfirst($symbol).'AttributeConfigurators'}[$attributeName][] = $callable;
@@ -78,12 +99,16 @@ final class AttributeAutoconfigurationPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
-        if (!$value instanceof Definition
-            || !$value->isAutoconfigured()
-            || ($value->isAbstract() && !$value->hasTag('container.excluded'))
-            || $value->hasTag('container.ignore_attributes')
-            || !($classReflector = $this->container->getReflectionClass($value->getClass(), false))
-        ) {
+        if (!$value instanceof Definition) {
+            return parent::processValue($value, $isRoot);
+        }
+
+        $accepted = \defined('SYMFONY_RUST_ABI_1') ? acceptsAttributeDefinition($value) : null;
+        $accepted ??= $value->isAutoconfigured()
+            && (!$value->isAbstract() || $value->hasTag('container.excluded'))
+            && !$value->hasTag('container.ignore_attributes');
+
+        if (!$accepted || !($classReflector = $this->container->getReflectionClass($value->getClass(), false))) {
             return parent::processValue($value, $isRoot);
         }
 
@@ -141,7 +166,7 @@ final class AttributeAutoconfigurationPass extends AbstractRecursivePass
     /**
      * Call all the configurators for the given attribute.
      *
-     * @param array<class-string, callable[]> $configurators
+     * @param array<class-string|int, callable[]> $configurators
      */
     private function callConfigurators(array &$configurators, ChildDefinition $conditionals, \ReflectionClass|\ReflectionMethod|\ReflectionParameter|\ReflectionProperty $reflector): void
     {
@@ -158,11 +183,20 @@ final class AttributeAutoconfigurationPass extends AbstractRecursivePass
 
     /**
      * Find the first configurator for the given attribute name, resolving class aliases and looking up the class hierarchy.
+     *
+     * @param array<class-string|int, callable[]> $configurators
+     * @param class-string                        $attributeName
+     *
+     * @return callable[]
      */
     private function findConfigurators(array &$configurators, string $attributeName): array
     {
         if (\array_key_exists($attributeName, $configurators)) {
             return $configurators[$attributeName];
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $matching = lookupAttributeConfigurators($configurators, $attributeName)) {
+            return $matching;
         }
 
         if (!class_exists($attributeName)) {

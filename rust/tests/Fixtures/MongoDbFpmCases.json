@@ -1,0 +1,1677 @@
+{
+  "seed": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "id"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future"
+            }
+          },
+          false,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": true,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ],
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read",
+        "timestamp",
+        "ttl"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "id"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future"
+            }
+          },
+          false,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": true,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ],
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    }
+  },
+  "refresh": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "id"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future"
+            }
+          },
+          false,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": true,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ],
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read",
+        "timestamp",
+        "ttl"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "id"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future"
+            }
+          },
+          false,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": true,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ],
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    }
+  },
+  "empty": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ]
+      ],
+      "error": null,
+      "initial": "",
+      "result": true,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          false
+        ],
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOID=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/mongodb; HttpOnly"
+      ]
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "read",
+        "timestamp"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ]
+      ],
+      "error": null,
+      "initial": "",
+      "result": true,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          false
+        ],
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOID=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/mongodb; HttpOnly"
+      ]
+    }
+  },
+  "missing": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "id"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future"
+            }
+          },
+          false,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "",
+      "result": true,
+      "rows": {
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read",
+        "timestamp",
+        "ttl"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "id"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future"
+            }
+          },
+          false,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "",
+      "result": true,
+      "rows": {
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    }
+  },
+  "restore": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "id"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future"
+            }
+          },
+          false,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": true,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ],
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read",
+        "timestamp",
+        "ttl"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "id"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future"
+            }
+          },
+          false,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": true,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ],
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    }
+  },
+  "delete": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "delete",
+          {
+            "key": "id"
+          },
+          1
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": true,
+      "rows": {
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOID=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/mongodb; HttpOnly"
+      ]
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "delete",
+          {
+            "key": "id"
+          },
+          1
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": true,
+      "rows": {
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOID=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/mongodb; HttpOnly"
+      ]
+    }
+  },
+  "clear": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "delete",
+          [],
+          0
+        ]
+      ],
+      "error": null,
+      "initial": "",
+      "result": null,
+      "rows": {},
+      "released": true,
+      "cookies": []
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "delete",
+          [],
+          0
+        ]
+      ],
+      "error": null,
+      "initial": "",
+      "result": null,
+      "rows": {},
+      "released": true,
+      "cookies": []
+    }
+  },
+  "seed2": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "id"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future"
+            }
+          },
+          false,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": true,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ],
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read",
+        "timestamp",
+        "ttl"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "id"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future"
+            }
+          },
+          false,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": true,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ],
+        "other": [
+          "6f7468657200ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    }
+  },
+  "gc": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "delete",
+          {
+            "expires_at": {
+              "$lt": "current"
+            }
+          },
+          0
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": 1,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "delete",
+          {
+            "expires_at": {
+              "$lt": "current"
+            }
+          },
+          0
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": 1,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    }
+  },
+  "write-error": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "ttl failed"
+      ],
+      "initial": "6f726967696e616c00ff",
+      "result": null,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read",
+        "ttl"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "ttl failed"
+      ],
+      "initial": "6f726967696e616c00ff",
+      "result": null,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    }
+  },
+  "delete-error": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ]
+      ],
+      "error": [
+        "TypeError",
+        "Cannot access offset of type array on array"
+      ],
+      "initial": "6f726967696e616c00ff",
+      "result": null,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOID=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/mongodb; HttpOnly"
+      ]
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ]
+      ],
+      "error": [
+        "TypeError",
+        "Cannot access offset of type array on array"
+      ],
+      "initial": "6f726967696e616c00ff",
+      "result": null,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOID=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/mongodb; HttpOnly"
+      ]
+    }
+  },
+  "clear-error": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ]
+      ],
+      "error": [
+        "MongoDB\\Driver\\Exception\\InvalidArgumentException",
+        "Invalid namespace provided: invalid"
+      ],
+      "initial": "6f726967696e616c00ff",
+      "result": null,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "read"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ]
+      ],
+      "error": [
+        "MongoDB\\Driver\\Exception\\InvalidArgumentException",
+        "Invalid namespace provided: invalid"
+      ],
+      "initial": "6f726967696e616c00ff",
+      "result": null,
+      "rows": {
+        "id": [
+          "6f726967696e616c00ff",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    }
+  },
+  "recovery": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "id"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future",
+              "data": {
+                "binary": "7265636f7665726564"
+              }
+            }
+          },
+          true,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": true,
+      "rows": {
+        "id": [
+          "7265636f7665726564",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read",
+        "ttl"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "id"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future",
+              "data": {
+                "binary": "7265636f7665726564"
+              }
+            }
+          },
+          true,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "6f726967696e616c00ff",
+      "result": true,
+      "rows": {
+        "id": [
+          "7265636f7665726564",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": []
+    }
+  },
+  "session-seed": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "find",
+          {
+            "key": "engine",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "engine"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future",
+              "data": {
+                "binary": "76616c75657c733a383a22656e67696e6500ff223b"
+              }
+            }
+          },
+          true,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "7265636f7665726564",
+      "result": "",
+      "rows": {
+        "engine": [
+          "76616c75657c733a383a22656e67696e6500ff223b",
+          true
+        ],
+        "id": [
+          "7265636f7665726564",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOENGINE=engine; path=/mongodb; HttpOnly"
+      ]
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read",
+        "ttl"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "find",
+          {
+            "key": "engine",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "engine"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future",
+              "data": {
+                "binary": "76616c75657c733a383a22656e67696e6500ff223b"
+              }
+            }
+          },
+          true,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "7265636f7665726564",
+      "result": "",
+      "rows": {
+        "engine": [
+          "76616c75657c733a383a22656e67696e6500ff223b",
+          true
+        ],
+        "id": [
+          "7265636f7665726564",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOENGINE=engine; path=/mongodb; HttpOnly"
+      ]
+    }
+  },
+  "session-refresh": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "find",
+          {
+            "key": "engine",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "engine"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future"
+            }
+          },
+          false,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "7265636f7665726564",
+      "result": "656e67696e6500ff",
+      "rows": {
+        "engine": [
+          "76616c75657c733a383a22656e67696e6500ff223b",
+          true
+        ],
+        "id": [
+          "7265636f7665726564",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOENGINE=engine; path=/mongodb; HttpOnly"
+      ]
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read",
+        "timestamp",
+        "ttl"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "find",
+          {
+            "key": "engine",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "engine"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future"
+            }
+          },
+          false,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "7265636f7665726564",
+      "result": "656e67696e6500ff",
+      "rows": {
+        "engine": [
+          "76616c75657c733a383a22656e67696e6500ff223b",
+          true
+        ],
+        "id": [
+          "7265636f7665726564",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOENGINE=engine; path=/mongodb; HttpOnly"
+      ]
+    }
+  },
+  "session-empty": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "find",
+          {
+            "key": "engine",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "delete",
+          {
+            "key": "engine"
+          },
+          1
+        ]
+      ],
+      "error": null,
+      "initial": "7265636f7665726564",
+      "result": "656e67696e6500ff",
+      "rows": {
+        "id": [
+          "7265636f7665726564",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOENGINE=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/mongodb; HttpOnly"
+      ]
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "find",
+          {
+            "key": "engine",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "delete",
+          {
+            "key": "engine"
+          },
+          1
+        ]
+      ],
+      "error": null,
+      "initial": "7265636f7665726564",
+      "result": "656e67696e6500ff",
+      "rows": {
+        "id": [
+          "7265636f7665726564",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOENGINE=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/mongodb; HttpOnly"
+      ]
+    }
+  },
+  "session-recovery": {
+    "php": {
+      "routes": [],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "find",
+          {
+            "key": "engine",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "engine"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future",
+              "data": {
+                "binary": "76616c75657c733a383a22656e67696e6500ff223b"
+              }
+            }
+          },
+          true,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "7265636f7665726564",
+      "result": "",
+      "rows": {
+        "engine": [
+          "76616c75657c733a383a22656e67696e6500ff223b",
+          true
+        ],
+        "id": [
+          "7265636f7665726564",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOENGINE=engine; path=/mongodb; HttpOnly"
+      ]
+    },
+    "rust": {
+      "routes": [
+        "document",
+        "execute",
+        "read",
+        "ttl"
+      ],
+      "commands": [
+        [
+          "find",
+          {
+            "key": "id",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "find",
+          {
+            "key": "engine",
+            "expires_at": {
+              "$gte": "current"
+            }
+          },
+          {
+            "_id": false,
+            "data": true
+          },
+          1
+        ],
+        [
+          "update",
+          {
+            "key": "engine"
+          },
+          {
+            "$set": {
+              "time": "current",
+              "expires_at": "future",
+              "data": {
+                "binary": "76616c75657c733a383a22656e67696e6500ff223b"
+              }
+            }
+          },
+          true,
+          false
+        ]
+      ],
+      "error": null,
+      "initial": "7265636f7665726564",
+      "result": "",
+      "rows": {
+        "engine": [
+          "76616c75657c733a383a22656e67696e6500ff223b",
+          true
+        ],
+        "id": [
+          "7265636f7665726564",
+          true
+        ]
+      },
+      "released": true,
+      "cookies": [
+        "Set-Cookie: MONGOENGINE=engine; path=/mongodb; HttpOnly"
+      ]
+    }
+  }
+}

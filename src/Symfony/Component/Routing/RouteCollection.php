@@ -15,6 +15,15 @@ use Symfony\Component\Config\Resource\ResourceInterface;
 use Symfony\Component\Routing\Exception\InvalidArgumentException;
 use Symfony\Component\Routing\Exception\RouteCircularReferenceException;
 
+use function array_search as searchVisited;
+use function symfony_rust_alias_import as importAliases;
+use function symfony_rust_route_alias as resolveAlias;
+use function symfony_rust_route_alias_builtin as usesBuiltinSearch;
+use function symfony_rust_route_import as importRoutes;
+use function symfony_rust_route_order as orderRoutes;
+use function symfony_rust_route_sort_builtin as usesBuiltinSort;
+use function uksort as sortByKey;
+
 /**
  * A RouteCollection represents a set of Route instances.
  *
@@ -101,8 +110,23 @@ class RouteCollection implements \IteratorAggregate, \Countable
     public function all(): array
     {
         if ($this->priorities) {
+            // PHP resolves the namespaced function on the first actual sort.
+            static $builtin;
+            if (\defined('SYMFONY_RUST_ABI_1') && ($builtin ??= usesBuiltinSort())) {
+                if (null !== $routes = orderRoutes($this->routes, $this->priorities)) {
+                    $this->routes = $routes;
+
+                    return $routes;
+                }
+            }
+
             $priorities = $this->priorities;
-            uksort($this->routes, static fn ($n1, $n2) => ($priorities[$n2] ?? 0) <=> ($priorities[$n1] ?? 0));
+            $compare = static fn ($n1, $n2) => ($priorities[$n2] ?? 0) <=> ($priorities[$n1] ?? 0);
+            if ($builtin) {
+                sortByKey($this->routes, $compare);
+            } else {
+                uksort($this->routes, $compare);
+            }
         }
 
         return $this->routes;
@@ -113,9 +137,24 @@ class RouteCollection implements \IteratorAggregate, \Countable
      */
     public function get(string $name): ?Route
     {
+        if (null === $alias = $this->aliases[$name] ?? null) {
+            return $this->routes[$name] ?? null;
+        }
+
+        static $builtin;
+        $builtin ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinSearch();
+        if ($builtin && null !== $target = resolveAlias($this, $name)) {
+            if (\is_array($target)) {
+                throw new RouteCircularReferenceException($target[0], $target);
+            }
+
+            return $this->routes[$target] ?? null;
+        }
+
         $visited = [];
-        while (null !== $alias = $this->aliases[$name] ?? null) {
-            if (false !== $searchKey = array_search($name, $visited, true)) {
+        do {
+            $searchKey = $builtin ? searchVisited($name, $visited, true) : array_search($name, $visited, true);
+            if (false !== $searchKey) {
                 $visited[] = $name;
 
                 throw new RouteCircularReferenceException($name, \array_slice($visited, $searchKey));
@@ -129,7 +168,7 @@ class RouteCollection implements \IteratorAggregate, \Countable
 
             $visited[] = $name;
             $name = $alias->getId();
-        }
+        } while (null !== $alias = $this->aliases[$name] ?? null);
 
         return $this->routes[$name] ?? null;
     }
@@ -167,22 +206,30 @@ class RouteCollection implements \IteratorAggregate, \Countable
      */
     public function addCollection(self $collection): void
     {
-        // we need to remove all routes with the same names first because just replacing them
-        // would not place the new route at the end of the merged array
-        foreach ($collection->all() as $name => $route) {
-            unset($this->routes[$name], $this->priorities[$name], $this->aliases[$name]);
-            $this->routes[$name] = $route;
+        $routes = $collection->all();
+        // Keep the last route live through alias and resource callbacks.
+        if ($routes && (!\defined('SYMFONY_RUST_ABI_1') || false === $route = importRoutes($collection, $routes))) {
+            foreach ($routes as $name => $route) {
+                // A replacement moves to the end of the collection.
+                unset($this->routes[$name], $this->priorities[$name], $this->aliases[$name]);
+                $this->routes[$name] = $route;
 
-            if (isset($collection->priorities[$name])) {
-                $this->priorities[$name] = $collection->priorities[$name];
+                if (isset($collection->priorities[$name])) {
+                    $this->priorities[$name] = $collection->priorities[$name];
+                }
             }
         }
+        unset($routes);
 
-        foreach ($collection->getAliases() as $name => $alias) {
-            unset($this->routes[$name], $this->priorities[$name], $this->aliases[$name]);
+        $aliases = $collection->getAliases();
+        if ($aliases && (!\defined('SYMFONY_RUST_ABI_1') || false === $alias = importAliases($collection, $aliases))) {
+            foreach ($aliases as $name => $alias) {
+                unset($this->routes[$name], $this->priorities[$name], $this->aliases[$name]);
 
-            $this->aliases[$name] = $alias;
+                $this->aliases[$name] = $alias;
+            }
         }
+        unset($aliases);
 
         foreach ($collection->getResources() as $resource) {
             $this->addResource($resource);

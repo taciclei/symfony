@@ -27,6 +27,8 @@ use Symfony\Component\HttpKernel\Exception\NearMissValueResolverException;
 use Symfony\Component\HttpKernel\Exception\ResolverNotFoundException;
 use Symfony\Contracts\Service\ServiceProviderInterface;
 
+use function symfony_rust_resolve_attributes as resolveAttributes;
+
 /**
  * Responsible for resolving the arguments passed to an action.
  *
@@ -51,9 +53,27 @@ final class ArgumentResolver implements ArgumentResolverInterface
 
     public function getArguments(Request $request, callable $controller, ?\ReflectionFunctionAbstract $reflector = null): array
     {
-        $arguments = [];
+        if (!$parameters = $this->argumentMetadataFactory->createArgumentMetadata($controller, $reflector)) {
+            return [];
+        }
 
-        foreach ($this->argumentMetadataFactory->createArgumentMetadata($controller, $reflector) as $metadata) {
+        $skipAttribute = false;
+        if (\defined('SYMFONY_RUST_ABI_1') && null === $this->namedResolvers && null !== $arguments = resolveAttributes($request, $parameters, $this->argumentValueResolvers)) {
+            if (\count($arguments) === \count($parameters)) {
+                return $arguments;
+            }
+
+            // The first unresolved parameter already missed the attribute resolver.
+            $skipAttribute = true;
+        } else {
+            $arguments = [];
+        }
+
+        foreach ($parameters as $index => $metadata) {
+            if ($skipAttribute && $index < \count($arguments)) {
+                continue;
+            }
+
             $argumentValueResolvers = $this->argumentValueResolvers;
             $disabledResolvers = [];
 
@@ -99,6 +119,11 @@ final class ArgumentResolver implements ArgumentResolverInterface
 
             $valueResolverExceptions = [];
             foreach ($argumentValueResolvers as $name => $resolver) {
+                if ($skipAttribute) {
+                    $skipAttribute = false;
+                    continue;
+                }
+
                 if (isset($disabledResolvers[\is_int($name) ? ($resolver instanceof TraceableValueResolver || $resolver instanceof TraceableSourceValueResolver ? $resolver->getDecoratedResolver() : $resolver)::class : $name])) {
                     continue;
                 }

@@ -27,6 +27,56 @@ final class SessionUtils
      */
     public static function popSessionCookie(string $sessionName, #[\SensitiveParameter] string $sessionId): ?string
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            // Mirror the three independent PHP function call caches within this request.
+            static $prefixNative, $nameNative, $idNative;
+            $sessionCookie = null;
+            /** @var string|null $sessionCookiePrefix */
+            $sessionCookiePrefix = null;
+            /** @var string|null $sessionCookieWithId */
+            $sessionCookieWithId = null;
+            /** @var string[]|null $headers */
+            $headers = null;
+            /** @var string|null $h */
+            $h = null;
+            $otherCookies = [];
+            $calls = [
+                'prefixes' => static function () use ($sessionName, $sessionId, &$sessionCookiePrefix, &$sessionCookieWithId) {
+                    $sessionCookiePrefix = \sprintf(' %s=', urlencode($sessionName));
+                    $sessionCookieWithId = \sprintf('%s%s;', $sessionCookiePrefix, urlencode($sessionId));
+                },
+                'headers' => static fn () => headers_list(),
+                'iterate' => static function () use (&$headers) { foreach ($headers as $value) { yield $value; } },
+                'prefix' => static function () use (&$h) { return stripos($h, 'Set-Cookie:'); },
+                'prefix_global' => static function () use (&$h) { return ('stripos')($h, 'Set-Cookie:'); },
+                'name' => static function () use (&$h, &$sessionCookiePrefix) { return strpos($h, $sessionCookiePrefix, 11); },
+                'name_global' => static function () use (&$h, &$sessionCookiePrefix) { return ('strpos')($h, $sessionCookiePrefix, 11); },
+                'id' => static function () use (&$h, &$sessionCookieWithId) { return strpos($h, $sessionCookieWithId, 11); },
+                'id_global' => static function () use (&$h, &$sessionCookieWithId) { return ('strpos')($h, $sessionCookieWithId, 11); },
+                'remove' => static function () { header_remove('Set-Cookie'); },
+                'header' => static function () use (&$h) { header($h, false); },
+            ];
+            try {
+                return symfony_rust_session_cookie([&$sessionCookie, &$sessionCookiePrefix, &$sessionCookieWithId, &$otherCookies, &$headers, &$h, &$calls, &$prefixNative, &$nameNative, &$idNative]);
+            } finally {
+                $calls = [];
+                try {
+                    $headers = null;
+                } finally {
+                    try {
+                        $sessionCookie = null;
+                    } finally {
+                        $sessionCookiePrefix = $sessionCookieWithId = null;
+                        try {
+                            $otherCookies = [];
+                        } finally {
+                            $h = null;
+                        }
+                    }
+                }
+            }
+        }
+
         $sessionCookie = null;
         $sessionCookiePrefix = \sprintf(' %s=', urlencode($sessionName));
         $sessionCookieWithId = \sprintf('%s%s;', $sessionCookiePrefix, urlencode($sessionId));

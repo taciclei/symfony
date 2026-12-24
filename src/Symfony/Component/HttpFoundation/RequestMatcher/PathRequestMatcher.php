@@ -14,6 +14,9 @@ namespace Symfony\Component\HttpFoundation\RequestMatcher;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestMatcherInterface;
 
+use function preg_match as matchGlobalPattern;
+use function symfony_rust_matcher_path as matchPath;
+
 /**
  * Checks the Request URL path info matches a regular expression.
  *
@@ -27,6 +30,28 @@ class PathRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
-        return preg_match('{'.$this->regexp.'}sD', rawurldecode($request->getPathInfo()));
+        // PHP resolves preg_match before reading the pattern and rawurldecode
+        // afterwards. A lazy matcher can declare a function between the two.
+        static $native = \defined('SYMFONY_RUST_ABI_1')
+            && \function_exists('symfony_rust_matcher_path')
+            && \function_exists('preg_match')
+            && !\function_exists(__NAMESPACE__.'\\preg_match');
+        if (!$native) {
+            return preg_match('{'.$this->regexp.'}sD', rawurldecode($request->getPathInfo()));
+        }
+
+        $source = $this->regexp;
+        static $decode = \function_exists('rawurldecode') && !\function_exists(__NAMESPACE__.'\\rawurldecode');
+        if (!$decode) {
+            return (bool) matchGlobalPattern('{'.$source.'}sD', rawurldecode($request->getPathInfo()));
+        }
+
+        $result = matchPath($source, $request->getPathInfo());
+        if (\is_bool($result)) {
+            return $result;
+        }
+
+        // Rust returns the decoded bytes when PHP must compile a pattern.
+        return (bool) matchGlobalPattern('{'.$source.'}sD', $result);
     }
 }
