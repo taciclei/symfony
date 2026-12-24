@@ -119,6 +119,22 @@ A scoped PHP generator handles foreach on non-array values introduced by a subcl
 HeaderUtils and Cookie have their own slices below, including quoted cache directives and Content-Disposition formatting.
 No new Symfony public API is added, and no speedup is claimed before measurement.
 
+### Direct header writes
+
+`HeaderBag` and `ResponseHeaderBag` objects of these exact classes use one native call to remove a header or to write `Cache-Control`, `ETag`, `Last-Modified` or `Expires`. [Rust](src/http_foundation/response/directives.rs) parses the line, computes the default directives and publishes every related map together. Subclasses, quoted directives, cookies, the repaired `Date` and non-string rows keep the ordered path above. A new response also accepts lists of lines and lists restored by `unserialize()`, as the HTTP cache provides.
+
+[Added tests](tests/ResponseHeaderWritesTest.php) run on both backends. A local comparison of 200,000 random sequences found no difference in the headers, spellings, directives and token cache. Medians on an Apple silicon machine, in nanoseconds:
+
+| Operation | PHP | Before | Now |
+| --- | ---: | ---: | ---: |
+| Set `Cache-Control` | 1193 | 6468 | 564 |
+| Set `ETag` | 381 | 3221 | 212 |
+| Remove a response header | 160 | 723 | 64 |
+| Remove a request header | 82 | 257 | 59 |
+| Set a list on a request | 106 | 603 | 91 |
+
+The earlier path passed PHP closures to Rust for each of these operations and was slower than PHP. Writing `Cache-Control` on a request and parsing quoted directives still use that path and remain slower.
+
 ## ServerBag and FileBag boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |

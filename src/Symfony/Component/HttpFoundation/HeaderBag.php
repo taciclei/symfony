@@ -14,6 +14,7 @@ namespace Symfony\Component\HttpFoundation;
 use Symfony\Component\HttpFoundation\Internal\CacheControlMethods;
 use Symfony\Component\HttpFoundation\Internal\HeaderBagConstructor;
 
+use function symfony_rust_header_drop as dropHeader;
 use function symfony_rust_header_exists as headerExists;
 use function symfony_rust_header_first as firstHeader;
 use function symfony_rust_header_includes as headerIncludes;
@@ -214,8 +215,9 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     public function set(string $key, string|array|null $values, bool $replace = true): void
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            if ($replace && !\is_array($values) && self::class === static::class && null !== $name = headerWriteKey($key)) {
-                $this->headers[$name] = [$values];
+            $list = \is_array($values);
+            if ($replace && self::class === static::class && null !== $name = headerWriteKey($key)) {
+                $this->headers[$name] = $list ? array_values($values) : [$values];
 
                 return;
             }
@@ -293,6 +295,10 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     public function remove(string $key): void
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
+            if (dropHeader($this, $key)) {
+                return;
+            }
+
             symfony_rust_header_remove($key, function ($key) {
                 unset($this->headers[$key]);
             }, fn () => $this->cacheControl = []);
