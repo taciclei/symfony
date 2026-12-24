@@ -561,3 +561,19 @@ Without preload, the cached storefront took 1.458 ms on pinned PHP and 1.308 ms 
 With preload, the cached storefront took 1.471 ms on pinned PHP and 1.345 ms with the extension per sequence of 18 requests, an 8.59% reduction. The extension took less time in 31 of 31 rounds.
 
 Each round used 54 sequences with the PHP container, Doctrine ORM, SQLite and Twig. The application also passed cache generation, reuse, invalidation and reuse after rebuilding across four backend sequences in both preload settings. These are whole application measurements. The individual status decision accounts for only part of the kernel work.
+
+## HTTP cache variants
+
+[Store](../src/Symfony/Component/HttpKernel/HttpCache/Store.php) keeps every variant of a page in one serialized list. [Rust](src/http_kernel/cache_store.rs) reads this list without building PHP arrays, applies the `Vary` header of each entry and returns only the matching entry for PHP to restore. It reads the whole list, so damaged metadata stays a miss. Numeric names, null `Vary` lines and any other format go to the PHP loop.
+
+The [added tests](tests/HttpCacheEntriesTest.php) run on both backends. A local comparison of 600,000 random lists, some of them damaged, found no difference in the 208,000 cases that Rust decided.
+
+A fresh page of 4 KB served by `HttpCache` took these minimum times on an Apple silicon machine, in microseconds. "Before" is the extension without this change and without the [direct header writes](HTTP_FOUNDATION.md#direct-header-writes), which account for most of the first line.
+
+| Page | PHP | Before | Now |
+| --- | ---: | ---: | ---: |
+| No `Vary` | 57.8 | 80.3 | 56.4 |
+| 12 variants, newest | 71.8 | 97.3 | 65.8 |
+| 12 variants, oldest | 77.1 | 102.6 | 67.9 |
+
+Reading the two files takes about 60% of the first line. A native read was tested and discarded: it saved about 1 µs for small files and was slower than PHP from 400 KB.

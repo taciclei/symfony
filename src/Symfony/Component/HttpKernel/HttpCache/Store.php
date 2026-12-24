@@ -147,14 +147,27 @@ class Store implements StoreInterface
     public function lookup(Request $request): ?Response
     {
         $key = $this->getCacheKey($request);
+        $match = null;
 
-        if (!$entries = $this->getMetadata($key)) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            if (!$entries = $this->load($key)) {
+                return null;
+            }
+
+            // null leaves unusual metadata to PHP
+            if (false === $entry = symfony_rust_cached_entry($entries, $request->headers->all())) {
+                return null;
+            }
+
+            $match = null === $entry ? null : unserialize($entry, ['allowed_classes' => false]);
+        }
+
+        if (null === $match && !$entries = $this->getMetadata($key)) {
             return null;
         }
 
         // find a cached entry that matches the request.
-        $match = null;
-        foreach ($entries as $entry) {
+        foreach (null === $match ? $entries : [] as $entry) {
             if ($this->requestsMatch(isset($entry[1]['vary'][0]) ? implode(', ', $entry[1]['vary']) : '', $request->headers->all(), $entry[0])) {
                 $match = $entry;
 

@@ -2569,6 +2569,10 @@ function symfony_rust_directory_times(mixed $directory, mixed $pattern, mixed $s
 {
 }
 
+function symfony_rust_cached_entry(#[SensitiveParameter] mixed $entries, #[SensitiveParameter] mixed $headers): string|false|null
+{
+}
+
 function symfony_rust_directory_files(mixed $directory, mixed $pattern, int $skip, array $excluded): ?array
 {
 }
