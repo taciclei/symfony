@@ -392,6 +392,18 @@ For an anonymous closure with required untyped parameters, [metadata creation](s
 
 The private Cargo package 0.0.16 and the extension share the exact selection module. The standalone example supplies lookup, conversion and request callbacks, demonstrating where an application must take over. Its workspace passed 127 tests in both profiles and ran all 17 examples offline. A separate application used the extracted source package without loading PHP. Of the 21 modules, 18 are identical to extension source files. This is a local experiment. Composer still supplies the Symfony classes, Doctrine and Twig.
 
+### FrameworkBundle arguments
+
+FrameworkBundle passes a lazy list of resolvers and a container of named ones. The path above never applied there. For a `RewindableGenerator`, [Rust](src/http_kernel/leading.rs) now reads the list once per `ArgumentResolver`, up to the request attribute resolver. Every earlier resolver must be a known Symfony class: request, session, UID, backed enum, date, Doctrine entity, current user or security token. An application resolver or a debug decorator placed before the attributes keeps the whole chain in PHP.
+
+Those resolvers all decline untyped parameters and the `int`, `string`, `bool` and `float` types. Rust reads these directly from the attributes, along with the exact request class. A parameter with a PHP attribute, any other type, or a value that needs a diagnostic follows the PHP chain. After a partial result, PHP starts again with the first resolver for the next parameter.
+
+One side effect disappears. The original resolvers pass names such as `int` to `is_subclass_of()`, which calls the autoloaders on each request.
+
+The [added tests](tests/KernelFrameworkArgumentsTest.php) cover priorities, pinned and disabled resolvers, partial results, conversions and a failing service. A local comparison of 300,000 random calls returned the same values and exceptions as the complete chain. Around 14,500 of them used the direct path. The others exercised the return to PHP.
+
+On PHP 8.5.6 and macOS arm64, a FrameworkBundle controller with a request and an integer took 25.4 to 27.4 µs per handled request, down from 28.8 to 30.3 µs. Behind the [application server](server/README.md) with ten busy workers, PHP used about 7% less CPU time per request in four of four paired rounds. Throughput did not change measurably.
+
 ### Resolver chain validation
 
 The [nine new tests](tests/KernelResolverChainTest.php) cover the first miss, request identity, mutation during conversion, custom metadata, decorated and disabled resolvers, generator cleanup, default construction, references and garbage collection. The [integration runner](tools/test-event-dispatcher-integrations.py) separately checks the native entry points. It verifies successful resolution, partial results and cases that must run in PHP.
