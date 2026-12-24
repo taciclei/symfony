@@ -10370,6 +10370,72 @@ static zend_always_inline void directory_times(zval *out, zval *root, zval *patt
 }
 BAG_READER_3(symfony_rust_directory_times, directory_times);
 
+extern bool symfony_class_files(zval *out, const zend_class_entry *ce, const HashTable *vendors);
+
+const zend_string *symfony_zend_class_file(const zend_class_entry *ce)
+{
+    return ce->type == ZEND_USER_CLASS ? ce->info.user.filename : NULL;
+}
+
+const zend_class_entry *symfony_zend_class_parent(const zend_class_entry *ce)
+{
+    return ce->parent;
+}
+
+const zend_class_entry *symfony_zend_class_interface(const zend_class_entry *ce, uint32_t index)
+{
+    return index < ce->num_interfaces ? ce->interfaces[index] : NULL;
+}
+
+int symfony_zend_class_trait(const zend_class_entry *ce, uint32_t index, const zend_class_entry **found)
+{
+    if (index >= ce->num_traits) {
+        return 0;
+    }
+    *found = zend_hash_find_ptr(EG(class_table), ce->trait_names[index].lc_name);
+    return *found ? 1 : -1;
+}
+
+bool symfony_zend_add_file(zval *files, zend_string *file)
+{
+    zval value;
+    ZVAL_NULL(&value);
+    return zend_hash_add(Z_ARRVAL_P(files), file, &value) != NULL;
+}
+
+void symfony_zend_remove_file(zval *files, zend_string *file)
+{
+    zend_hash_del(Z_ARRVAL_P(files), file);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(class_files_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, class, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, vendors, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void class_files(zval *out, zval *name, zval *vendors)
+{
+    ZVAL_NULL(out);
+    ZVAL_DEREF(name);
+    ZVAL_DEREF(vendors);
+    zval none, found;
+    ZVAL_NULL(&none);
+    if (Z_TYPE_P(vendors) != IS_ARRAY || !directory_access(name, &none)) {
+        return;
+    }
+    const zend_class_entry *ce = zend_lookup_class_ex(Z_STR_P(name), NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+    if (!ce || !(ce->ce_flags & ZEND_ACC_LINKED)) {
+        return;
+    }
+    array_init(&found);
+    if (symfony_class_files(&found, ce, Z_ARRVAL_P(vendors))) {
+        ZVAL_COPY_VALUE(out, &found);
+    } else {
+        zval_ptr_dtor(&found);
+    }
+}
+BAG_READER_2(symfony_rust_class_files, class_files);
+
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(directory_files_args, 0, 4, IS_ARRAY, 1)
     ZEND_ARG_TYPE_INFO(0, directory, IS_MIXED, 0)
     ZEND_ARG_TYPE_INFO(0, pattern, IS_MIXED, 0)
@@ -21224,6 +21290,8 @@ int symfony_zend_http_startup(int type, int module_number)
             directory_times_args, 0, directory_times_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_directory_files", zif_symfony_rust_directory_files,
             directory_files_args, 0, NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_class_files", zif_symfony_rust_class_files,
+            class_files_args, 0, class_files_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_values", zif_symfony_rust_config_values,
             config_values_args, 0, config_values_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_prototype", zif_symfony_rust_config_prototype,

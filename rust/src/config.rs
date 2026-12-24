@@ -4,6 +4,7 @@ use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 mod arrays;
+mod class_files;
 mod defaults;
 mod directory;
 mod keys;
@@ -74,6 +75,7 @@ fn matches(pattern: &Zval, subject: &[u8]) -> Option<bool> {
 extern "C" fn symfony_directory_builtins() -> bool {
     [
         (r"symfony\component\config\resource\filemtime", "filemtime"),
+        (r"symfony\component\config\resource\is_file", "is_file"),
         (
             r"symfony\component\config\resource\preg_match",
             "preg_match",
