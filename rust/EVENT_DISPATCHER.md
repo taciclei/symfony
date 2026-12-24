@@ -137,6 +137,20 @@ Registration, removal, first calls and an overridden `getListeners()` remain slo
 
 A comparison against the original component agreed on 54,000 random scenarios, including the private arrays after each operation. It covered ten dispatcher classes, reentrant factories, removal during a sort, exceptions, clones and stopped events.
 
+### Registration and first dispatch
+
+`callListeners()` uses the checked call path from its first call, and [Rust](src/subscriber.rs) writes the usual subscriber declarations directly to the registry. A dispatcher that overrides `addListener()` or `removeListener()`, a numeric event name and an unusual declaration keep the method calls.
+
+| Operation (ns) | PHP | Previous extension | Extension |
+| --- | ---: | ---: | ---: |
+| First dispatch, one listener | 443 | 664 | 522 |
+| First dispatch, five listeners | 1,081 | 1,581 | 1,155 |
+| First dispatch, twenty listeners | 3,132 | 4,638 | 3,117 |
+| Add a subscriber with four listeners | 566 | 1,719 | 1,051 |
+| Remove it | 1,303 | 2,414 | 1,620 |
+
+Subscribers remain slower than PHP, because the method creates two closures before each native call. A random comparison of 100,000 sequences found no difference with PHP. The previous extension threw an `Exception` instead of an `Error` in 3,540 of them, when a listener replaced the event with an object that cannot be stopped. The [tests](tests/SubscriberDirectRegistrationTest.php) run on both backends.
+
 ## Compiled listeners
 
 [CompiledEventDispatcher](../src/Symfony/Component/EventDispatcher/CompiledEventDispatcher.php) reads the current delegate before consulting its cache. [Rust](src/compiled.rs) resolves a service only when reached. It releases the reference to the service cache before calling the locator and opens the current property again when the locator returns. The listener cache is opened only for publication. This lets a locator or a listener clone the dispatcher and call `shutdown()` on its copy without resetting the original. A reset on the original still takes effect.

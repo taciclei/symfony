@@ -16,6 +16,8 @@ mod compiled;
 mod direct;
 mod lazy;
 
+pub(crate) use direct::{symfony_event_add as add, symfony_event_remove as remove};
+
 #[unsafe(no_mangle)]
 extern "C" fn symfony_event_snapshot<'a>(
     registry: &'a ZendHashTable,

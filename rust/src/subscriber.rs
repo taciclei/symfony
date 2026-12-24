@@ -8,6 +8,13 @@ unsafe extern "C" {
     fn symfony_zend_read_offset(value: *mut Zval, key: *mut Zval, result: *mut Zval, silent: bool);
     fn symfony_zend_isset_string(value: *mut Zval, key: *mut Zval) -> bool;
     fn symfony_zend_array_cast_nonempty(value: *mut Zval) -> bool;
+    fn symfony_zend_event_declarations(subscriber: *const Zval, result: *mut Zval) -> bool;
+    fn symfony_zend_event_registry(
+        receiver: *const Zval,
+        name: *const std::ffi::c_char,
+        length: usize,
+        slots: *mut *mut Zval,
+    ) -> bool;
 }
 
 fn pending_exception() -> PhpResult {
@@ -142,6 +149,140 @@ fn each_row(params: &Zval, iterate: &Zval, mut visit: impl FnMut(&Zval) -> PhpRe
     pending_exception()
 }
 
+fn declarations(subscriber: &Zval) -> PhpResult<Zval> {
+    let mut result = Zval::null();
+    // SAFETY: The PHP call roots the subscriber. Zend initializes the result.
+    if unsafe { symfony_zend_event_declarations(subscriber.dereference(), &mut result) } {
+        pending_exception()?;
+        return Ok(copy(&result));
+    }
+    Ok(copy(
+        &subscriber.try_call_method("getSubscribedEvents", vec![])?,
+    ))
+}
+
+type Row<'a> = (&'a Zval, i64);
+
+// Return the method and priority of the usual array forms. A missing
+// method, another type or a before/after key keeps the general path.
+fn row(params: &ZendHashTable, nested: bool) -> Option<Row<'_>> {
+    let field = |value: Option<&'_ Zval>| value.is_some_and(|value| !value.dereference().is_null());
+    let integer = |value: &Zval| value.dereference().long();
+    if field(params.get("method")) {
+        let method = params.get("method")?.dereference();
+        let priority = match params.get("priority") {
+            Some(priority) => integer(priority)?,
+            None if nested && field(params.get_index(1)) => integer(params.get_index(1)?)?,
+            None if params.get("before").is_none() && params.get("after").is_none() => 0,
+            None => return None,
+        };
+        return method.is_string().then_some((method, priority));
+    }
+    let method = params.get_index(0)?.dereference();
+    if !method.is_string() || (nested && params.get("priority").is_some()) {
+        return None;
+    }
+    let priority = match params.get_index(1) {
+        Some(priority) => integer(priority)?,
+        None if nested && (params.get("before").is_some() || params.get("after").is_some()) => {
+            return None;
+        }
+        None => 0,
+    };
+    Some((method, priority))
+}
+
+fn rows(params: &Zval) -> Option<Vec<Row<'_>>> {
+    if params.is_string() {
+        return Some(vec![(params, 0)]);
+    }
+    let params = params.array()?;
+    if params.get("method").is_some() || !params.get_index(0)?.dereference().is_array() {
+        return Some(vec![row(params, false)?]);
+    }
+    params
+        .values()
+        .map(|item| row(item.dereference().array()?, true))
+        .collect()
+}
+
+fn registry(dispatcher: &Zval, name: &Zval, method: &std::ffi::CStr) -> Option<[*mut Zval; 3]> {
+    let mut slots = [std::ptr::null_mut(); 3];
+    // SAFETY: The bridge fills the slots of the rooted dispatcher.
+    (name.is_string()
+        && unsafe {
+            symfony_zend_event_registry(
+                dispatcher.dereference(),
+                method.as_ptr(),
+                method.count_bytes(),
+                slots.as_mut_ptr(),
+            )
+        })
+    .then_some(slots)
+}
+
+fn remove_listener(dispatcher: &Zval, name: &Zval, listener: &Zval) -> PhpResult {
+    if let Some([listeners, sorted, optimized]) = registry(dispatcher, name, c"removelistener") {
+        // SAFETY: The dispatcher roots three distinct slots. The function
+        // releases the removed values after its last write.
+        let removed = unsafe {
+            crate::dispatch::remove(
+                &mut *listeners,
+                &mut *sorted,
+                &mut *optimized,
+                name,
+                listener,
+            )
+        };
+        pending_exception()?;
+        if removed {
+            return Ok(());
+        }
+    }
+    dispatcher.try_call_method("removeListener", vec![name, listener])?;
+    Ok(())
+}
+
+// Write to the registry as addListener() does. False means that nothing
+// was added, so that the caller can call the PHP method.
+fn register_rows(
+    dispatcher: &Zval,
+    subscriber: &Zval,
+    name: &Zval,
+    params: &Zval,
+) -> PhpResult<bool> {
+    let Some(slots) = registry(dispatcher, name, c"addlistener") else {
+        return Ok(false);
+    };
+    let Some(rows) = rows(params) else {
+        return Ok(false);
+    };
+    for (position, (method, priority)) in rows.into_iter().enumerate() {
+        let listener = callable(subscriber, copy(method))?;
+        // SAFETY: Each borrow ends before a destructor can run.
+        if !unsafe { crate::dispatch::add(&mut *slots[0], name, &listener, priority) } {
+            pending_exception()?;
+            if position == 0 {
+                return Ok(false);
+            }
+            return Err(PhpException::from("Invalid listener registry."));
+        }
+        for slot in &slots[1..] {
+            // SAFETY: As above. A subclass leaves the optimized list unset.
+            let cache = unsafe { &mut **slot };
+            if cache
+                .dereference()
+                .array()
+                .is_some_and(|cache| crate::values::lookup_string(cache, name).is_some())
+            {
+                drop(crate::registry::remove(cache, name)?);
+                pending_exception()?;
+            }
+        }
+    }
+    Ok(true)
+}
+
 #[php_function]
 pub fn symfony_rust_add_subscriber(
     dispatcher: &Zval,
@@ -149,10 +290,15 @@ pub fn symfony_rust_add_subscriber(
     default_priority: &Zval,
     iterate: &Zval,
 ) -> PhpResult {
-    let declarations = copy(&subscriber.try_call_method("getSubscribedEvents", vec![])?);
+    let declarations = declarations(subscriber)?;
     for (key, params) in array(&declarations)?.iter() {
+        // PHP can reject the arguments of the previous declaration.
+        pending_exception()?;
         let name = event_name(key)?;
         let params = copy(params);
+        if register_rows(dispatcher, subscriber, &name, &params)? {
+            continue;
+        }
         if params.is_string() {
             let listener = callable(subscriber, params)?;
             dispatcher.try_call_method("addListener", vec![&name, &listener])?;
@@ -181,8 +327,10 @@ pub fn symfony_rust_add_subscriber(
 
 #[php_function]
 pub fn symfony_rust_remove_subscriber(dispatcher: &Zval, subscriber: &Zval) -> PhpResult {
-    let declarations = copy(&subscriber.try_call_method("getSubscribedEvents", vec![])?);
+    let declarations = declarations(subscriber)?;
     for (key, params) in array(&declarations)?.iter() {
+        // PHP can reject the arguments of the previous declaration.
+        pending_exception()?;
         let name = event_name(key)?;
         let params = copy(params);
         if params.is_array()
@@ -192,7 +340,7 @@ pub fn symfony_rust_remove_subscriber(dispatcher: &Zval, subscriber: &Zval) -> P
             for (_, row) in array(&params)?.iter() {
                 let row = copy(row);
                 let listener = callable(subscriber, method(&row)?)?;
-                dispatcher.try_call_method("removeListener", vec![&name, &listener])?;
+                remove_listener(dispatcher, &name, &listener)?;
             }
         } else {
             let method = if params.is_string() {
@@ -201,7 +349,7 @@ pub fn symfony_rust_remove_subscriber(dispatcher: &Zval, subscriber: &Zval) -> P
                 method(&params)?
             };
             let listener = callable(subscriber, method)?;
-            dispatcher.try_call_method("removeListener", vec![&name, &listener])?;
+            remove_listener(dispatcher, &name, &listener)?;
         }
     }
     Ok(())
