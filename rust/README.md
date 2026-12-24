@@ -3,6 +3,8 @@
 This project replaces Symfony internals one component at a time with a PHP extension written in Rust.
 Applications keep the Symfony PHP API, and Doctrine, Twig and other external libraries remain PHP dependencies.
 
+An optional [application server](server/README.md) keeps the kernel in memory between requests. It is a separate program and does not require the extension.
+
 [Performance by component](PERFORMANCE.md) tracks elapsed time against the pinned PHP implementation. Each workload links to the measured revision and raw samples. Application timings are reported separately.
 
 The [public call comparisons](tools/benchmark-component-calls.py) use three fresh PHP processes per round. The baseline uses the pinned component. The other two runs use the same branch with the extension disabled and enabled. Each runs the same [checked workload](benchmarks/component-calls.php) and alternates execution order by round.

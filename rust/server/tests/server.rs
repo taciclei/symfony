@@ -1,0 +1,330 @@
+//! Run the real server and PHP workers. PHP selects the interpreter.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+struct Server {
+    process: Child,
+    address: String,
+}
+
+impl Server {
+    fn start(options: &[&str]) -> Self {
+        let php = std::env::var("PHP").unwrap_or_else(|_| "php".into());
+        let mut process = Command::new(env!("CARGO_BIN_EXE_symfony-server"))
+            .args(["--listen", "127.0.0.1:0", "--php", &php, "--php-arg", "-n"])
+            .args(options)
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/app.php"))
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut log = BufReader::new(process.stderr.take().unwrap());
+        let mut line = String::new();
+        log.read_line(&mut line).unwrap();
+        let address = line
+            .strip_prefix("symfony-server: listening on ")
+            .unwrap_or_else(|| panic!("{line}"));
+        let address = address.split(' ').next().unwrap().to_owned();
+        std::thread::spawn(move || std::io::copy(&mut log, &mut std::io::sink()));
+        Self { process, address }
+    }
+
+    fn open(&self, request: &str, body: &[u8]) -> TcpStream {
+        let mut stream = TcpStream::connect(&self.address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let (line, headers) = request.split_once('\n').unwrap_or((request, ""));
+        let mut head = format!("{line} HTTP/1.1\r\nHost: example.org\r\nConnection: close\r\n");
+        for header in headers.lines() {
+            head += &format!("{header}\r\n");
+        }
+        if !body.is_empty() {
+            head += &format!("Content-Length: {}\r\n", body.len());
+        }
+        stream.write_all((head + "\r\n").as_bytes()).unwrap();
+        stream.write_all(body).unwrap();
+        stream
+    }
+
+    fn send(&self, request: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
+        let mut data = Vec::new();
+        self.open(request, body).read_to_end(&mut data).unwrap();
+        let end = data.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&data[..end]).to_ascii_lowercase();
+        let mut body = data.split_off(end + 4);
+        if head.contains("transfer-encoding: chunked") {
+            body = unchunk(&body).expect("complete body");
+        }
+        (head[9..12].parse().unwrap(), head, body)
+    }
+
+    fn text(&self, request: &str) -> String {
+        String::from_utf8(self.send(request, b"").2).unwrap()
+    }
+
+    fn signal(&self) {
+        let pid = self.process.id().to_string();
+        assert!(
+            Command::new("kill")
+                .args(["-TERM", &pid])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+fn unchunk(mut data: &[u8]) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    loop {
+        let end = data.windows(2).position(|w| w == b"\r\n")?;
+        let size = usize::from_str_radix(std::str::from_utf8(&data[..end]).ok()?, 16).ok()?;
+        if size == 0 {
+            return Some(body);
+        }
+        body.extend_from_slice(data.get(end + 2..end + 2 + size)?);
+        data = &data[end + 4 + size..];
+    }
+}
+
+#[test]
+fn requests_reach_the_kernel_unchanged() {
+    let server = Server::start(&["--workers", "1"]);
+    let request = "POST /echo?a[]=1&a[]=%C3%A9\nContent-Type: application/x-www-form-urlencoded\nCookie: n=1+2; n=9; q=%26x; a.b=c\nX-Test: one\nX-Test: two\nX_Test: forged\nProxy: evil";
+    let (status, head, body) = server.send(request, b"b[k]=v+w&c=%00");
+    let body = String::from_utf8(body).unwrap();
+    assert_eq!(status, 200, "{head}");
+    for part in [
+        r#""method":"POST""#,
+        r#""uri":"http:\/\/example.org\/echo?a%5B0%5D=1\u0026a%5B1%5D=%C3%A9""#,
+        r#""base":"","ip":"127.0.0.1""#,
+        r#""query":{"a":["1","\u00e9"]}"#,
+        r#""post":{"b":{"k":"v w"},"c":"\u0000"}"#,
+        r#""cookies":{"n":"1+2","q":"\u0026x","a_b":"c"}"#,
+        r#""body":"YltrXT12K3cmYz0lMDA=""#,
+        r#""x":"one, two""#,
+    ] {
+        assert!(body.contains(part), "{part} in {body}");
+    }
+    // Nothing leaks into the next request of the same worker.
+    let next = server.text("GET /echo");
+    assert!(
+        next.contains(
+            r#""query":[],"post":[],"cookies":[],"body":"","x":null,"globals":[[],[],[]]"#
+        ),
+        "{next}"
+    );
+}
+
+#[test]
+fn one_kernel_serves_successive_requests() {
+    let server = Server::start(&["--workers", "1"]);
+    let first = server.text("GET /count");
+    let (pid, count) = first.split_once(' ').unwrap();
+    assert_eq!(
+        (count, server.text("GET /count")),
+        ("1", format!("{pid} 2"))
+    );
+}
+
+#[test]
+fn bodies_cookies_and_errors_keep_their_shape() {
+    let server = Server::start(&["--workers", "2", "--max-body", "1000"]);
+    let (status, head, body) = server.send("GET /binary", b"");
+    assert_eq!(
+        (status, body.len(), &body[..2]),
+        (201, 3_000_002, &b"\0\xff"[..])
+    );
+    assert!(head.contains("content-length: 3000002"));
+    let (_, head, body) = server.send("HEAD /binary", b"");
+    assert!(
+        body.is_empty() && head.contains("content-length: 3000002"),
+        "{head}"
+    );
+    assert_eq!(
+        server
+            .send("GET /cookies", b"")
+            .1
+            .matches("set-cookie: ")
+            .count(),
+        2
+    );
+    assert_eq!(server.send("GET /missing", b"").0, 404);
+    assert_eq!(server.send("POST /echo", &[b'x'; 1001]).0, 413);
+    // The client can send everything before it reads the answer.
+    assert_eq!(server.send("POST /echo", &vec![b'x'; 5_000_000]).0, 413);
+    let truncated = "POST /upload\nContent-Type: multipart/form-data; boundary=x";
+    assert_eq!(server.send(truncated, b"--x\r\n").0, 400);
+    let (status, head, _) = server.send("GET /bad-header", b"");
+    assert_eq!(status, 502);
+    assert!(!head.contains("injected"));
+}
+
+#[test]
+fn uploads_reach_the_file_bag() {
+    let server = Server::start(&["--workers", "1"]);
+    let mut body = b"--x\r\nContent-Disposition: form-data; name=\"a[b]\"\r\n\r\nv&w\r\n".to_vec();
+    for (name, file) in [
+        ("f[one]", "../\u{e9}.bin"),
+        ("f[two][]", "c.txt"),
+        ("none", ""),
+    ] {
+        let head = format!(
+            "--x\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{file}\"\r\nContent-Type: text/plain\r\n\r\n"
+        );
+        body.extend_from_slice(head.as_bytes());
+        if !file.is_empty() {
+            body.extend_from_slice(&b"\0\xff\r\n--".repeat(200_000));
+        }
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(b"--x--\r\n");
+    let directory = std::env::temp_dir().join(format!("symfony-upload-{}", server.process.id()));
+    let request = "\nContent-Type: multipart/form-data; boundary=x";
+    let (status, _, reply) = server.send(&format!("POST /upload{request}"), &body);
+    let reply = String::from_utf8(reply).unwrap();
+    assert_eq!(status, 200);
+    assert!(
+        reply.contains(r#""post":{"a":{"b":"v\u0026w"}}"#),
+        "{reply}"
+    );
+    assert!(
+        reply.contains(r#""one":["\u00e9.bin","text\/plain",true,1200000,"#),
+        "{reply}"
+    );
+    assert!(
+        reply.contains(r#""two":[["c.txt","text\/plain",true,1200000,"#),
+        "{reply}"
+    );
+    assert!(
+        reply.contains(r#""none":null},"body":"","extra":[]"#),
+        "{reply}"
+    );
+    // The temporary files disappear once the request is over.
+    server.text("GET /count");
+    let paths: Vec<_> = reply.split('"').filter(|v| v.contains("\\/php")).collect();
+    assert_eq!(paths.len(), 2);
+    for path in paths {
+        assert!(!std::path::Path::new(&path.replace("\\/", "/")).exists());
+    }
+    // A moved file stays.
+    let moved = format!("POST /upload?move={}{request}", directory.display());
+    let part = b"--x\r\nContent-Disposition: form-data; name=f; filename=a\r\n\r\nkept\r\n--x--";
+    assert_eq!(server.send(&moved, part).0, 200);
+    server.text("GET /count");
+    assert_eq!(std::fs::read(directory.join("moved")).unwrap(), b"kept");
+    std::fs::remove_file(directory.join("moved")).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn streams_are_forwarded_as_they_are_written() {
+    let server = Server::start(&["--workers", "1"]);
+    let (_, head, body) = server.send("GET /stream", b"");
+    assert!(head.contains("transfer-encoding: chunked"));
+    assert_eq!((body.len(), body[0], body[49_999]), (50_000, b'1', b'5'));
+
+    let mut stream = server.open("GET /events", b"");
+    let (mut data, mut buffer) = (Vec::new(), [0; 4096]);
+    let has = |data: &[u8], text: &[u8]| data.windows(text.len()).any(|w| w == text);
+    while !has(&data, b"event 0") {
+        let size = stream.read(&mut buffer).unwrap();
+        assert_ne!(size, 0);
+        data.extend_from_slice(&buffer[..size]);
+    }
+    assert!(!has(&data, b"event 1"));
+    drop(stream);
+}
+
+#[test]
+fn an_abandoned_stream_releases_its_worker() {
+    let server = Server::start(&["--workers", "1", "--timeout", "10"]);
+    let mut stream = server.open("GET /events?n=1000", b"");
+    assert_ne!(stream.read(&mut [0; 512]).unwrap(), 0);
+    drop(stream);
+    assert!(server.text("GET /count").ends_with(" 1"));
+}
+
+#[test]
+fn a_failed_stream_does_not_look_complete() {
+    let server = Server::start(&["--workers", "1"]);
+    let mut data = Vec::new();
+    let _ = server
+        .open("GET /broken-stream", b"")
+        .read_to_end(&mut data);
+    assert!(data.starts_with(b"HTTP/1.1 200") && !data.ends_with(b"0\r\n\r\n"));
+    assert_eq!(server.send("GET /count", b"").0, 200);
+}
+
+#[test]
+fn a_stopped_worker_is_replaced() {
+    let server = Server::start(&["--workers", "1"]);
+    for path in ["GET /exit", "GET /throw"] {
+        assert_eq!(server.send(path, b"").0, 502);
+        assert!(server.text("GET /count").ends_with(" 1"));
+    }
+}
+
+#[test]
+fn a_slow_worker_is_stopped() {
+    let server = Server::start(&["--workers", "1", "--timeout", "1"]);
+    assert_eq!(server.send("GET /slow", b"").0, 504);
+    assert!(server.text("GET /count").ends_with(" 1"));
+}
+
+#[test]
+fn workers_can_be_recycled() {
+    let server = Server::start(&["--workers", "1", "--max-requests", "2"]);
+    let counts: Vec<_> = (0..4).map(|_| server.text("GET /count")).collect();
+    let counts: Vec<_> = counts
+        .iter()
+        .map(|v| v.split_once(' ').unwrap().1)
+        .collect();
+    assert_eq!(counts, ["1", "2", "1", "2"]);
+}
+
+#[test]
+fn only_public_responses_are_cached() {
+    let server = Server::start(&["--workers", "1", "--cache", "1000000"]);
+    let first = server.text("GET /shared\nAccept: a");
+    assert_eq!(server.text("GET /shared\nAccept: a"), first);
+    let (_, head, _) = server.send("HEAD /shared\nAccept: a", b"");
+    assert!(head.contains("\r\nage: "), "{head}");
+    assert_ne!(server.text("GET /shared\nAccept: b"), first);
+    assert_ne!(
+        server.text("GET /shared\nAccept: a\nAuthorization: x"),
+        first
+    );
+    assert_eq!(
+        server
+            .send("GET /shared\nAccept: a\nIf-None-Match: \"tag\"", b"")
+            .0,
+        304
+    );
+    assert_ne!(server.text("GET /private"), server.text("GET /private"));
+    // A successful write to the same address drops its stored copies.
+    assert_eq!(server.send("POST /shared", b"x").0, 200);
+    assert_ne!(server.text("GET /shared\nAccept: a"), first);
+}
+
+#[test]
+fn a_stop_signal_lets_current_work_finish() {
+    let mut server = Server::start(&["--workers", "1"]);
+    let file = std::env::temp_dir().join(format!("symfony-server-{}", server.process.id()));
+    let request = format!("GET /terminate?file={}", file.display());
+    assert_eq!(server.send(&request, b"").0, 404);
+    server.signal();
+    assert!(server.process.wait().unwrap().success());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "done");
+    std::fs::remove_file(file).unwrap();
+}
