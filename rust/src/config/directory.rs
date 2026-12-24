@@ -223,7 +223,9 @@ mod tests {
     #[test]
     fn a_loop_of_links_stays_in_php() {
         let tree = Tree::new("loop");
-        std::os::unix::fs::symlink(&tree.0, tree.0.join("sub/a-link-to-the-parent")).unwrap();
+        // Reach the limit before the system refuses to follow more links.
+        let link = tree.0.join("sub").join("x".repeat(100));
+        std::os::unix::fs::symlink(&tree.0, link).unwrap();
         assert_eq!(files(tree.bytes(), |_| false, |_| Some(true)), None);
         // This walk does not follow links.
         assert!(times(tree.bytes(), None, |_| Some(true)).is_some());
