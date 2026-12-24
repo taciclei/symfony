@@ -8,6 +8,8 @@ use std::ffi::{CStr, c_char};
 use crate::registry::{copy, insert, pending_exception};
 use crate::values::{declared_field, lookup_string, packed, visit};
 
+mod denormalize;
+
 const OBJECT: &str = r"Symfony\Component\Serializer\Normalizer\ObjectNormalizer";
 const SERIALIZER: &str = r"Symfony\Component\Serializer\Serializer";
 const COUNTERS: &str = "circular_reference_limit_counters";
@@ -71,6 +73,18 @@ fn inherited<'a>(normalizer: &'a Zval, name: &'static str) -> Option<&'a Zval> {
     .map(Zval::dereference)
 }
 
+// Call a method in the scope of the calling PHP method. An exception that a
+// void method throws is only visible in the engine.
+fn scoped(
+    normalizer: &Zval,
+    name: &str,
+    arguments: Vec<&dyn ext_php_rs::convert::IntoZvalDyn>,
+) -> PhpResult<Zval> {
+    let result = normalizer.try_call_method(name, arguments);
+    pending_exception()?;
+    Ok(result?)
+}
+
 fn empty(value: Option<&Zval>) -> bool {
     value
         .and_then(|value| value.dereference().array())
@@ -113,6 +127,21 @@ struct Options {
     skip_null: bool,
 }
 
+fn group_key(value: &Zval, key: &mut String) -> bool {
+    key.push('g');
+    let mut add = |group: &Zval| {
+        group.str().is_some_and(|group| {
+            key.push('\0');
+            key.push_str(group);
+            !group.contains('\0')
+        })
+    };
+    match value.array() {
+        Some(groups) => visit(groups, |group| add(group.value.dereference())),
+        None => add(value),
+    }
+}
+
 fn options(context: &ZendHashTable) -> Option<Options> {
     let mut result = Options {
         groups: String::new(),
@@ -121,20 +150,7 @@ fn options(context: &ZendHashTable) -> Option<Options> {
     let plain = visit(context, |entry| {
         let value = entry.value.dereference();
         match entry.key.and_then(|key| key.as_str().ok()) {
-            Some("groups") => {
-                result.groups.push('g');
-                let mut add = |group: &Zval| {
-                    group.str().is_some_and(|group| {
-                        result.groups.push('\0');
-                        result.groups.push_str(group);
-                        !group.contains('\0')
-                    })
-                };
-                match value.array() {
-                    Some(groups) => visit(groups, |group| add(group.value.dereference())),
-                    None => add(value),
-                }
-            }
+            Some("groups") => group_key(value, &mut result.groups),
             Some("skip_null_values") => {
                 result.skip_null = value.bool() == Some(true);
                 value.is_bool()
@@ -184,7 +200,30 @@ struct Run<'a> {
     scalars: [Option<bool>; 6],
 }
 
-impl Run<'_> {
+impl<'a> Run<'a> {
+    fn open(normalizer: &'a Zval, format: &Zval, context: &Zval, options: Options) -> Option<Self> {
+        if !is(normalizer, &[OBJECT]) {
+            return None;
+        }
+        let serializer = copy(inherited(normalizer, "serializer")?);
+        let accessor = copy(inherited(normalizer, "propertyAccessor")?);
+        (is(&serializer, &[SERIALIZER])
+            && is(
+                &accessor,
+                &[r"Symfony\Component\PropertyAccess\PropertyAccessor"],
+            ))
+        .then(|| Self {
+            normalizer,
+            serializer,
+            accessor,
+            format: copy(format),
+            context: copy(context),
+            options,
+            path: Vec::new(),
+            scalars: [None; 6],
+        })
+    }
+
     fn field(&self, name: &'static str) -> Option<&Zval> {
         inherited(self.normalizer, name)
     }
@@ -198,8 +237,7 @@ impl Run<'_> {
                 .is_some_and(|array| array.get(name).is_some());
             if !known {
                 let value = if name == "cache_key" {
-                    self.normalizer
-                        .try_call_method("getCacheKey", vec![&self.format, &context])?
+                    scoped(self.normalizer, "getCacheKey", vec![&self.format, &context])?
                 } else {
                     Zval::from(true)
                 };
@@ -243,9 +281,40 @@ impl Run<'_> {
             return Ok(copy(plan));
         }
         let plan = self.build(data, &name)?.unwrap_or_else(Zval::null);
+        self.store(&key, copy(&plan))?;
+        Ok(plan)
+    }
+
+    fn resolver(&self) -> Option<Zval> {
+        self.field("classDiscriminatorResolver")
+            .filter(|resolver| !resolver.is_null())
+            .map(copy)
+    }
+
+    // Whether only built-in services and default options are in use.
+    fn known(&self) -> PhpResult<bool> {
+        Ok(self
+            .field("defaultContext")
+            .and_then(Zval::array)
+            .is_some_and(default_options)
+            && self.field("nameConverter").is_some_and(converter)
+            && self.field("classMetadataFactory").is_some_and(factory)
+            && self.field("objectClassResolver").is_some_and(|closure| {
+                // SAFETY: The bridge only reads the closure's declaration.
+                unsafe { symfony_zend_closure_scope(closure, OBJECT.as_ptr().cast(), OBJECT.len()) }
+            })
+            && self.resolver().is_none_or(|resolver| {
+                is(
+                    &resolver,
+                    &[r"Symfony\Component\Serializer\Mapping\ClassDiscriminatorFromClassMetadata"],
+                )
+            }))
+    }
+
+    fn store(&self, key: &Zval, plan: Zval) -> PhpResult {
         let field = "normalizationPlans";
-        // SAFETY: The normalizer owns this writable declared slot. The
-        // insertion releases nothing, since no plan has this key.
+        // SAFETY: The normalizer owns this writable declared slot. Plans
+        // hold no objects, so that a replaced one runs no destructor.
         unsafe {
             let plans = symfony_zend_inherited_field(
                 self.normalizer.dereference(),
@@ -254,43 +323,28 @@ impl Run<'_> {
             )
             .cast_mut();
             if let Some(plans) = plans.as_mut() {
-                insert(plans, &key, copy(&plan))?;
+                insert(plans, key, plan)?;
             }
         }
-        Ok(plan)
+        Ok(())
     }
 
     fn build(&self, data: &Zval, name: &str) -> PhpResult<Option<Zval>> {
-        let supported = name != "stdClass"
-            && self
-                .field("defaultContext")
-                .and_then(Zval::array)
-                .is_some_and(default_options)
-            && self.field("nameConverter").is_some_and(converter)
-            && self.field("classMetadataFactory").is_some_and(factory)
-            && self.field("objectClassResolver").is_some_and(|closure| {
-                // SAFETY: The bridge only reads the closure's declaration.
-                unsafe { symfony_zend_closure_scope(closure, OBJECT.as_ptr().cast(), OBJECT.len()) }
-            });
-        let Some(resolver) = self.field("classDiscriminatorResolver").map(copy) else {
+        if name == "stdClass" || !self.known()? {
             return Ok(None);
-        };
-        if !supported
-            || !resolver.is_null()
-                && (!is(
-                    &resolver,
-                    &[r"Symfony\Component\Serializer\Mapping\ClassDiscriminatorFromClassMetadata"],
-                ) || !call(&resolver, c"getmappingformappedobject", [copy(data)])?.is_null())
+        }
+        if let Some(resolver) = self.resolver()
+            && !call(&resolver, c"getmappingformappedobject", [copy(data)])?.is_null()
         {
             return Ok(None);
         }
         let context = self.child_context()?;
-        let attributes = self
-            .normalizer
-            .try_call_method("getAttributes", vec![data, &self.format, &context])?;
-        let groups = self
-            .normalizer
-            .try_call_method("getGroups", vec![&context])?;
+        let attributes = scoped(
+            self.normalizer,
+            "getAttributes",
+            vec![data, &self.format, &context],
+        )?;
+        let groups = scoped(self.normalizer, "getGroups", vec![&context])?;
         let converter = self.field("nameConverter").map(copy).unwrap_or_default();
         let factory = self
             .field("classMetadataFactory")
@@ -358,7 +412,11 @@ impl Run<'_> {
 
     // Read the normalizer that getNormalizer() has selected for a type.
     fn selected(&self, name: &str) -> Option<Option<&Zval>> {
-        let cache = declared_field(&self.serializer, SERIALIZER, "normalizerCache")?.array()?;
+        self.selected_in("normalizerCache", name)
+    }
+
+    fn selected_in(&self, cache: &'static str, name: &str) -> Option<Option<&Zval>> {
+        let cache = declared_field(&self.serializer, SERIALIZER, cache)?.array()?;
         let format = self.format.str().unwrap_or_default();
         let selected = cache.get(format)?.dereference().array()?.get(name)?;
         let Some((key, supported)) = selected.dereference().array()?.iter().next() else {
@@ -441,11 +499,9 @@ impl Run<'_> {
                 [value, copy(&self.format), copy(&self.context)],
             );
         }
-        let same = match (normalizer.object(), self.normalizer.dereference().object()) {
-            (Some(left), Some(right)) => std::ptr::eq(left, right),
-            _ => false,
-        };
-        if same && let Some(result) = self.apply(&value)? {
+        if same(&normalizer, self.normalizer)
+            && let Some(result) = self.apply(&value)?
+        {
             return Ok(result);
         }
         self.php(value)
@@ -519,6 +575,13 @@ impl Run<'_> {
     }
 }
 
+fn same(left: &Zval, right: &Zval) -> bool {
+    match (left.dereference().object(), right.dereference().object()) {
+        (Some(left), Some(right)) => std::ptr::eq(left, right),
+        _ => false,
+    }
+}
+
 fn uninitialized() -> bool {
     ExecutorGlobals::get()
         .exception()
@@ -536,39 +599,19 @@ pub fn symfony_rust_normalize_object(
     format: &Zval,
     context: &Zval,
 ) -> PhpResult<Option<Zval>> {
-    if !is(normalizer, &[OBJECT]) {
-        return Ok(None);
-    }
-    let field = |name| inherited(normalizer, name).map(copy);
-    let (Some(serializer), Some(accessor)) = (field("serializer"), field("propertyAccessor"))
+    let Some(options) = context
+        .array()
+        .and_then(options)
+        .filter(|_| data.is_object())
     else {
         return Ok(None);
     };
-    let Some(options) = context.array().and_then(options) else {
-        return Ok(None);
-    };
-    if !data.is_object()
-        || !is(&serializer, &[SERIALIZER])
-        || !is(
-            &accessor,
-            &[r"Symfony\Component\PropertyAccess\PropertyAccessor"],
-        )
-    {
-        return Ok(None);
+    match Run::open(normalizer, format, context, options) {
+        Some(mut run) => run.apply(data),
+        None => Ok(None),
     }
-    Run {
-        normalizer,
-        serializer,
-        accessor,
-        format: copy(format),
-        context: copy(context),
-        options,
-        path: Vec::new(),
-        scalars: [None; 6],
-    }
-    .apply(data)
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module.function(wrap_function!(symfony_rust_normalize_object))
+    denormalize::register(module.function(wrap_function!(symfony_rust_normalize_object)))
 }

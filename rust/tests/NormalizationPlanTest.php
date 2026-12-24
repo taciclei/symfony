@@ -10,9 +10,11 @@
  */
 
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Serializer\Attribute\SerializedName;
 use Symfony\Component\Serializer\Exception\CircularReferenceException;
+use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\NameConverter\CamelCaseToSnakeCaseNameConverter;
@@ -86,6 +88,37 @@ final class NormalizationPlanTest extends TestCase
         self::assertStringEndsWith('-child-list', $spy->contexts[0]['cache_key']);
     }
 
+    public function testDenormalizationReadsNestedDataAndIgnoresUnknownKeys()
+    {
+        $serializer = self::serializer();
+        $row = ['item_id' => 4, 'list' => ['a', 'b'], 'at' => '2026-03-04', 'unknown' => 1];
+        for ($i = 0; $i < 3; ++$i) {
+            $item = $serializer->denormalize(['child' => $row, 'label' => 'new'] + $row, PlannedItem::class, 'json', ['groups' => ['r']]);
+            self::assertSame([4, 'new', ['a', 'b']], [$item->itemId, $item->getName(), $item->list]);
+            self::assertSame([4, 'x', '2026-03-04'], [$item->child->itemId, $item->child->getName(), $item->child->at->format('Y-m-d')]);
+            self::assertNull($item->child->child);
+        }
+    }
+
+    public function testDenormalizationReportsThePathOfAnInvalidValue()
+    {
+        $serializer = self::serializer();
+        foreach ([['child' => ['item_id' => 'x']], ['child' => ['at' => 'not a date']]] as $i => $data) {
+            try {
+                $serializer->denormalize($data, PlannedItem::class, 'json', ['groups' => ['r']]);
+                self::fail('The value must be rejected.');
+            } catch (NotNormalizableValueException $e) {
+                self::assertSame(['child.itemId', 'child.at'][$i], $e->getPath());
+            }
+        }
+    }
+
+    public function testAnExceptionFromASetterStopsTheObject()
+    {
+        $this->expectException(DomainException::class);
+        self::serializer()->denormalize(['label' => ''], PlannedItem::class, null, ['groups' => ['r']]);
+    }
+
     private static function item(): PlannedItem
     {
         $item = new PlannedItem();
@@ -99,7 +132,7 @@ final class NormalizationPlanTest extends TestCase
         $metadata = new ClassMetadataFactory(new AttributeLoader());
         $names = new MetadataAwareNameConverter($metadata, new CamelCaseToSnakeCaseNameConverter());
 
-        return new Serializer([...$first, new DateTimeNormalizer(), new ObjectNormalizer($metadata, $names)]);
+        return new Serializer([...$first, new DateTimeNormalizer(), new ObjectNormalizer($metadata, $names, null, new ReflectionExtractor())]);
     }
 }
 
@@ -122,5 +155,10 @@ final class PlannedItem
     public function getName(): string
     {
         return $this->name;
+    }
+
+    public function setName(string $name): void
+    {
+        $this->name = '' !== $name ? $name : throw new DomainException('Empty name.');
     }
 }

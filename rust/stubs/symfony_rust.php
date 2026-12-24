@@ -3456,3 +3456,7 @@ function symfony_rust_route_values(#[SensitiveParameter] mixed $values): bool
 function symfony_rust_normalize_object(object $normalizer, mixed $data, ?string $format, array $context): ?array
 {
 }
+
+function symfony_rust_denormalize_object(object $normalizer, mixed $data, string $class, ?string $format, array $context): ?object
+{
+}

@@ -54,6 +54,7 @@ use Symfony\Component\TypeInfo\TypeIdentifier;
 use Symfony\Component\TypeInfo\TypeResolver\ReflectionTypeResolver;
 use Symfony\Component\TypeInfo\TypeResolver\StringTypeResolver;
 
+use function symfony_rust_denormalize_object as denormalizeByPlan;
 use function symfony_rust_normalize_object as normalizeByPlan;
 
 /**
@@ -399,6 +400,10 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
     {
         if ($data instanceof $type) {
             return $data;
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $denormalized = denormalizeByPlan($this, $data, $type, $format, $context)) {
+            return $denormalized;
         }
 
         $context['_read_attributes'] = false;
