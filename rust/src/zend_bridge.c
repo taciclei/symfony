@@ -664,6 +664,11 @@ typedef struct {
     zend_class_entry *owner;
     uint32_t listeners, sorted, removed, optimized;
     bool native_dispatch;
+    /* The last subclass, with its virtual read and call hooks. */
+    zend_class_entry *derived;
+    zend_function *read, *call;
+    /* Lambda declarations owned by optimizeListeners(). */
+    zend_function *lazy, *convert;
     uint8_t next;
     symfony_propagation propagation[SF_PROPAGATION_SLOTS];
 } symfony_event_layout;
@@ -4924,6 +4929,38 @@ extern int symfony_event_present(const HashTable *registry, const zval *name, co
 
 static PHP_METHOD(DispatchMethods, dispatchNative);
 
+/* Lazy cache entries stay the closures declared by optimizeListeners().
+ * Match their shape, since OPcache may drop the unused PHP branch. */
+static ZEND_COLD void event_lambdas(symfony_event_layout *layout)
+{
+    const zend_function *optimize = zend_hash_str_find_ptr(&layout->owner->function_table, ZEND_STRL("optimizelisteners"));
+    if (!optimize || optimize->type != ZEND_USER_FUNCTION || optimize->common.scope != layout->owner) {
+        return;
+    }
+    zend_function *lazy = NULL, *convert = NULL;
+    for (uint32_t i = 0; i < optimize->op_array.num_dynamic_func_defs; ++i) {
+        zend_op_array *def = optimize->op_array.dynamic_func_defs[i];
+        if (!(def->fn_flags & ZEND_ACC_STATIC)) {
+            continue;
+        }
+        if (def->num_args == 1 && !def->static_variables && !def->num_dynamic_func_defs) {
+            convert = (zend_function *) def;
+        } else if (def->num_args == 2 && def->num_dynamic_func_defs == 1) {
+            zend_op_array *wrapper = def->dynamic_func_defs[0];
+            const HashTable *vars = wrapper->static_variables;
+            if ((wrapper->fn_flags & ZEND_ACC_STATIC) && (wrapper->fn_flags & ZEND_ACC_VARIADIC) && !wrapper->num_args
+                && vars && zend_hash_num_elements(vars) == 3 && zend_hash_str_exists(vars, ZEND_STRL("listener"))
+                && zend_hash_str_exists(vars, ZEND_STRL("closure")) && zend_hash_str_exists(vars, ZEND_STRL("toClosure"))) {
+                lazy = (zend_function *) wrapper;
+            }
+        }
+    }
+    if (lazy && convert) {
+        layout->lazy = lazy;
+        layout->convert = convert;
+    }
+}
+
 static ZEND_COLD bool event_layout(zend_class_entry *ce)
 {
     if (ce->type != ZEND_USER_CLASS || !zend_string_equals_literal(ce->name, "Symfony\\Component\\EventDispatcher\\EventDispatcher")) {
@@ -4950,6 +4987,7 @@ static ZEND_COLD bool event_layout(zend_class_entry *ce)
         && (dispatch->type == ZEND_USER_FUNCTION
             || (dispatch->type == ZEND_INTERNAL_FUNCTION
                 && dispatch->internal_function.handler == ZEND_MN(DispatchMethods_dispatchNative)));
+    event_lambdas(&layout);
     event_slots = layout;
     return true;
 }
@@ -5006,6 +5044,8 @@ static ZEND_COLD void event_scoped(INTERNAL_FUNCTION_PARAMETERS, zval *name, boo
     }
 }
 
+extern bool symfony_event_sort(zval *registry, zval *sorted, const zval *removed, const zval *name);
+
 static zend_always_inline void event_method(INTERNAL_FUNCTION_PARAMETERS, bool presence)
 {
     zval *name = NULL;
@@ -5023,8 +5063,10 @@ static zend_always_inline void event_method(INTERNAL_FUNCTION_PARAMETERS, bool p
         return;
     }
     zend_object *object = Z_OBJ_P(ZEND_THIS);
+    /* A subclass inherits these private slots at the same offsets. */
+    zend_class_entry *scope = execute_data->func->common.scope;
     if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
-        || (object->ce != event_slots.owner && !event_layout(object->ce)))) {
+        || (scope != event_slots.owner && !event_layout(scope)))) {
         goto scoped;
     }
     zval *registry = OBJ_PROP(object, event_slots.listeners);
@@ -5043,6 +5085,13 @@ static zend_always_inline void event_method(INTERNAL_FUNCTION_PARAMETERS, bool p
         zval empty;
         ZVAL_EMPTY_ARRAY(&empty);
         const zval *value = symfony_event_snapshot(Z_ARRVAL_P(registry), name, Z_ARRVAL_P(cache), &empty);
+        if (UNEXPECTED(!value)) {
+            zval *removed = OBJ_PROP(object, event_slots.removed);
+            ZVAL_DEREF(removed);
+            if (Z_TYPE_P(removed) == IS_ARRAY && symfony_event_sort(registry, cache, removed, name)) {
+                value = symfony_event_snapshot(Z_ARRVAL_P(registry), name, Z_ARRVAL_P(cache), &empty);
+            }
+        }
         if (EXPECTED(value)) {
             RETURN_COPY((zval *) value);
         }
@@ -5083,8 +5132,49 @@ typedef struct {
 extern bool symfony_event_run(const zval *listeners, symfony_listener_run *runs, uint32_t count,
     zval *arguments, zend_function *check, uint32_t offset);
 
+/* The scope of the call only matters for non-public or shadowed methods.
+ * Leave those, magic calls and lazy factories to PHP. */
+static zend_always_inline zend_function *event_method_target(const zval *listener)
+{
+    const HashTable *pair = Z_ARRVAL_P(listener);
+    if (!HT_IS_PACKED(pair) || pair->nNumUsed != 2 || pair->nNumOfElements != 2) {
+        return NULL;
+    }
+    const zval *target = &pair->arPacked[0], *name = &pair->arPacked[1];
+    ZVAL_DEREF(target);
+    ZVAL_DEREF(name);
+    if (Z_TYPE_P(target) != IS_OBJECT || Z_TYPE_P(name) != IS_STRING || Z_OBJCE_P(target) == zend_ce_closure
+        || Z_OBJ_HT_P(target)->get_method != zend_get_std_object_handlers()->get_method) {
+        return NULL;
+    }
+    zend_function *method = zend_hash_find_ptr_lc(&Z_OBJCE_P(target)->function_table, Z_STR_P(name));
+    if (!method || !(method->common.fn_flags & ZEND_ACC_PUBLIC)
+        || (method->common.fn_flags & (ZEND_ACC_CHANGED | ZEND_ACC_STATIC | ZEND_ACC_ABSTRACT))) {
+        return NULL;
+    }
+    return method;
+}
+
+#define SF_UNSUPPORTED_LISTENER \
+    (ZEND_ACC_CALL_VIA_TRAMPOLINE | ZEND_ACC_DEPRECATED | ZEND_ACC_GENERATOR | ZEND_ACC_NODISCARD)
+
 bool symfony_zend_event_callable(const zval *listener, symfony_listener_run *run)
 {
+    if (Z_TYPE_P(listener) == IS_ARRAY) {
+        zend_function *method = event_method_target(listener);
+        if (!method || method->type != ZEND_USER_FUNCTION || (method->common.fn_flags & SF_UNSUPPORTED_LISTENER)
+            || QUICK_ARG_SHOULD_BE_SENT_BY_REF(method, 1)
+            || QUICK_ARG_SHOULD_BE_SENT_BY_REF(method, 2)
+            || QUICK_ARG_SHOULD_BE_SENT_BY_REF(method, 3)) {
+            return false;
+        }
+        /* The pinned listener array owns the receiver during the call. */
+        const zval *target = &Z_ARRVAL_P(listener)->arPacked[0];
+        ZVAL_DEREF(target);
+        *run = (symfony_listener_run) {method, Z_OBJ_P(target),
+            ZEND_CALL_TOP_FUNCTION | ZEND_CALL_DYNAMIC | ZEND_CALL_HAS_THIS, 1};
+        return true;
+    }
     if (Z_TYPE_P(listener) != IS_OBJECT || Z_OBJCE_P(listener) != zend_ce_closure) {
         return false;
     }
@@ -5093,7 +5183,7 @@ bool symfony_zend_event_callable(const zval *listener, symfony_listener_run *run
     zend_function *handler;
     if (closure->handlers->get_closure(closure, &scope, &handler, &receiver, true) != SUCCESS
         || handler->type != ZEND_USER_FUNCTION || !(handler->common.fn_flags & ZEND_ACC_CLOSURE)
-        || (handler->common.fn_flags & (ZEND_ACC_CALL_VIA_TRAMPOLINE | ZEND_ACC_DEPRECATED | ZEND_ACC_GENERATOR))
+        || (handler->common.fn_flags & SF_UNSUPPORTED_LISTENER)
         || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 1)
         || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 2)
         || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 3)) {
@@ -5114,6 +5204,83 @@ bool symfony_zend_event_callable(const zval *listener, symfony_listener_run *run
     return true;
 }
 
+/* The first-class callable of a closure or a public method. Neither
+ * conversion runs PHP code. */
+bool symfony_zend_event_closure(const zval *listener, zval *result)
+{
+    if (Z_TYPE_P(listener) == IS_OBJECT && Z_OBJCE_P(listener) == zend_ce_closure) {
+        ZVAL_COPY(result, listener);
+        return true;
+    }
+    zend_function *method = Z_TYPE_P(listener) == IS_ARRAY ? event_method_target(listener) : NULL;
+    if (!method) {
+        return false;
+    }
+    zval *target = &Z_ARRVAL_P(listener)->arPacked[0];
+    ZVAL_DEREF(target);
+    zend_create_fake_closure(result, method, method->common.scope, Z_OBJCE_P(target), target);
+    return true;
+}
+
+/* WrappedListener and other invokable objects stay on the PHP path. */
+bool symfony_zend_event_direct(const zval *listener)
+{
+    return Z_TYPE_P(listener) == IS_OBJECT ? Z_OBJCE_P(listener) == zend_ce_closure
+        : Z_TYPE_P(listener) == IS_ARRAY && event_method_target(listener) != NULL;
+}
+
+/* Build the converter and the wrapper as optimizeListeners() does. */
+bool symfony_zend_event_converter(zval *result)
+{
+    if (!event_slots.lazy) {
+        return false;
+    }
+    zend_create_closure(result, event_slots.convert, event_slots.owner, event_slots.owner, NULL);
+    return true;
+}
+
+static zend_always_inline void bind_static(HashTable *vars, const char *name, size_t length, zval *value)
+{
+    zval *slot = zend_hash_str_find(vars, name, length);
+    zval_ptr_dtor(slot);
+    ZVAL_COPY(slot, value);
+}
+
+void symfony_zend_event_wrapper(zval *listener, zval *closure, zval *convert, zval *result)
+{
+    zend_create_closure(result, event_slots.lazy, event_slots.owner, event_slots.owner, NULL);
+    const zend_function *fn = zend_get_closure_method_def(Z_OBJ_P(result));
+    HashTable *vars = ZEND_MAP_PTR_GET(fn->op_array.static_variables_ptr);
+    bind_static(vars, ZEND_STRL("listener"), listener);
+    bind_static(vars, ZEND_STRL("closure"), closure);
+    bind_static(vars, ZEND_STRL("toClosure"), convert);
+}
+
+bool symfony_zend_event_wrapped(const symfony_listener_run *run)
+{
+    return event_slots.lazy && (run->flags & ZEND_CALL_CLOSURE)
+        && run->handler->op_array.opcodes == event_slots.lazy->op_array.opcodes;
+}
+
+/* Return owned references, since the first call replaces its own wrapper. */
+bool symfony_zend_event_unwrap(const symfony_listener_run *run, zval *listener, zval *closure, zval *convert)
+{
+    if (!symfony_zend_event_wrapped(run)) {
+        return false;
+    }
+    HashTable *vars = ZEND_MAP_PTR_GET(run->handler->op_array.static_variables_ptr);
+    zval *item = zend_hash_str_find(vars, ZEND_STRL("listener"));
+    zval *slot = zend_hash_str_find(vars, ZEND_STRL("closure"));
+    zval *callback = zend_hash_str_find(vars, ZEND_STRL("toClosure"));
+    if (!item || !slot || !callback || !Z_ISREF_P(item) || !Z_ISREF_P(slot) || Z_TYPE_P(callback) != IS_OBJECT) {
+        return false;
+    }
+    ZVAL_COPY(listener, item);
+    ZVAL_COPY(closure, slot);
+    ZVAL_COPY(convert, callback);
+    return true;
+}
+
 /* A fixed three-argument frame for a checked user closure. The VM owns
  * the argument copies and the additional closure reference until it leaves
  * the frame. The internal dispatcher is always the caller. */
@@ -5124,7 +5291,9 @@ bool symfony_zend_event_invoke(zval *arguments, const symfony_listener_run *run)
     }
     zend_function *handler = run->handler;
     zend_execute_data *call = zend_vm_stack_push_call_frame(run->flags, handler, 3, run->context);
-    GC_ADDREF(ZEND_CLOSURE_OBJECT(handler));
+    if (EXPECTED(run->flags & ZEND_CALL_CLOSURE)) {
+        GC_ADDREF(ZEND_CLOSURE_OBJECT(handler));
+    }
     ZVAL_COPY(ZEND_CALL_ARG(call, 1), &arguments[0]);
     ZVAL_COPY(ZEND_CALL_ARG(call, 2), &arguments[1]);
     ZVAL_COPY(ZEND_CALL_ARG(call, 3), &arguments[2]);
@@ -5248,28 +5417,9 @@ ZEND_END_ARG_INFO()
 /* Bound scratch space for a single dispatch, even if callbacks recurse. */
 enum { SF_LOCAL_LISTENERS = 32, SF_MAX_LISTENERS = 4096 };
 
-/* The native method and the preloaded trait share the same warm list.
- * Leave the cold sort and virtual dispatch in the original PHP frame. */
-static zend_always_inline bool event_cached(zval *receiver, zval *event, zval *name)
+/* Returns false only before the first callback. */
+static zend_always_inline bool event_run_list(zval *receiver, zval *event, zval *name, const zval *snapshot)
 {
-    zend_object *object = Z_OBJ_P(receiver);
-    if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
-        || (object->ce != event_slots.owner && !event_layout(object->ce)))) {
-        return false;
-    }
-    zval *registry = OBJ_PROP(object, event_slots.listeners);
-    zval *cache = OBJ_PROP(object, event_slots.optimized);
-    ZVAL_DEREF(registry);
-    ZVAL_DEREF(cache);
-    if (UNEXPECTED(Z_TYPE_P(registry) != IS_ARRAY || Z_TYPE_P(cache) != IS_ARRAY)) {
-        return false;
-    }
-    zval empty;
-    ZVAL_EMPTY_ARRAY(&empty);
-    const zval *snapshot = symfony_event_ready(Z_ARRVAL_P(registry), name, Z_ARRVAL_P(cache), &empty);
-    if (!snapshot) {
-        return false;
-    }
     HashTable *table = Z_ARRVAL_P(snapshot);
     if (!table->nNumOfElements) {
         return true;
@@ -5309,6 +5459,186 @@ static zend_always_inline bool event_cached(zval *receiver, zval *event, zval *n
     return called;
 }
 
+static ZEND_COLD bool event_derive(zend_class_entry *ce)
+{
+    zend_class_entry *owner = ce->parent;
+    while (owner && owner != event_slots.owner && !event_layout(owner)) {
+        owner = owner->parent;
+    }
+    if (!owner) {
+        return false;
+    }
+    zend_function *read = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("getlisteners"));
+    zend_function *call = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("calllisteners"));
+    if (!read || !call || read->common.scope != owner || (call->common.fn_flags & (ZEND_ACC_STATIC | ZEND_ACC_ABSTRACT))) {
+        return false;
+    }
+    event_slots.derived = ce;
+    event_slots.read = read;
+    event_slots.call = call;
+    return true;
+}
+
+static void event_call_method(zend_function *call, zend_object *object, zval *list, zval *event, zval *name)
+{
+    zval args[3], result;
+    ZVAL_COPY_VALUE(&args[0], list);
+    ZVAL_COPY_VALUE(&args[1], name);
+    ZVAL_COPY_VALUE(&args[2], event);
+    zend_call_known_instance_method(call, object, &result, 3, args);
+    zval_ptr_dtor(&result);
+}
+
+/* A subclass can replace callListeners(). An overridden getListeners()
+ * keeps the scoped path. Skip only the inherited implementations. */
+static bool event_derived(zval *receiver, zval *event, zval *name)
+{
+    zend_object *object = Z_OBJ_P(receiver);
+    if (UNEXPECTED(object->ce != event_slots.derived && !event_derive(object->ce))) {
+        return false;
+    }
+    if (UNEXPECTED(Z_TYPE_P(OBJ_PROP(object, event_slots.optimized)) != IS_UNDEF || object->ce->__isset)) {
+        return false;
+    }
+    /* User code may dispatch on another class and replace the layout. */
+    zend_function *read = event_slots.read, *call = event_slots.call;
+    bool inherited = call->common.scope == event_slots.owner;
+    zval list;
+    ZVAL_UNDEF(&list);
+    zval *registry = OBJ_PROP(object, event_slots.listeners);
+    zval *sorted = OBJ_PROP(object, event_slots.sorted);
+    ZVAL_DEREF(registry);
+    ZVAL_DEREF(sorted);
+    if (EXPECTED(Z_TYPE_P(registry) == IS_ARRAY && Z_TYPE_P(sorted) == IS_ARRAY)) {
+        zval empty;
+        ZVAL_EMPTY_ARRAY(&empty);
+        const zval *value = symfony_event_snapshot(Z_ARRVAL_P(registry), name, Z_ARRVAL_P(sorted), &empty);
+        if (value) {
+            ZVAL_COPY(&list, value);
+        }
+    }
+    if (Z_TYPE(list) == IS_UNDEF) {
+        zend_call_known_instance_method_with_1_params(read, object, &list, name);
+        if (UNEXPECTED(EG(exception))) {
+            zval_ptr_dtor(&list);
+            return true;
+        }
+        if (UNEXPECTED(Z_ISREF(list))) {
+            zend_unwrap_reference(&list);
+        }
+    }
+    if (zend_is_true(&list) && (!inherited || !event_run_list(receiver, event, name, &list))) {
+        event_call_method(call, object, &list, event, name);
+    }
+    zval_ptr_dtor(&list);
+    return true;
+}
+
+extern bool symfony_event_optimize(zval *registry, zval *cache, const zval *removed, const zval *name);
+
+/* The native method and the preloaded trait share the same warm list.
+ * Leave deferred removals and unusual listeners in the PHP frame. */
+static zend_always_inline bool event_cached(zval *receiver, zval *event, zval *name)
+{
+    zend_object *object = Z_OBJ_P(receiver);
+    if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal)) {
+        return false;
+    }
+    if (UNEXPECTED(object->ce != event_slots.owner && !event_layout(object->ce))) {
+        return event_derived(receiver, event, name);
+    }
+    zval *registry = OBJ_PROP(object, event_slots.listeners);
+    zval *cache = OBJ_PROP(object, event_slots.optimized);
+    ZVAL_DEREF(registry);
+    ZVAL_DEREF(cache);
+    if (UNEXPECTED(Z_TYPE_P(registry) != IS_ARRAY || Z_TYPE_P(cache) != IS_ARRAY)) {
+        return false;
+    }
+    zval empty;
+    ZVAL_EMPTY_ARRAY(&empty);
+    const zval *snapshot = symfony_event_ready(Z_ARRVAL_P(registry), name, Z_ARRVAL_P(cache), &empty);
+    if (UNEXPECTED(!snapshot)) {
+        zval *removed = OBJ_PROP(object, event_slots.removed);
+        ZVAL_DEREF(removed);
+        if (Z_TYPE_P(removed) != IS_ARRAY || !symfony_event_optimize(registry, cache, removed, name)) {
+            return false;
+        }
+        snapshot = symfony_event_ready(Z_ARRVAL_P(registry), name, Z_ARRVAL_P(cache), &empty);
+        zend_function *call = zend_hash_str_find_ptr(&object->ce->function_table, ZEND_STRL("calllisteners"));
+        if (!snapshot || !call || (call->common.fn_flags & (ZEND_ACC_STATIC | ZEND_ACC_ABSTRACT))) {
+            return false;
+        }
+        /* The first dispatch keeps the wrapper and callListeners() frames. */
+        zval list;
+        ZVAL_COPY(&list, snapshot);
+        event_call_method(call, object, &list, event, name);
+        zval_ptr_dtor(&list);
+        return true;
+    }
+    return event_run_list(receiver, event, name, snapshot);
+}
+
+extern bool symfony_event_add(zval *registry, zval *name, const zval *listener, zend_long priority);
+extern bool symfony_event_remove(zval *registry, zval *sorted, zval *optimized, zval *name, const zval *needle);
+
+static zif_handler add_listener_adapter, remove_listener_adapter;
+
+static ZEND_NAMED_FUNCTION(add_listener_direct)
+{
+    if (EXPECTED(ZEND_NUM_ARGS() == 4)) {
+        zval *registry = ZEND_CALL_ARG(execute_data, 1), *name = ZEND_CALL_ARG(execute_data, 2);
+        zval *listener = ZEND_CALL_ARG(execute_data, 3), *priority = ZEND_CALL_ARG(execute_data, 4);
+        ZVAL_DEREF(name);
+        ZVAL_DEREF(listener);
+        ZVAL_DEREF(priority);
+        if (EXPECTED(Z_ISREF_P(registry) && Z_TYPE_P(name) == IS_STRING && Z_TYPE_P(priority) == IS_LONG
+            && symfony_event_add(registry, name, listener, Z_LVAL_P(priority)))) {
+            return;
+        }
+        if (UNEXPECTED(EG(exception))) {
+            return;
+        }
+    }
+    add_listener_adapter(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
+/* The calling method owns the slots behind the adapter's references. A
+ * lazy listener or needle needs its factory and keeps the adapter. */
+static ZEND_NAMED_FUNCTION(remove_listener_direct)
+{
+    const zend_execute_data *caller = EX(prev_execute_data);
+    if (EXPECTED(ZEND_NUM_ARGS() == 4 && caller && caller->func && caller->func->common.scope
+        && Z_TYPE(caller->This) == IS_OBJECT && !zend_object_is_lazy(Z_OBJ(caller->This))
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal
+        && (caller->func->common.scope == event_slots.owner || event_layout(caller->func->common.scope)))) {
+        zend_object *object = Z_OBJ(caller->This);
+        zval *name = ZEND_CALL_ARG(execute_data, 2), *needle = ZEND_CALL_ARG(execute_data, 3);
+        ZVAL_DEREF(name);
+        ZVAL_DEREF(needle);
+        if (EXPECTED(Z_TYPE_P(name) == IS_STRING && instanceof_function(object->ce, event_slots.owner)
+            && symfony_event_remove(OBJ_PROP(object, event_slots.listeners), OBJ_PROP(object, event_slots.sorted),
+                OBJ_PROP(object, event_slots.optimized), name, needle))) {
+            return;
+        }
+        if (UNEXPECTED(EG(exception))) {
+            return;
+        }
+    }
+    remove_listener_adapter(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
+static void event_register_direct(void)
+{
+    zend_function *add = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_add_listener"));
+    zend_function *remove = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_remove_listener"));
+    if (add && remove) {
+        add_listener_adapter = add->internal_function.handler;
+        remove_listener_adapter = remove->internal_function.handler;
+        add->internal_function.handler = add_listener_direct;
+        remove->internal_function.handler = remove_listener_direct;
+    }
+}
+
 static PHP_METHOD(DispatchMethods, dispatchNative)
 {
     zval *event;
@@ -5345,7 +5675,14 @@ static PHP_FUNCTION(symfony_rust_dispatch_cached)
     }
     zval name;
     ZVAL_STR(&name, Z_TYPE_P(event_name) == IS_STRING ? Z_STR_P(event_name) : Z_OBJCE_P(event)->name);
-    bool called = event_cached(receiver, event, &name);
+    /* An exception trace copies the arguments. It must not keep a cloned
+     * dispatcher alive, since both can share an array during a sort. */
+    zval owned;
+    ZVAL_COPY(&owned, receiver);
+    zval_ptr_dtor(ZEND_CALL_ARG(execute_data, 1));
+    ZVAL_NULL(ZEND_CALL_ARG(execute_data, 1));
+    bool called = event_cached(&owned, event, &name);
+    zval_ptr_dtor(&owned);
     if (UNEXPECTED(EG(exception))) {
         RETURN_THROWS();
     }
@@ -21354,6 +21691,7 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *session_argument_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_session_argument"));
     zend_add_parameter_attribute(session_argument_fn, 0, attribute, 0);
     zend_add_parameter_attribute(session_argument_fn, 1, attribute, 0);
+    event_register_direct();
     zend_function *dispatch_cached_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_dispatch_cached"));
     for (uint32_t i = 0; i < 3; ++i) {
         zend_add_parameter_attribute(dispatch_cached_fn, i, attribute, 0);

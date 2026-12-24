@@ -61,7 +61,7 @@ The native support matrix remains PHP 8.5 on macOS ARM64 and the validated Linux
 
 For a named read on the exact dispatcher, Zend checks the declaring class and private property offsets once per request. Rust borrows the live priority groups, sorted entries or pending removal map. It returns an empty result for a missing group, a copy-on-write snapshot on a cache hit, or a request for scoped handling. No listener or array is retained across calls. The same key lookup handles numeric strings in ParameterBag.
 
-A cold sort, pending removal during a presence check, a null name, a lazy object or a subclass takes the scoped path. PHP keeps virtual calls and existing Rust operations handle callbacks and sorting. The two public methods reflect as internal when the native trait is active. The PHP trait supplies the same signatures without the extension, on older builds, with OPcache preload or after dynamic loading.
+A sort that must run a factory, a pending removal, a null name or a lazy object takes the scoped path. A subclass uses the same reads, since it inherits the private slots at the same offsets. PHP keeps virtual calls and existing Rust operations handle callbacks and sorting. The two public methods reflect as internal when the native trait is active. The PHP trait supplies the same signatures without the extension, on older builds, with OPcache preload or after dynamic loading.
 
 Run the comparison from the repository root with the locked test runtime and a release extension.
 
@@ -95,7 +95,7 @@ The [JIT probe](integration/event-lookup.php) checks 4,096 iterations with and w
 
 ## Cached dispatch
 
-The public `dispatch()` method stays in PHP. Its private trait method enters Rust for the exact dispatcher and selects the current optimized list or an empty result. A cache miss with registered listeners still builds the optimized list through the scoped path. The original methods also handle subclasses, lazy dispatchers, observers, by-reference parameters, wrapped listeners and non-packed lists. A PHP trait keeps the same adapter usable without the extension, with an earlier release, during preload and with dynamic loading.
+The public `dispatch()` method stays in PHP. Its private trait method enters Rust for the exact dispatcher and selects the current optimized list or an empty result. A cache miss builds the optimized list natively when every listener is a closure, a public method or a lazy factory. [Subclasses and lazy listeners](#subclasses-and-lazy-listeners) have their own rules. The original methods handle lazy dispatchers, observers, by-reference parameters, wrapped listeners and non-packed lists. A PHP trait keeps the same adapter usable without the extension, with an earlier release, during preload and with dynamic loading.
 
 Zend keeps the packed array alive through each callback. A listener can remove entries, recursively dispatch, change propagation, suspend or throw without replacing the outer snapshot. Rust releases its borrow of the list before calling any PHP code. Each traversal has its own storage.
 
@@ -108,6 +108,34 @@ The [reuse cases](tests/KernelEventReuseTest.php) cycle through two or three cla
 The [cache probe](integration/dispatch-cache.php) checks weak arguments, exceptions and stopped events. During development a public internal method caused the tracing JIT to repeat a dispatch after an exception in a caller loop. The [replay check](integration/dispatch-replay.php) failed at iteration 38 on that prototype. Retaining the PHP frame passed 4,096 iterations. Suppressing propagation stops in a private build failed two [boundary cases](tests/DispatchCacheTest.php).
 
 A separate local comparison matched pinned PHP, the PHP adapter and the previous and current extension on 16,384 scenarios per configuration. It covered CLI with and without OPcache, tracing JIT, dynamic loading and 64 requests in a reused FPM worker with and without preload. The cases varied names, event and dispatcher classes, listener counts up to 40, removals, propagation and exceptions. Cycles were collected every 128 iterations.
+
+## Subclasses and lazy listeners
+
+A subclass keeps its virtual `callListeners()`. The [Zend bridge](src/zend_bridge.c) calls an override as a normal method and only skips the inherited implementation. An overridden `getListeners()` still takes the scoped path. The bridge runs closures and public methods from the sorted list directly. Any other listener in the list sends the whole list to `callListeners()` before the first callback.
+
+A lazy listener leaves a PHP reference in the optimized cache, even after its first call. [Rust](src/dispatch/lazy.rs) reads that reference again when the dispatch reaches it, since an earlier callback may have replaced it. Until its first call the cache holds the same wrapper closure that `optimizeListeners()` declares. Rust builds this first list and hands it to `callListeners()`, so the first dispatch keeps its frames. A later dispatch can still meet a wrapper after a stopped event. Rust then runs the factory at the same point without entering the wrapper.
+
+The native entry points release the dispatcher from their own arguments. An exception trace copies arguments and used to keep a clone alive. That clone could share a priority list with its original when a factory had cloned the dispatcher during a sort.
+
+`addListener()` and `removeListener()` update the live arrays [directly](src/dispatch/direct.rs). A removal that involves a lazy listener keeps the previous path. Each match leaves its priority group before the group is removed, because an active sort can hold the group by reference.
+
+Local medians in nanoseconds per call on macOS arm64 with PHP 8.5.6 and CLI OPcache. The rows with a new dispatcher include its construction and registration.
+
+| Operation | Original Symfony | Previous extension | Extension |
+| --- | ---: | ---: | ---: |
+| Warm lazy listener | 138 | 702 | 118 |
+| Five warm lazy listeners | 284 | 1,146 | 283 |
+| Subclass, one listener | 189 | 703 | 134 |
+| Subclass overriding `getListeners()` | 222 | 747 | 641 |
+| Subclass overriding `callListeners()` | 190 | 717 | 178 |
+| New dispatcher, first closure | 569 | 1,839 | 936 |
+| New dispatcher, first lazy listener | 896 | 2,652 | 1,743 |
+| New dispatcher, first `getListeners()` | 678 | 1,107 | 772 |
+| `addListener()` then `removeListener()` | 289 | 706 | 432 |
+
+Registration, removal, first calls and an overridden `getListeners()` remain slower than the original. Most of that cost is in the PHP adapters, which pass references and closures.
+
+A comparison against the original component agreed on 54,000 random scenarios, including the private arrays after each operation. It covered ten dispatcher classes, reentrant factories, removal during a sort, exceptions, clones and stopped events.
 
 ## Compiled listeners
 
