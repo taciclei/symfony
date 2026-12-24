@@ -129,7 +129,10 @@ function symfony_rust_compiled_service(array $properties, mixed $locator, mixed 
 {
 }
 
-function symfony_rust_compiled_call(array $properties, mixed $name, int $index, mixed $service, mixed $to_closure, array $arguments): void
+/**
+ * Runs a resolved wrapper, or the first dispatch of an event when it receives a dispatcher, an event and its name.
+ */
+function symfony_rust_compiled_call(array|object $properties, mixed $name, mixed $index, mixed $service = null, mixed $to_closure = null, array $arguments = []): ?bool
 {
 }
 

@@ -14,6 +14,8 @@ namespace Symfony\Component\EventDispatcher;
 use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\StoppableEventInterface;
 
+use function symfony_rust_compiled_call as dispatchFirst;
+
 /**
  * Dispatches events to listeners a container described at compile time.
  *
@@ -48,7 +50,15 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
             return $this->dispatcher->dispatch($event, $eventName);
         }
 
-        if (!$listeners = $this->optimized[$eventName] ?? $this->optimize($eventName)) {
+        if (null === $listeners = $this->optimized[$eventName] ?? null) {
+            if (\defined('SYMFONY_RUST_ABI_1') && dispatchFirst($this, $event, $eventName)) {
+                return $event;
+            }
+
+            $listeners = $this->optimize($eventName);
+        }
+
+        if (!$listeners) {
             return $event;
         }
 

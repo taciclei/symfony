@@ -359,16 +359,19 @@ pub(crate) fn method_arguments(
     )
 }
 
+pub(crate) fn temporary_reference(value: &Zval) -> Zval {
+    let mut value = copy(value);
+    let mut reference = Zval::null();
+    // SAFETY: Both slots are local and receive counted references.
+    unsafe { symfony_zend_reference(&mut value, &mut reference) };
+    reference
+}
+
 pub(crate) fn call_variadic(callable: &Zval, arguments: &ZendHashTable) -> PhpResult {
     let values: Vec<_> = arguments
         .iter()
-        .map(|(_, value)| {
-            let mut value = copy(value);
-            let mut reference = Zval::null();
-            // SAFETY: Argument unpacking passes references to local copies of the wrapper's variadic arguments. The owned zvals live until the call returns.
-            unsafe { symfony_zend_reference(&mut value, &mut reference) };
-            reference
-        })
+        // Argument unpacking passes references to copies of the arguments.
+        .map(|(_, value)| temporary_reference(value))
         .collect();
     callable.try_call(
         values

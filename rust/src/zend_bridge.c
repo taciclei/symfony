@@ -5815,6 +5815,101 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(dispatch_cached_args, 0, 3, _IS_BOOL, 0)
     ZEND_ARG_TYPE_INFO(0, eventName, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
+typedef struct {
+    zval *services, *optimized, *dispatcher, *locator;
+} symfony_compiled_slots;
+extern bool symfony_compiled_first(const symfony_compiled_slots *slots, const zval *map, zval *arguments,
+    zend_function *check, uint32_t offset);
+
+/* Build the wrappers as PHP does and return the current list. */
+bool symfony_zend_compiled_wrappers(const zval *receiver, zval *name, zval *result)
+{
+    zend_object *object = Z_OBJ_P(receiver);
+    zend_function *method = zend_hash_str_find_ptr(&object->ce->function_table, ZEND_STRL("optimize"));
+    if (!method) {
+        return false;
+    }
+    zend_call_known_instance_method_with_1_params(method, object, result, name);
+    return !EG(exception) && Z_TYPE_P(result) == IS_ARRAY;
+}
+
+/* Fetch a service in the same native frame as the wrappers of PHP. */
+bool symfony_zend_compiled_fetch(zval *locator, zval *id, zval *result)
+{
+    zend_function *fetch = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("symfony_rust_compiled_service"));
+    if (!fetch) {
+        return false;
+    }
+    zval arguments[3];
+    ZVAL_EMPTY_ARRAY(&arguments[0]);
+    ZVAL_COPY_VALUE(&arguments[1], locator);
+    ZVAL_COPY_VALUE(&arguments[2], id);
+    zend_call_known_function(fetch, NULL, NULL, result, 3, arguments, NULL);
+    return true;
+}
+
+static bool compiled_first(zval *receiver, zval *event, zval *name)
+{
+    zend_object *object = Z_OBJ_P(receiver);
+    zend_class_entry *ce = object->ce;
+    if (UNEXPECTED(ce->type != ZEND_USER_CLASS || zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
+        || !zend_string_equals_literal(ce->name, "Symfony\\Component\\EventDispatcher\\CompiledEventDispatcher"))) {
+        return false;
+    }
+    static const char *const names[] = {"services", "optimized", "dispatcher", "locator", "listeners"};
+    zval *slots[5];
+    for (size_t i = 0; i < 5; ++i) {
+        const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, names[i], strlen(names[i]));
+        if (!info || info->hooks || (info->flags & ZEND_ACC_STATIC) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+            return false;
+        }
+        slots[i] = OBJ_PROP(object, info->offset);
+    }
+    const symfony_propagation *propagation = event_propagation(Z_OBJCE_P(event));
+    if (UNEXPECTED(!propagation)) {
+        return false;
+    }
+    zval arguments[3];
+    ZVAL_COPY_VALUE(&arguments[0], event);
+    ZVAL_COPY_VALUE(&arguments[1], name);
+    ZVAL_COPY_VALUE(&arguments[2], receiver);
+    const symfony_compiled_slots state = {slots[0], slots[1], slots[2], slots[3]};
+    return symfony_compiled_first(&state, slots[4], arguments, propagation->check, propagation->stopped);
+}
+
+static zif_handler compiled_call_adapter;
+
+/* Three arguments select the first dispatch of an event. A wrapper built
+ * by PHP passes six and keeps the adapter. */
+static ZEND_NAMED_FUNCTION(compiled_call_direct)
+{
+    if (ZEND_NUM_ARGS() != 3) {
+        compiled_call_adapter(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+        return;
+    }
+    zval *receiver, *event, *name;
+    ZEND_PARSE_PARAMETERS_START(3, 3)
+        Z_PARAM_OBJECT(receiver)
+        Z_PARAM_OBJECT(event)
+        Z_PARAM_ZVAL(name)
+    ZEND_PARSE_PARAMETERS_END();
+    ZVAL_DEREF(name);
+    if (Z_TYPE_P(name) != IS_STRING) {
+        RETURN_FALSE;
+    }
+    /* As above, a trace must not keep the dispatcher alive. */
+    zval owned;
+    ZVAL_COPY(&owned, receiver);
+    zval_ptr_dtor(ZEND_CALL_ARG(execute_data, 1));
+    ZVAL_NULL(ZEND_CALL_ARG(execute_data, 1));
+    bool called = compiled_first(&owned, event, name);
+    zval_ptr_dtor(&owned);
+    if (UNEXPECTED(EG(exception))) {
+        RETURN_THROWS();
+    }
+    RETURN_BOOL(called);
+}
+
 extern const zval *symfony_event_argument(const HashTable *arguments, const zval *key);
 
 static ZEND_COLD bool event_argument_layout(zend_class_entry *ce)
@@ -22160,6 +22255,14 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *dispatch_cached_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_dispatch_cached"));
     for (uint32_t i = 0; i < 3; ++i) {
         zend_add_parameter_attribute(dispatch_cached_fn, i, attribute, 0);
+    }
+    zend_function *compiled_call_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_compiled_call"));
+    if (compiled_call_fn) {
+        compiled_call_adapter = compiled_call_fn->internal_function.handler;
+        compiled_call_fn->internal_function.handler = compiled_call_direct;
+        for (uint32_t i = 0; i < 3; ++i) {
+            zend_add_parameter_attribute(compiled_call_fn, i, attribute, 0);
+        }
     }
     zend_function *kernel_event_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_kernel_event_required"));
     zend_add_parameter_attribute(kernel_event_fn, 0, attribute, 0);
