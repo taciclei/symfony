@@ -1,7 +1,7 @@
 //! ContainerBuilder captures a locator's arguments by value. Each row
 //! still invokes the builder on demand, even for literal arguments.
 use super::{
-    locator_map::{Key, insert, map_value, new_map, unknown},
+    locator_map::{Key, insert, map_value, new_map, unknown, zend_hash_real_init_packed},
     lookup::locator_reference,
 };
 use crate::values::{Entry, visit};
@@ -11,7 +11,6 @@ use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 unsafe extern "C" {
     #[link_name = "_zend_new_array_0"]
     fn small_array() -> *mut ZendHashTable;
-    fn zend_hash_real_init_packed(map: *mut ZendHashTable);
     #[link_name = "_zend_handle_numeric_str_ex"]
     fn numeric_index(bytes: *const u8, len: usize, index: *mut u64) -> bool;
 }

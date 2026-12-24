@@ -845,7 +845,6 @@ typedef struct {
     uint32_t aliases, services, files, methods, factories, maker, loading, privates;
 } symfony_container_fields;
 ZEND_TLS symfony_container_fields container_slots;
-ZEND_TLS bool container_cycle_ready;
 
 
 ZEND_TLS uint8_t parameter_patterns_ready;
@@ -990,7 +989,6 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     status_class = NULL;
     exception_status_class = NULL;
     container_slots.owner = NULL;
-    container_cycle_ready = false;
     parameter_patterns_ready = 0;
     parameter_replace_ready = 0;
     config_key_sites = 0;
@@ -8105,49 +8103,6 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(tagged_reset_args, 0, 3, MAY_BE_ARRAY | 
 ZEND_END_ARG_INFO()
 
 BAG_READER_3(symfony_rust_tagged_reset, tagged_reset);
-
-extern bool symfony_service_cycle_supported(void);
-
-/* Copy keys in insertion order, skipping holes. A numeric identifier is
- * still a string on its final occurrence, just like PHP's [$id]. */
-ZEND_COLD void symfony_zend_container_cycle(zval *result, HashTable *loading, zend_string *id)
-{
-    /* Let PHP resolve both unqualified functions at their original call
-     * sites before skipping them. Later declarations must not change
-     * those bindings, including when a hooked map takes the PHP path. */
-    if (UNEXPECTED(!container_cycle_ready)) {
-        container_cycle_ready = zend_hash_str_exists(EG(class_table),
-            ZEND_STRL("symfony\\component\\dependencyinjection\\exception\\servicecircularreferenceexception"))
-            && symfony_service_cycle_supported();
-        return;
-    }
-
-    zend_ulong index;
-    zend_string *name;
-    array_init_size(result, zend_hash_num_elements(loading) + 1);
-    zend_hash_real_init_packed(Z_ARRVAL_P(result));
-    ZEND_HASH_FILL_PACKED(Z_ARRVAL_P(result)) {
-        ZEND_HASH_FOREACH_KEY(loading, index, name) {
-            if (name) {
-                ZEND_HASH_FILL_SET_STR_COPY(name);
-            } else {
-                ZEND_HASH_FILL_SET_LONG((zend_long) index);
-            }
-            ZEND_HASH_FILL_NEXT();
-        } ZEND_HASH_FOREACH_END();
-        ZEND_HASH_FILL_SET_STR_COPY(id);
-        ZEND_HASH_FILL_NEXT();
-    } ZEND_HASH_FILL_END();
-}
-
-/* Only Zend separates shared arrays and normalizes numeric string keys. */
-void symfony_zend_container_mark_loading(zval *loading, zend_string *id)
-{
-    SEPARATE_ARRAY(loading);
-    zval active;
-    ZVAL_TRUE(&active);
-    zend_symtable_add_new(Z_ARRVAL_P(loading), id, &active);
-}
 
 enum { EXPORT_DEFINITION, EXPORT_REFERENCE, EXPORT_ALIAS, EXPORT_ARGUMENT };
 
@@ -18594,15 +18549,6 @@ static PHP_FUNCTION(symfony_rust_parameter_failed)
 _Static_assert(ZEND_ACC_READONLY == (1 << 7), "The Rust service locator checks writable slots.");
 extern void symfony_factory_begin(zval *result, zend_execute_data *frame);
 extern void symfony_factory_types(zval *result, zend_execute_data *frame);
-
-/* Zend separates shared arrays and normalizes numeric string keys. */
-void symfony_zend_factory_mark(zval *loading, const zval *id)
-{
-    SEPARATE_ARRAY(loading);
-    zval guard;
-    ZVAL_COPY(&guard, id);
-    zend_symtable_add_new(Z_ARRVAL_P(loading), Z_STR_P(id), &guard);
-}
 
 ZEND_BEGIN_ARG_WITH_RETURN_OBJ_TYPE_MASK_EX(factory_begin_args, 0, 0, Closure, MAY_BE_ARRAY | MAY_BE_NULL)
 ZEND_END_ARG_INFO()

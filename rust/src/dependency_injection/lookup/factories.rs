@@ -5,11 +5,16 @@ use std::ptr::{self, NonNull};
 use ext_php_rs::ffi::{ZEND_USER_FUNCTION, zend_class_entry, zend_execute_data, zend_function};
 use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 
-use super::{Bindings, bindings, callback::closure, stable_method, store, table};
+use super::{
+    Bindings, bindings,
+    callback::closure,
+    loading::{self, Guard},
+    stable_method, store, table,
+};
 use crate::dependency_injection::{
     entry,
     factory::{self, Selection},
-    locator_map::{Key, insert},
+    locator_map::{Key, insert, map_value, new_map},
     slot,
 };
 use crate::values::{builtin_function, private_array_offset, visit};
@@ -99,7 +104,6 @@ unsafe fn inspect(frame: &zend_execute_data, object: &ZendObject, types: bool) -
 }
 
 unsafe extern "C" {
-    fn symfony_zend_factory_mark(loading: *mut Zval, id: *const Zval);
     fn symfony_zend_compare(left: *const Zval, right: *const Zval) -> i32;
 }
 
@@ -119,6 +123,7 @@ unsafe fn cycle(loading: &ZendHashTable, id: &Zval) -> Option<Zval> {
         };
         return None;
     }
+    let size = loading.nNumOfElements.checked_add(1)?;
     let mut path = None;
     let complete = visit(loading, |item| {
         if !item.value.is_string() {
@@ -129,8 +134,7 @@ unsafe fn cycle(loading: &ZendHashTable, id: &Zval) -> Option<Zval> {
         if path.is_none() && unsafe { symfony_zend_compare(item.value, id) } != 0 {
             return true;
         }
-        let output =
-            path.get_or_insert_with(|| ZendHashTable::with_capacity(loading.nNumOfElements + 1));
+        let output = path.get_or_insert_with(|| new_map(size));
         // array_slice preserves string keys and renumbers integer keys.
         insert(
             output,
@@ -142,9 +146,7 @@ unsafe fn cycle(loading: &ZendHashTable, id: &Zval) -> Option<Zval> {
     if !complete || !insert(&mut path, Key::Append, id.shallow_clone()) {
         return None;
     }
-    let mut value = Zval::new();
-    value.set_hashtable(path);
-    Some(value)
+    Some(map_value(path))
 }
 
 enum Action {
@@ -215,8 +217,7 @@ unsafe extern "C" fn symfony_factory_begin(result: *mut Zval, frame: *mut zend_e
             match select(&*frame, &*id) {
                 Some(Action::Cycle(path)) => return result.write(path),
                 Some(Action::Guard { factory, loading }) => {
-                    result.write(factory);
-                    return symfony_zend_factory_mark(loading, id);
+                    return result.write(loading::mark(loading, &*id, Guard::Factory, factory));
                 }
                 None => {}
             }
