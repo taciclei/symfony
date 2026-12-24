@@ -10299,6 +10299,105 @@ static zend_always_inline void config_tracking(zval *out, zval *serialized)
 }
 SINGLE_READER(symfony_rust_config_tracking, config_tracking);
 
+extern bool symfony_directory_builtins(void);
+extern bool symfony_directory_times(zval *out, const zend_string *root, const zval *pattern, const zend_long *since);
+extern bool symfony_directory_files(zval *out, const zend_string *root, const zval *pattern, size_t skip, const HashTable *excluded);
+
+/* 1 for a match, 0 without one, -1 when PHP must compile the pattern. */
+int symfony_zend_cached_match(const zval *pattern, const char *data, size_t length)
+{
+    zval subject, result;
+    ZVAL_STRINGL(&subject, data, length);
+    int matched = match_cached(pattern, &subject, &result, NULL) && !EG(exception)
+        ? Z_TYPE(result) == IS_LONG && Z_LVAL(result) > 0 : -1;
+    zval_ptr_dtor_str(&subject);
+    return matched;
+}
+
+bool symfony_zend_isset_path(const HashTable *table, const char *data, size_t length)
+{
+    const zval *value = zend_hash_str_find(table, data, length);
+    if (value) {
+        ZVAL_DEREF(value);
+    }
+    return value && Z_TYPE_P(value) != IS_NULL;
+}
+
+void symfony_zend_add_path(zval *out, const char *data, size_t length, const zend_long *time)
+{
+    zval value;
+    if (time) {
+        ZVAL_LONG(&value, *time);
+        zend_hash_str_update(Z_ARRVAL_P(out), data, length, &value);
+    } else {
+        ZVAL_STRINGL(&value, data, length);
+        zend_hash_next_index_insert_new(Z_ARRVAL_P(out), &value);
+    }
+}
+
+/* PHP keeps other stream wrappers, restricted paths and observed calls. */
+static bool directory_access(const zval *root, const zval *pattern)
+{
+    return Z_TYPE_P(root) == IS_STRING && (Z_TYPE_P(pattern) == IS_STRING || Z_TYPE_P(pattern) == IS_NULL)
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex
+        && !(PG(open_basedir) && *PG(open_basedir))
+        && php_stream_get_url_stream_wrappers_hash() == php_stream_get_url_stream_wrappers_hash_global()
+        && symfony_directory_builtins();
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(directory_times_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, directory, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, pattern, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, since, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void directory_times(zval *out, zval *root, zval *pattern, zval *since)
+{
+    ZVAL_NULL(out);
+    ZVAL_DEREF(root);
+    ZVAL_DEREF(pattern);
+    ZVAL_DEREF(since);
+    if (!directory_access(root, pattern) || (Z_TYPE_P(since) != IS_LONG && Z_TYPE_P(since) != IS_NULL)) {
+        return;
+    }
+    zval found;
+    array_init(&found);
+    if (symfony_directory_times(&found, Z_STR_P(root), pattern, Z_TYPE_P(since) == IS_LONG ? &Z_LVAL_P(since) : NULL)) {
+        ZVAL_COPY_VALUE(out, &found);
+    } else {
+        zval_ptr_dtor(&found);
+    }
+}
+BAG_READER_3(symfony_rust_directory_times, directory_times);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(directory_files_args, 0, 4, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, directory, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, pattern, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, skip, IS_LONG, 0)
+    ZEND_ARG_TYPE_INFO(0, excluded, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_directory_files)
+{
+    zval *root, *pattern, *excluded, found;
+    zend_long skip;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(root)
+        Z_PARAM_ZVAL(pattern)
+        Z_PARAM_LONG(skip)
+        Z_PARAM_ARRAY(excluded)
+    ZEND_PARSE_PARAMETERS_END();
+    if (skip < 0 || !directory_access(root, pattern)) {
+        RETURN_NULL();
+    }
+    array_init(&found);
+    if (symfony_directory_files(&found, Z_STR_P(root), pattern, (size_t) skip, Z_ARRVAL_P(excluded))) {
+        RETURN_COPY_VALUE(&found);
+    }
+    zval_ptr_dtor(&found);
+    RETURN_NULL();
+}
+
 extern void symfony_composer_candidates(zval *out, const HashTable *classes);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(composer_candidates_args, 0, 1, IS_ARRAY, 1)
@@ -21121,6 +21220,10 @@ int symfony_zend_http_startup(int type, int module_number)
             composer_candidates_args, 0, composer_candidates_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_tracking", zif_symfony_rust_config_tracking,
             config_tracking_args, 0, config_tracking_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_directory_times", zif_symfony_rust_directory_times,
+            directory_times_args, 0, directory_times_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_directory_files", zif_symfony_rust_directory_files,
+            directory_files_args, 0, NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_values", zif_symfony_rust_config_values,
             config_values_args, 0, config_values_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_prototype", zif_symfony_rust_config_prototype,

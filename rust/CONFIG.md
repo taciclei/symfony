@@ -72,6 +72,28 @@ The standalone converter matched 1,798 PHP results. A separate comparison covere
 
 All 783 unchanged Config cases passed. Changing the tracking prefix in an isolated build caused two original Config tests and two new tests to fail in each preload mode.
 
+## Directory and glob resources
+
+[DirectoryResource](../src/Symfony/Component/Config/Resource/DirectoryResource.php) and [GlobResource](../src/Symfony/Component/Config/Resource/GlobResource.php) walk whole directory trees to tell if a cache is fresh. The [Rust walks](src/config/directory.rs) read entries in the same order and create no PHP object per file.
+
+- A directory check stops at the first entry newer than the cache. It returns only the entries modified in the same second, which PHP then hashes. It checks links without following them.
+- A glob hash lists the visible files that match, following links. Iterating over the resource stays in PHP, which returns a file object for each path.
+
+PHP walks the tree itself when a directory cannot be read, a path exceeds 1,000 bytes, `open_basedir` or a custom stream wrapper applies, or the pattern is not compiled yet.
+
+The [added tests](tests/ConfigDirectoriesTest.php) run on both backends. A local comparison of 12,000 checks on 3,000 random trees, with broken links, loops, hidden files and unreadable directories, found no difference.
+
+The table gives the best of nine passes over the HttpKernel sources in each of two alternating runs, on macOS arm64 with PHP 8.5.6. System calls account for most of the remaining time.
+
+| Operation | PHP, ms | Rust, ms |
+| --- | ---: | ---: |
+| Directory check | 2.30 | 1.80 to 1.87 |
+| Directory check with a pattern | 2.36 | 1.84 to 1.93 |
+| New directory resource | 2.35 | 1.85 to 1.86 |
+| Glob hash | 3.02 | 1.93 to 1.94 |
+| Glob hash with a pattern | 3.13 to 3.21 | 2.10 to 2.11 |
+| New serialized glob | 5.09 to 5.40 | 3.98 to 3.99 |
+
 ## Value normalization and prototypes
 
 [ArrayNode](../src/Symfony/Component/Config/Definition/ArrayNode.php) applies XML remapping before handing the fields to [Rust](src/config.rs). Each known field uses its own type rules and ordered [equivalences](src/config/normalization.rs). For example, two rules can change null to false and then false to the string `off`. An unknown key can be retained in its original position, dropped, or sent back to PHP for a diagnostic with spelling suggestions.
