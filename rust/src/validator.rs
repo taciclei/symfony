@@ -1,9 +1,10 @@
 //! Prove in one call that a whole object is valid. Every other case, including
 //! each violation, is left to PHP before anything runs.
+use crate::registry::copy;
 use crate::values::{Layout, builtin_function, lookup_string, packed, slot, visit};
 use ext_php_rs::ffi::{
-    ZEND_ACC_PRIVATE, ZEND_ACC_STATIC, std_object_handlers, zend_hash_find, zend_property_info,
-    zend_read_static_property,
+    ZEND_ACC_PRIVATE, ZEND_ACC_STATIC, std_object_handlers, zend_hash_find, zend_hash_str_find,
+    zend_property_info, zend_read_static_property,
 };
 use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
@@ -21,8 +22,14 @@ const METADATA: &[u8] = br"Symfony\Component\Validator\Mapping\Factory\LazyLoadi
 const SHARED: &[u8] = br"Symfony\Component\Validator\Mapping\Factory\SharedMetadataFactory";
 const VALIDATORS: &[u8] = br"Symfony\Component\Validator\ConstraintValidatorFactory";
 const SERVICES: &[u8] = br"Symfony\Component\Validator\ContainerConstraintValidatorFactory";
+const INITIALIZER: &[u8] = br"Symfony\Bridge\Doctrine\Validator\DoctrineInitializer";
 const CLASS: &[u8] = br"Symfony\Component\Validator\Mapping\ClassMetadata";
 const PROPERTY: &[u8] = br"Symfony\Component\Validator\Mapping\PropertyMetadata";
+
+const PROXIES: [&str; 2] = [
+    r"doctrine\persistence\proxy",
+    r"proxymanager\proxy\ghostobjectinterface",
+];
 
 // The values of TraversalStrategy and CascadingStrategy.
 const IMPLICIT: i64 = 1;
@@ -215,6 +222,12 @@ struct Proof<'a> {
     matched: bool,
     objects: u32,
     seen: Seen,
+    /// The visited objects in their order, if PHP has to initialize them.
+    visited: Option<Vec<Zval>>,
+    /// The objects that PHP has initialized and that remain to be visited.
+    initialized: Option<&'a [Zval]>,
+    /// The interfaces of objects that load without being lazy for the engine.
+    proxies: [Option<&'a ClassEntry>; 2],
 }
 
 impl Proof<'_> {
@@ -223,6 +236,25 @@ impl Proof<'_> {
         self.objects = self.objects.checked_sub(1)?;
         if !self.seen.insert(object) {
             return Some(());
+        }
+        if let Some(visited) = &mut self.visited {
+            if self
+                .proxies
+                .iter()
+                .flatten()
+                .any(|proxy| object.instance_of(proxy))
+            {
+                return None;
+            }
+            visited.push(copy(value));
+        }
+        // An initializer can attach another object, which PHP then initializes.
+        if let Some(initialized) = &mut self.initialized {
+            let (next, rest) = initialized.split_first()?;
+            if !std::ptr::eq(next.object()?, object) {
+                return None;
+            }
+            *initialized = rest;
         }
         // SAFETY: The value is a live object, which keeps its class.
         let (lazy, class) = unsafe { (symfony_zend_is_lazy(value), object.ce.as_ref()?) };
@@ -393,7 +425,39 @@ fn loaded_metadata(factory: &Zval) -> Option<&ZendHashTable> {
         .array()
 }
 
-fn prove(validator: &Zval, value: &Zval) -> Option<()> {
+/// Find a class by its lowercase name without loading it.
+fn loaded_class<'a>(name: &str) -> Option<&'a ClassEntry> {
+    let globals = ExecutorGlobals::get();
+    let classes = globals.class_table()?;
+    // SAFETY: This table only contains classes, which outlive the proof
+    // because no PHP code runs.
+    unsafe {
+        zend_hash_str_find(classes, name.as_ptr().cast(), name.len())
+            .as_ref()?
+            .value
+            .ptr
+            .cast::<ClassEntry>()
+            .as_ref()
+    }
+}
+
+/// Whether PHP has to call the initializers. Only the one of Doctrine is known
+/// to do nothing when it is called again for the same object.
+fn has_initializers(initializers: &Zval) -> Option<bool> {
+    let initializers = initializers.array()?;
+    visit(initializers, |entry| {
+        let initializer = entry.value.dereference();
+        initializer.object().is_some_and(|object| {
+            // SAFETY: A live object keeps its class, and a class its name.
+            unsafe { object.ce.as_ref().and_then(|class| class.name.as_ref()) }
+                .is_some_and(|name| name.as_bytes() == INITIALIZER)
+        })
+    })
+    .then_some(!initializers.is_empty())
+}
+
+/// Return the objects that PHP has to initialize before a second proof.
+fn prove(validator: &Zval, value: &Zval, initialized: &Zval) -> Option<Option<Vec<Zval>>> {
     let value = value.dereference();
     let [contexts, metadata, validators, initializers] = VALIDATOR_LAYOUT.with(|cache| {
         Layout::read(
@@ -410,10 +474,15 @@ fn prove(validator: &Zval, value: &Zval) -> Option<()> {
     })?;
     let [translator] =
         CONTEXTS_LAYOUT.with(|cache| Layout::read(cache, contexts, CONTEXTS, ["translator"]))?;
-    if !translator.is_object() || !initializers.array()?.is_empty() {
+    if !translator.is_object() {
         return None;
     }
-    let (matched, functions) = CONSTRAINTS.with_borrow_mut(|known| {
+    let initialized = match initialized.array() {
+        Some(objects) => Some(packed(objects)?),
+        None => None,
+    };
+    let initialize = has_initializers(initializers)? && initialized.is_none();
+    let (matched, functions, visited) = CONSTRAINTS.with_borrow_mut(|known| {
         let mut proof = Proof {
             metadata: loaded_metadata(metadata)?,
             validators: created_validators(validators)?,
@@ -423,12 +492,22 @@ fn prove(validator: &Zval, value: &Zval) -> Option<()> {
             matched: false,
             objects: OBJECTS,
             seen: Seen::new(),
+            visited: initialize.then(Vec::new),
+            initialized,
+            proxies: if initialize {
+                PROXIES.map(loaded_class)
+            } else {
+                [None; 2]
+            },
         };
         match value.array() {
             Some(values) => proof.objects_in(values, 0)?,
             None => proof.object(value, 0)?,
         }
-        Some((proof.matched, proof.functions))
+        if proof.initialized.is_some_and(|rest| !rest.is_empty()) {
+            return None;
+        }
+        Some((proof.matched, proof.functions, proof.visited))
     })?;
     if functions & !standard_functions() != 0 {
         return None;
@@ -440,16 +519,34 @@ fn prove(validator: &Zval, value: &Zval) -> Option<()> {
         STARTED.set(started | functions);
         return None;
     }
+    if initialize {
+        return Some(visited);
+    }
     // SAFETY: This only reads the limits of PCRE and clears its last error.
     if matched && !unsafe { symfony_zend_pcre_success() } {
         return None;
     }
-    Some(())
+    Some(None)
 }
 
 #[php_function]
-pub fn symfony_rust_validates(validator: &Zval, value: &Zval) -> bool {
-    prove(validator, value).is_some()
+pub fn symfony_rust_validates(validator: &Zval, value: &Zval, initialized: &Zval) -> Zval {
+    let mut result = Zval::new();
+    match prove(validator, value, initialized) {
+        None => result.set_bool(false),
+        Some(None) => result.set_bool(true),
+        Some(Some(objects)) => {
+            let mut table = ZendHashTable::new();
+            for object in objects {
+                if table.push(object).is_err() {
+                    result.set_bool(false);
+                    return result;
+                }
+            }
+            result.set_hashtable(table);
+        }
+    }
+    result
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {

@@ -12,10 +12,16 @@
 - Every violation and every exception.
 - Explicit constraints and groups, group sequences, constraints on a class or a getter, custom constraints, callbacks, normalizers and composite constraints such as `All`.
 - Validators that an application replaces or extends, and lazy, traversable or partly initialized objects.
-- **Every validation of an application with an object initializer. DoctrineBundle registers one, so such an application gains nothing yet.**
+- Every validation of an application with its own object initializer. The one of DoctrineBundle is [supported](#doctrine).
 - The first validation of each class in a request. With PHP-FPM, a request that validates one object therefore gains nothing. A worker keeps this state between requests.
 
 One notice can be missing. PHP repeats the deprecation of an encoding such as `HTML-ENTITIES` when a UTF-8 text was checked in between, and Rust does not call mbstring for that check.
+
+## Doctrine
+
+DoctrineBundle registers an [initializer](../src/Symfony/Bridge/Doctrine/Validator/DoctrineInitializer.php) that loads a lazy entity before its validation. Rust first lists the objects of a valid value. PHP calls the initializer for each of them, in the usual order, and Rust then checks the value again. If the initializer made it invalid or attached another object, the original code runs and calls the initializer a second time, which does nothing for an object that Doctrine has already loaded. PHP also keeps native lazy objects and the generated proxies of older versions. If an initializer empties a text that a `Regex` constraint has just accepted, `preg_last_error()` can be reset although the original code would keep it. Doctrine does not change an object that is already loaded.
+
+With DoctrineBundle in the API below, creating an order takes 187.1 µs with the original Symfony, 104.6 µs with the extension before and 73.5 µs now (median of 6 alternating runs).
 
 ## Performance
 
@@ -29,4 +35,4 @@ Whole requests of a small JSON API with FrameworkBundle and SecurityBundle, in o
 
 The responses are identical. The validation of the order itself took 22.4 µs before and takes 0.8 µs now.
 
-A comparison of about 270,000 random validations with the original source found the same violations, exceptions, warnings and state. The [tests](tests/ValidObjectTest.php) run on both backends.
+A comparison of about 270,000 random validations with the original source found the same violations, exceptions, warnings and state. So did about 216,000 more with the initializer of Doctrine and a test registry. The [tests](tests/ValidObjectTest.php) run on both backends.
