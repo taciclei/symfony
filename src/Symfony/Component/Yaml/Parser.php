@@ -112,7 +112,7 @@ class Parser
         }
 
         // null leaves errors and less common documents to the parser below
-        if (\defined('SYMFONY_RUST_ABI_1') && !($flags & Yaml::PARSE_OBJECT_FOR_MAP) && null !== $data = symfony_rust_yaml_document($value, $this->getState()->maxNestingLevel)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && !($flags & Yaml::PARSE_OBJECT_FOR_MAP) && null !== $data = symfony_rust_yaml_document($value, $this->getState()->maxNestingLevel, (bool) ($flags & Yaml::PARSE_CUSTOM_TAGS))) {
             return $data;
         }
 

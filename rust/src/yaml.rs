@@ -2,8 +2,10 @@
 //! documents and for each error, so the original parser keeps its messages.
 
 use ext_php_rs::boxed::ZBox;
+use ext_php_rs::convert::IntoZval;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ArrayKey, ZendHashTable, ZendLong, ZendStr, Zval};
+use ext_php_rs::types::{ArrayKey, ZendHashTable, ZendLong, ZendObject, ZendStr, Zval};
+use ext_php_rs::zend::ClassEntry;
 
 /// The depth that recursion allows here, whatever limit PHP receives.
 const MAX_DEPTH: usize = 256;
@@ -26,6 +28,8 @@ struct Document<'a> {
     lines: std::str::Split<'a, char>,
     next: Option<Line<'a>>,
     limit: usize,
+    /// The caller accepts custom tags.
+    tags: bool,
 }
 
 /// A plain or quoted scalar and the text that follows it.
@@ -106,16 +110,19 @@ fn number(text: &str) -> Option<Zval> {
         value.set_double(text.parse::<f64>().ok()?);
         return Some(value);
     }
-    // Dates, exponents, other bases, separators and special floats.
-    let special = |b: u8| {
-        b.is_ascii_hexdigit()
-            || matches!(b, b'+' | b'-' | b'.' | b'_' | b':' | b' ' | b'x' | b'X')
-            || matches!(
-                b,
-                b'o' | b'O' | b't' | b'T' | b'z' | b'Z' | b'i' | b'I' | b'n' | b'N'
-            )
+    // Exponents and separators, dates, other bases, then special floats.
+    let all = |more: &[u8]| {
+        text.bytes()
+            .all(|b| b.is_ascii_digit() || more.contains(&b))
     };
-    (!text.bytes().all(special)).then(|| string(text.as_bytes()))
+    let digits = text.trim_start_matches(['+', '-']);
+    let special = all(b"+-._eE")
+        || all(b"+-.: tTzZ")
+        || digits.starts_with(['0'])
+            && matches!(digits.as_bytes().get(1), Some(b'x' | b'X' | b'o' | b'O'))
+        || digits.eq_ignore_ascii_case(".inf")
+        || digits.eq_ignore_ascii_case(".nan");
+    (!special).then(|| string(text.as_bytes()))
 }
 
 /// Reports the characters that give a plain scalar another meaning.
@@ -223,7 +230,25 @@ fn plain_key(text: &str) -> Option<Key<'_>> {
     }
 }
 
-fn flow(text: &str, depth: usize) -> Option<Read<'_>> {
+/// Splits a custom tag from its value. PHP handles the built-in tags.
+fn tag(text: &str) -> Option<(&str, &str)> {
+    let end = text.find(' ').unwrap_or(text.len());
+    let name = text[..end].strip_prefix('!')?;
+    let valid = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b':' | b'-');
+    (!name.is_empty() && name.bytes().all(valid) && name != "str" && !name.starts_with("php/"))
+        .then(|| (name, text[end..].trim_start_matches(' ')))
+}
+
+fn tagged(name: &str, value: Zval) -> Option<Zval> {
+    let class = ClassEntry::try_find("Symfony\\Component\\Yaml\\Tag\\TaggedValue")?;
+    let object = ZendObject::new(class);
+    object
+        .try_call_method("__construct", vec![&name, &value])
+        .ok()?;
+    object.into_zval(false).ok()
+}
+
+fn flow(text: &str, depth: usize, tags: bool) -> Option<Read<'_>> {
     if depth == 0 {
         return None;
     }
@@ -241,8 +266,15 @@ fn flow(text: &str, depth: usize) -> Option<Read<'_>> {
             entry = Some((text, quoted));
             rest = after.trim_start_matches(' ');
         }
+        let label = if rest.starts_with('!') {
+            let (label, after) = tag(rest).filter(|_| tags)?;
+            rest = after;
+            Some(label)
+        } else {
+            None
+        };
         let (value, after) = match rest.as_bytes().first()? {
-            b'[' | b'{' => flow(rest, depth - 1)?,
+            b'[' | b'{' => flow(rest, depth - 1, tags)?,
             b'"' | b'\'' => {
                 let (text, rest) = quoted(rest)?;
                 (string(text.as_bytes()), rest)
@@ -253,14 +285,25 @@ fn flow(text: &str, depth: usize) -> Option<Read<'_>> {
                 if !starts_plain(text)
                     || text.ends_with(':')
                     || text.contains(": ")
-                    || text
-                        .bytes()
-                        .any(|b| reserved(b) && !matches!(b, b':' | b'%' | b'@' | b'?'))
+                    || text.contains(['"', '\'', '[', ']', '{', '}'])
+                    || [" #", " !", " &", " *"]
+                        .iter()
+                        .any(|mark| text.contains(mark))
                 {
                     return None;
                 }
-                (evaluate(text)?, &rest[end..])
+                // PHP keeps the text of a plain scalar after a tag here.
+                let value = if label.is_some() {
+                    string(text.as_bytes())
+                } else {
+                    evaluate(text)?
+                };
+                (value, &rest[end..])
             }
+        };
+        let value = match label {
+            Some(label) => tagged(label, value)?,
+            None => value,
         };
         match &entry {
             Some((text, quoted)) => {
@@ -283,11 +326,12 @@ fn flow(text: &str, depth: usize) -> Option<Read<'_>> {
 }
 
 impl<'a> Document<'a> {
-    fn new(text: &'a str, limit: usize) -> Option<Self> {
+    fn new(text: &'a str, limit: usize, tags: bool) -> Option<Self> {
         let mut document = Self {
             lines: text.split('\n'),
             next: None,
             limit,
+            tags,
         };
         document.advance()?;
         Some(document)
@@ -328,6 +372,15 @@ impl<'a> Document<'a> {
         let line = self.next?;
         if item(line.text) {
             self.sequence(line.indent, depth)
+        } else if line.text.starts_with(['[', '{']) {
+            // A flow collection must be alone in its block.
+            self.advance()?;
+            if line.indent > 0 {
+                self.single(line.indent - 1)?;
+            } else if self.next.is_some() {
+                return None;
+            }
+            self.value(line.text, line.indent, depth, false)
         } else {
             self.advance()?;
             self.mapping(line.indent, line.text, depth)
@@ -357,7 +410,7 @@ impl<'a> Document<'a> {
                 if starts_plain(text) && (text.contains(": ") || text.ends_with(':')) {
                     return None;
                 }
-                self.value(text, indent, depth)?
+                self.value(text, indent, depth, false)?
             };
             values.push(value).ok()?;
         }
@@ -381,7 +434,7 @@ impl<'a> Document<'a> {
             let value = if value.is_empty() || value.starts_with('#') {
                 self.nested(indent, depth)?
             } else {
-                self.value(value, indent, depth)?
+                self.value(value, indent, depth, true)?
             };
             let key = if quoted {
                 key(&label)?
@@ -416,10 +469,28 @@ impl<'a> Document<'a> {
         }
     }
 
-    fn value(&self, text: &str, indent: usize, depth: usize) -> Option<Zval> {
+    fn value(&mut self, text: &str, indent: usize, depth: usize, entry: bool) -> Option<Zval> {
+        if !text.starts_with('!') {
+            return self.scalar(text, indent, depth);
+        }
+        let (label, rest) = tag(text).filter(|_| self.tags)?;
+        let value = if !rest.is_empty() && !rest.starts_with('#') {
+            // PHP reads this item of a sequence as a nested block.
+            self.scalar(rest, indent, depth + usize::from(!entry))?
+        } else if self.next.is_some_and(|next| {
+            next.indent > indent || (entry && next.indent == indent && item(next.text))
+        }) {
+            self.nested(indent, depth)?
+        } else {
+            string(b"")
+        };
+        tagged(label, value)
+    }
+
+    fn scalar(&self, text: &str, indent: usize, depth: usize) -> Option<Zval> {
         self.single(indent)?;
         let (value, rest) = match text.as_bytes().first()? {
-            b'[' | b'{' => flow(text, self.limit.checked_sub(depth + 1)?)?,
+            b'[' | b'{' => flow(text, self.limit.checked_sub(depth + 1)?, self.tags)?,
             b'"' | b'\'' => {
                 let (text, rest) = quoted(text)?;
                 (string(text.as_bytes()), rest)
@@ -439,7 +510,7 @@ impl<'a> Document<'a> {
 }
 
 #[php_function]
-pub fn symfony_rust_yaml_document(yaml: &Zval, limit: ZendLong) -> Option<Zval> {
+pub fn symfony_rust_yaml_document(yaml: &Zval, limit: ZendLong, tags: bool) -> Option<Zval> {
     let text = yaml.zend_str()?.as_bytes();
     // PHP treats tabs, line endings and control characters in several ways.
     if text.iter().any(|byte| *byte < b' ' && *byte != b'\n') {
@@ -450,7 +521,7 @@ pub fn symfony_rust_yaml_document(yaml: &Zval, limit: ZendLong) -> Option<Zval> 
         return None;
     }
     let limit = usize::try_from(limit).ok()?.min(MAX_DEPTH);
-    let mut document = Document::new(text, limit)?;
+    let mut document = Document::new(text.strip_prefix("---\n").unwrap_or(text), limit, tags)?;
     if document.next?.indent != 0 {
         return None;
     }

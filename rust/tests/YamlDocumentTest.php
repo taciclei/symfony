@@ -60,8 +60,34 @@ final class YamlDocumentTest extends TestCase
         yield 'text on two lines' => ["a: b\n  c\nd: |\n  e\n  f\n", ['a' => 'b c', 'd' => "e\nf\n"]];
         yield 'alias and merge' => ["a: &x {b: 1}\nc: {<<: *x, d: 2}", ['a' => ['b' => 1], 'c' => ['b' => 1, 'd' => 2]]];
         yield 'line endings and marker' => ["---\r\na: b\r\n", ['a' => 'b']];
+        yield 'patterns and hashes' => ['a: [.*, ^/x$, a*b, 0beec7b5]', ['a' => ['.*', '^/x$', 'a*b', '0beec7b5']]];
+        yield 'collection on the next line' => ["a:\n    ['b']\nc:\n    { d: 1 }", ['a' => ['b'], 'c' => ['d' => 1]]];
+        yield 'start marker' => ["---\na: b", ['a' => 'b']];
         yield 'byte order mark' => ["\u{FEFF}a: b", ['a' => 'b']];
         yield 'escapes' => ['a: "\x41\n\\\\ \""', ['a' => "A\n\\ \""]];
+    }
+
+    #[DataProvider('tags')]
+    public function testCreatesTaggedValues(string $yaml, mixed $expected)
+    {
+        self::assertEquals(['a' => $expected], Yaml::parse($yaml, Yaml::PARSE_CUSTOM_TAGS));
+        self::assertSame(serialize(['a' => $expected]), serialize(Yaml::parse($yaml, Yaml::PARSE_CUSTOM_TAGS)));
+
+        $this->expectException(ParseException::class);
+        $this->expectExceptionMessage('Tags support is not enabled.');
+        Yaml::parse($yaml);
+    }
+
+    public static function tags(): iterable
+    {
+        yield 'scalar' => ['a: !b 1 # comment', new TaggedValue('b', 1)];
+        yield 'scalar in a sequence' => ["a:\n  - !b 1", [new TaggedValue('b', 1)]];
+        yield 'scalar in brackets stays a string' => ['a: [!b 1, !c "d"]', [new TaggedValue('b', '1'), new TaggedValue('c', 'd')]];
+        yield 'collection' => ['a: [!tagged_iterator { tag: b, index_by: ~ }]', [new TaggedValue('tagged_iterator', ['tag' => 'b', 'index_by' => null])]];
+        yield 'block' => ["a: !service\n  class: B\n", new TaggedValue('service', ['class' => 'B'])];
+        yield 'block in a sequence' => ["a:\n  - !service\n    class: B\n", [new TaggedValue('service', ['class' => 'B'])]];
+        yield 'sequence with the indentation of its key' => ["a: !b\n- c", new TaggedValue('b', ['c'])];
+        yield 'no value' => ['a: !abstract', new TaggedValue('abstract', '')];
     }
 
     public function testKeepsOptions()
@@ -86,6 +112,7 @@ final class YamlDocumentTest extends TestCase
 
     public static function errors(): iterable
     {
+        yield 'built-in tag' => ['a: !!map {}', 'The built-in tag "!!map" is not implemented'];
         yield 'duplicate key' => ["a: 1\na: 2", 'Duplicate key "a" detected at line 2 (near "a: 2").'];
         yield 'duplicate integer key' => ["1: a\n'1': b", 'Duplicate key "1" detected'];
         yield 'colon' => ['a: b: c', 'A colon cannot be used in an unquoted mapping value at line 1 (near "a: b: c").'];
