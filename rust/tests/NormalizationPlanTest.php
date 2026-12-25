@@ -14,6 +14,7 @@ use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Serializer\Attribute\SerializedName;
 use Symfony\Component\Serializer\Exception\CircularReferenceException;
+use Symfony\Component\Serializer\Exception\MissingConstructorArgumentsException;
 use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
@@ -119,6 +120,31 @@ final class NormalizationPlanTest extends TestCase
         self::serializer()->denormalize(['label' => ''], PlannedItem::class, null, ['groups' => ['r']]);
     }
 
+    public function testDenormalizationPassesConstructorArguments()
+    {
+        $serializer = self::serializer();
+        $context = ['groups' => ['r']];
+        for ($i = 0; $i < 3; ++$i) {
+            $order = $serializer->denormalize(['order_id' => 5, 'parent' => ['order_id' => 6, 'note' => 'n']], PlannedOrder::class, 'json', $context);
+            self::assertSame([5, null, ['new']], [$order->orderId, $order->note, $order->tags]);
+            self::assertSame([6, 'n'], [$order->parent->orderId, $order->parent->note]);
+        }
+    }
+
+    public function testDenormalizationReportsMissingConstructorArguments()
+    {
+        $serializer = self::serializer();
+        foreach ([PlannedOrder::class => 'orderId', PlannedUntyped::class => 'value'] as $class => $argument) {
+            try {
+                $serializer->denormalize([], $class);
+                self::fail('The argument must be required.');
+            } catch (MissingConstructorArgumentsException $e) {
+                self::assertSame([$argument], $e->getMissingConstructorArguments());
+            }
+        }
+        self::assertNull($serializer->denormalize(['value' => null], PlannedUntyped::class)->value);
+    }
+
     private static function item(): PlannedItem
     {
         $item = new PlannedItem();
@@ -160,5 +186,30 @@ final class PlannedItem
     public function setName(string $name): void
     {
         $this->name = '' !== $name ? $name : throw new DomainException('Empty name.');
+    }
+}
+
+final class PlannedOrder
+{
+    public function __construct(
+        #[Groups(['r'])]
+        public readonly int $orderId,
+        #[Groups(['r'])]
+        public readonly ?string $note,
+        #[Groups(['r'])]
+        public readonly ?self $parent = null,
+        #[Groups(['r'])]
+        public readonly array $tags = ['new'],
+    ) {
+    }
+}
+
+final class PlannedUntyped
+{
+    public $value;
+
+    public function __construct($value)
+    {
+        $this->value = $value;
     }
 }
