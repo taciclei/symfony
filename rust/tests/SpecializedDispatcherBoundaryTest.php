@@ -35,7 +35,7 @@ final class SpecializedDispatcherBoundaryTest extends TestCase
         };
         self::assertSame($inner, (new ImmutableEventDispatcher($inner))->dispatch(new Event()));
         self::assertSame([[null, 2]], $inner->calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_immutable_call', $inner->frames, true));
+        self::assertNotContains('symfony_rust_immutable_call', $inner->frames);
     }
 
     public function testImmutableMutationNeverReachesTheWrappedDispatcher()
@@ -47,7 +47,7 @@ final class SpecializedDispatcherBoundaryTest extends TestCase
             self::fail('Immutable dispatchers must reject mutations.');
         } catch (BadMethodCallException $error) {
             self::assertSame('Unmodifiable event dispatchers must not be modified.', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_immutable_call', array_column($error->getTrace(), 'function'), true));
+            self::assertNotContains('symfony_rust_immutable_call', array_column($error->getTrace(), 'function'));
         }
         self::assertFalse($inner->hasListeners());
     }

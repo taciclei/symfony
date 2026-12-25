@@ -60,7 +60,7 @@ final class SubscriberBoundaryTest extends TestCase
         $dispatcher->removeSubscriber($subscriber);
 
         self::assertCount(2, BoundarySubscriber::$frames);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_add_subscriber', BoundarySubscriber::$frames[0], true));
+        self::assertNotContains('symfony_rust_add_subscriber', BoundarySubscriber::$frames[0]);
         self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_remove_subscriber', BoundarySubscriber::$frames[1], true));
     }
 
