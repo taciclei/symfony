@@ -52,6 +52,15 @@ class Ssi extends AbstractSurrogate
 
         // we don't use a proper XML parser here as we can have SSI tags in a plain text response
         $content = $response->getContent();
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $body = symfony_rust_surrogate_body($content, self::generateBodyEvalBoundary(), false)) {
+            $response->setContent($body);
+            $response->headers->set('X-Body-Eval', 'SSI');
+            $this->removeFromControl($response);
+
+            return $response;
+        }
+
         $boundary = self::generateBodyEvalBoundary();
         $chunks = preg_split('#<!--\#include\s+(.*?)\s*-->#', $content, -1, \PREG_SPLIT_DELIM_CAPTURE);
 

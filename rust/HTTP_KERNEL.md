@@ -577,3 +577,19 @@ A fresh page of 4 KB served by `HttpCache` took these minimum times on an Apple 
 | 12 variants, oldest | 77.1 | 102.6 | 67.9 |
 
 Reading the two files takes about 60% of the first line. A native read was tested and discarded: it saved about 1 µs for small files and was slower than PHP from 400 KB.
+
+## ESI and SSI tags
+
+[Esi](../src/Symfony/Component/HttpKernel/HttpCache/Esi.php) and [Ssi](../src/Symfony/Component/HttpKernel/HttpCache/Ssi.php) pass the page to [Rust](src/http_kernel/surrogate.rs), which replaces the tags in one pass and one copy. The original code runs several regular expressions and joins the parts.
+
+Rust returns the page to the original code when a tag is not complete, has no address, contains a line break after its first value or a byte outside ASCII, or when a removed block could join the parts of another tag. PHP then also throws the exceptions. As in the original code, a `/>` in a value ends the tag.
+
+The [added tests](tests/SurrogateTagsTest.php) run on both backends. A local comparison of 1,600,000 random pages with the original classes found no difference; Rust decided 76% of the 3,200,000 results.
+
+`process()` took these minimum times on an Apple silicon machine, in microseconds. They include the creation of the response, which takes 1.6 µs in PHP and 1.1 µs with the extension. "Before" is the extension without this change.
+
+| Page | PHP | Before | Now |
+| --- | ---: | ---: | ---: |
+| 17 KB, one ESI tag and two removals | 7.0 | 5.9 | 3.3 |
+| 6 KB, no ESI tag | 3.3 | 2.5 | 2.1 |
+| 11 KB, one SSI tag | 4.0 | 3.1 | 2.6 |

@@ -122,6 +122,7 @@ pub fn symfony_rust_leading_resolvers(resolvers: &Zval, parameters: &Zval) -> Ph
 }
 
 pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
+    let module = super::surrogate::register(module);
     module.function(wrap_function!(symfony_rust_leading_resolvers))
 }
 

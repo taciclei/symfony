@@ -68,6 +68,15 @@ class Esi extends AbstractSurrogate
 
         // we don't use a proper XML parser here as we can have ESI tags in a plain text response
         $content = $response->getContent();
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $body = symfony_rust_surrogate_body($content, self::generateBodyEvalBoundary(), true)) {
+            $response->setContent($body);
+            $response->headers->set('X-Body-Eval', 'ESI');
+            $this->removeFromControl($response);
+
+            return $response;
+        }
+
         $content = preg_replace('#<esi\:remove>.*?</esi\:remove>#s', '', $content);
         $content = preg_replace('#<esi\:comment[^>]+>#s', '', $content);
 
