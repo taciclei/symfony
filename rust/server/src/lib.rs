@@ -3,6 +3,7 @@
 //! behind a web server such as Caddy, which handles TLS and static files.
 
 mod cache;
+mod connections;
 mod multipart;
 mod pool;
 mod routes;
@@ -32,6 +33,7 @@ use multipart::Form;
 use pool::{Config, Frame, Lease, Pool};
 use routes::{Outcome, Routes};
 
+pub use connections::Connections;
 pub use hyper;
 pub use hyper::body::Bytes as Payload;
 pub use routes::Call;
@@ -723,6 +725,17 @@ impl Server {
         A: Future<Output = Option<Response<Bytes>>> + Send + 'static,
     {
         self.routes.add(method, path, handler);
+        self
+    }
+
+    /// Run this before each route added after it. Return the request to go on,
+    /// Err(Some(response)) to answer, or Err(None) to let PHP handle it.
+    pub fn check<F, A>(mut self, check: F) -> Self
+    where
+        F: Fn(Call) -> A + Send + Sync + 'static,
+        A: Future<Output = Result<Call, Option<Response<Bytes>>>> + Send + 'static,
+    {
+        self.routes.check(check);
         self
     }
 

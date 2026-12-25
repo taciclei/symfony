@@ -887,8 +887,8 @@ These are working estimates from the earlier revision. Reassess them after valid
 This optional track belongs to the [application server](server/README.md#routes-in-rust). It lets an application answer a few busy public routes without PHP, while Symfony keeps every other route. It does not count as component coverage.
 
 1. First local trial: path parameters, request bodies, a fallback to PHP and a comparison with Laravel Rust. Done.
-2. Shared database connections and a guide for blocking work.
-3. An optional check of the session or token before a route answers.
+2. Shared database connections and a guide for blocking work. Done with `Connections`.
+3. An optional check of a token before a route answers. Done with `Server::check()`. Requests that need a session go to PHP.
 4. A command that reports Rust routes hiding a Symfony route. Done with `--check-routes`.
 
 ## Initial schedule

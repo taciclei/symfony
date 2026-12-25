@@ -565,3 +565,31 @@ GET /panic
     let output = check("kernel.php");
     assert!(!output.status.success() && output.stdout.is_empty());
 }
+
+#[test]
+fn checks_run_before_the_routes_that_follow_them() {
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_symfony-server"))
+        .with_file_name("examples")
+        .join("protected");
+    let server = Server::start_program(&program, "app.php", &["--workers", "1"]);
+    assert_eq!(server.text("GET /open"), "open");
+    for refused in ["", "\nAuthorization: Bearer other"] {
+        let (status, _, body) = server.send(&format!("GET /stock/1{refused}"), b"");
+        assert_eq!((status, body.len()), (401, 0));
+    }
+    let token = "\nAuthorization: Bearer example";
+    assert_eq!(server.text(&format!("GET /stock/1{token}")), "ada 20");
+    // PHP answers for a session, an unknown row and another method.
+    for (method, path, headers) in [
+        (
+            "GET",
+            "/stock/1",
+            "\nCookie: PHPSESSID=a\nAuthorization: Bearer example",
+        ),
+        ("GET", "/stock/9", token),
+        ("POST", "/stock/1", ""),
+    ] {
+        let (status, _, body) = server.send(&format!("{method} {path}{headers}"), b"");
+        assert_eq!((status, &body[..]), (404, &b"Not found"[..]), "{path}");
+    }
+}

@@ -72,7 +72,53 @@ fn main() -> std::process::ExitCode {
 
 A handler that returns `None` passes the request to the PHP application, as do paths and methods without a route. A panic produces a 500 for that request only. The [example](examples/routes.rs) also reads a body.
 
-These routes skip the whole kernel: no firewall, session, event listener, profiler or URL generation. Use them for public data, or return `None` when a request carries a cookie or an `Authorization` header. The first matching route wins, before any Symfony route. Parameters take a whole path segment. Responses are not stored in the shared cache. Run blocking work, such as a slow query, in `tokio::task::spawn_blocking`.
+These routes skip the whole kernel: no firewall, session, event listener, profiler or URL generation. Use them for public data, or return `None` when a request carries a cookie or an `Authorization` header. The first matching route wins, before any Symfony route. Parameters take a whole path segment. Responses are not stored in the shared cache.
+
+### Database connections
+
+A route must not block its thread: a slow query would stop other requests too. `Connections` keeps a limited number of connections and uses them on separate threads. It works with any library that blocks, for example `rusqlite`:
+
+```rust
+let database = Connections::new(8, || rusqlite::Connection::open("app.sqlite"));
+
+Server::new().get("/votes/{id}", move |call| {
+    let database = database.clone();
+    async move {
+        let id: i64 = call.parameter("id").parse().ok()?;
+        let votes = database.run(move |connection| {
+            connection.query_row("SELECT votes FROM posts WHERE id = ?", [id], |row| row.get::<_, i64>(0))
+        });
+        Some(Response::new(votes.await.ok()?.to_string().into()))
+    }
+})
+```
+
+A connection opens when it is first needed, and closes after an error or a panic. A query continues after its client has left or its route has timed out, so set a time limit in the database. Asynchronous libraries do not need this type.
+
+The separate thread has a cost. With 32 connections on macOS arm64, a page of 20 SQLite rows reached 67,053 to 79,864 requests per second this way, and 103,172 to 112,194 with a query directly in the route. But when 32 clients requested a route that blocks for 200 ms, the median response of another route took 210 ms with direct calls, and less than 1 ms with `Connections`. Call a database directly only if every query is short.
+
+### Checks
+
+A check runs before each route added after it. It can read a token, pass a value to the route, refuse the request, or leave it to PHP:
+
+```rust
+Server::new()
+    .check(async |mut call| {
+        if call.headers.contains_key("cookie") {
+            return Err(None); // PHP answers
+        }
+        match user(&call.headers) {
+            Some(user) => call.set_parameter("user", user),
+            None => return Err(Some(unauthorized())),
+        }
+        Ok(call)
+    })
+    .get("/stock/{id}", stock)
+```
+
+Checks do not read PHP sessions or the Symfony firewall. Leave requests that depend on them to PHP, as above. Compare secrets in constant time. The [example](examples/protected.rs) shows both features.
+
+### Hidden Symfony routes
 
 List the Symfony routes that a program hides before you deploy it. This command starts no server:
 
@@ -87,6 +133,8 @@ GET /stock/{id}
 ```
 
 The example is an address that both routes accept. "May hide" means that no example was found, but that the two paths can overlap. The command needs a kernel with a public `router` service, as FrameworkBundle provides. It succeeds even if routes are hidden, because replacing a Symfony route is often the goal. It does not know when a handler returns `None`, nor redirects for a trailing slash.
+
+### Comparison with Laravel Rust
 
 Both programs below returned the same bodies as the Symfony controllers. They ran on macOS arm64 with 32 connections, for five seconds in each of three rounds. The table shows medians.
 
