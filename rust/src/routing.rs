@@ -1,6 +1,7 @@
 mod acceptance;
 mod alias;
 mod authority;
+mod class_name;
 mod common_prefix;
 mod compiled;
 mod conflict;
@@ -895,6 +896,7 @@ fn write_encoding(
 pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = alias::register(module);
     let module = rules::register(module);
+    let module = class_name::register(module);
     matcher::register(module)
         .function(wrap_function!(symfony_rust_route_sort_builtin))
         .function(wrap_function!(symfony_rust_route_relative))

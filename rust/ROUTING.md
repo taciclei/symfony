@@ -1970,3 +1970,21 @@ The [storefront](tools/benchmark-cached-controller.py) compared all cache files,
 The accessors and setters run as before for subclasses of either class, a missing or non-integer port, and any request that the native reader declines, such as one with an untrusted host.
 
 The [added tests](tests/RequestContextNetworkTest.php) cover ports, a trusted proxy, overridden methods and a refused host. A local comparison of 300,000 random requests with the PHP accessors found no difference. About 7% of them used the grouped read, and about half ended with the same exception on both sides. In a small FrameworkBundle application, handling a request took 23.1 to 25.1 µs, against 23.9 to 26.3 µs before, in three alternating rounds on macOS arm64.
+
+## Class names for attribute routes
+
+[AttributeFileLoader::findClass()](../src/Symfony/Component/Routing/Loader/AttributeFileLoader.php) finds the class that a controller file declares. The original code splits the whole file into tokens first. [Rust](src/routing/class_name.rs) reads the file up to the class declaration and stops there.
+
+The original code still reads files with a variable, a heredoc, a closing tag or an unusual name before the declaration, files without a namespace, and files without a class.
+
+A local comparison with the original method found no difference in the 13,303 PHP files under `src`. Rust read 9,424 of the 9,554 that declare a class. It also found no difference in 5,000,000 random or changed files, of which Rust read about 1,540,000.
+
+Minimum times on an Apple silicon machine for a directory of 300 controllers with two routes each, with the classes already loaded:
+
+| Step, in ms | PHP | Extension |
+| --- | ---: | ---: |
+| Load the directory | 14.13 | 8.64 |
+| Find the classes | 9.62 | 4.21 |
+| of which reading the files | 3.95 | 3.92 |
+
+Symfony caches the routes, so this gain applies when they are built.

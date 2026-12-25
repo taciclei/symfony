@@ -73,7 +73,13 @@ class AttributeFileLoader extends FileLoader
     {
         $class = false;
         $namespace = false;
-        $tokens = token_get_all(file_get_contents($file));
+        $code = file_get_contents($file);
+
+        if (\function_exists('symfony_rust_declared_class') && null !== $name = symfony_rust_declared_class($code)) {
+            return $name;
+        }
+
+        $tokens = token_get_all($code);
 
         if (1 === \count($tokens) && \T_INLINE_HTML === $tokens[0][0]) {
             throw new \InvalidArgumentException(\sprintf('The file "%s" does not contain PHP code. Did you forget to add the "<?php" start tag at the beginning of the file?', $file));
