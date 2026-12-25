@@ -3433,6 +3433,10 @@ function symfony_rust_route_prefix(#[SensitiveParameter] mixed $path, #[Sensitiv
 {
 }
 
+function symfony_rust_yaml_document(#[SensitiveParameter] mixed $yaml, int $limit): ?array
+{
+}
+
 function symfony_rust_route_slash_builtin(): bool
 {
 }

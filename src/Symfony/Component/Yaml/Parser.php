@@ -111,6 +111,11 @@ class Parser
             throw new \InvalidArgumentException('The Yaml::PARSE_DATETIME and Yaml::PARSE_DATETIME_AS_STRING flags cannot be used together.');
         }
 
+        // null leaves errors and less common documents to the parser below
+        if (\defined('SYMFONY_RUST_ABI_1') && !($flags & Yaml::PARSE_OBJECT_FOR_MAP) && null !== $data = symfony_rust_yaml_document($value, $this->getState()->maxNestingLevel)) {
+            return $data;
+        }
+
         $this->refs = [];
         $state = $this->getState();
         $state->reset();
