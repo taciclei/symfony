@@ -8,10 +8,10 @@ It does not claim that every PHP method has become an internal Zend class or tha
 
 | Surface | Rust responsibility | Retained PHP boundary |
 | --- | --- | --- |
-| EventDispatcher | Dispatch selection, registry operations, priority order, invocation, propagation, optimized lazy caches and subscriber declarations | Signatures, event class names, uninitialized-property detection, cache invalidation, protected hooks and scoped closures |
+| EventDispatcher | Dispatch selection, registry operations, priority order, invocation, propagation, optimized lazy caches and subscriber removal | Signatures, event class names, uninitialized-property detection, cache invalidation, protected hooks and scoped closures |
 | EventDispatcherInterface, EventSubscriberInterface, AsEventListener | Existing contracts consumed by the native implementation | Interface declarations and reflection-visible attribute metadata |
 | GenericEvent | Virtual presence checks, lookup, missing-argument selection and conditional removal | Direct property reads and writes, hooks, unset initialization, typed-reference assignment, ArrayAccess forwarding and ArrayIterator creation |
-| ImmutableEventDispatcher | Delegation and mutation rejection | Constructor, signatures and original exception surface |
+| ImmutableEventDispatcher | None | The original class |
 | ScopedEventDispatcher | Wrapped/parent selection, inherited listener merging, priority capping and merge publication | Scope markers, constructor and first-class parent callables |
 | CompiledEventDispatcher | Dispatch selection, lazy service cache, optimization, introspection delegation, thawing and shutdown | Constructor, existing deprecations, closure scope and variadic arguments |
 | Debug/WrappedListener | Invocation, priority cache, called/stopped flags and report assembly | Reflection metadata, callable conversion, direct getters, ClassStub metadata and stopwatch finally blocks |
@@ -117,7 +117,7 @@ A lazy listener leaves a PHP reference in the optimized cache, even after its fi
 
 The native entry points release the dispatcher from their own arguments. An exception trace copies arguments and used to keep a clone alive. That clone could share a priority list with its original when a factory had cloned the dispatcher during a sort.
 
-`addListener()` and `removeListener()` update the live arrays [directly](src/dispatch/direct.rs). A removal that involves a lazy listener keeps the previous path. Each match leaves its priority group before the group is removed, because an active sort can hold the group by reference.
+`removeListener()` updates the live arrays [directly](src/dispatch/direct.rs). `addListener()` and `addSubscriber()` run the original PHP code: a call to Rust costs more than their array writes, which slowed down applications that create many dispatchers, such as forms. A removal that involves a lazy listener keeps the previous path. Each match leaves its priority group before the group is removed, because an active sort can hold the group by reference.
 
 Local medians in nanoseconds per call on macOS arm64 with PHP 8.5.6 and CLI OPcache. The rows with a new dispatcher include its construction and registration.
 
@@ -139,7 +139,7 @@ A comparison against the original component agreed on 54,000 random scenarios, i
 
 ### Registration and first dispatch
 
-`callListeners()` uses the checked call path from its first call, and [Rust](src/subscriber.rs) writes the usual subscriber declarations directly to the registry. A dispatcher that overrides `addListener()` or `removeListener()`, a numeric event name and an unusual declaration keep the method calls.
+`callListeners()` uses the checked call path from its first call, and [Rust](src/subscriber.rs) removes the usual subscriber declarations directly from the registry. A dispatcher that overrides `removeListener()`, a numeric event name and an unusual declaration keep the method calls.
 
 | Operation (ns) | PHP | Previous extension | Extension |
 | --- | ---: | ---: | ---: |
@@ -149,7 +149,7 @@ A comparison against the original component agreed on 54,000 random scenarios, i
 | Add a subscriber with four listeners | 578 | 1,699 | 1,074 |
 | Remove it | 1,340 | 2,412 | 1,670 |
 
-Subscribers remain slower than PHP, because the method creates two closures before each native call. A random comparison of 100,000 sequences found no difference with PHP. The previous extension threw an `Exception` instead of an `Error` in 3,540 of them, when a listener replaced the event with an object that cannot be stopped. The [tests](tests/SubscriberDirectRegistrationTest.php) run on both backends.
+The rows of this page that register a listener or a subscriber were measured before registration returned to PHP. Adding a subscriber with two listeners to a new dispatcher now takes 410 ns with the extension and 424 ns without it. A random comparison of 100,000 sequences found no difference with PHP. The previous extension threw an `Exception` instead of an `Error` in 3,540 of them, when a listener replaced the event with an object that cannot be stopped. The [tests](tests/SubscriberDirectRegistrationTest.php) run on both backends.
 
 ## Compiled listeners
 
