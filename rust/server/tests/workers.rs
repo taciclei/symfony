@@ -1,0 +1,202 @@
+//! Workers forked from one PHP process, which share its OPcache.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct Server {
+    process: Child,
+    address: String,
+}
+
+impl Server {
+    fn start(options: &[&str]) -> Self {
+        let mut process = Command::new(env!("CARGO_BIN_EXE_symfony-server"))
+            .args(["--listen", "127.0.0.1:0", "--php", &php()])
+            .args(options)
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/workers.php"))
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut log = BufReader::new(process.stderr.take().unwrap());
+        let mut line = String::new();
+        while !line.contains("listening on ") {
+            line.clear();
+            assert_ne!(log.read_line(&mut line).unwrap(), 0);
+        }
+        let address = line.split("listening on ").nth(1).unwrap();
+        let address = address.split(' ').next().unwrap().to_owned();
+        std::thread::spawn(move || std::io::copy(&mut log, &mut std::io::sink()));
+        Self { process, address }
+    }
+
+    fn open(&self, path: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(&self.address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        stream
+    }
+
+    fn text(&self, path: &str) -> String {
+        let mut text = String::new();
+        self.open(path).read_to_string(&mut text).unwrap();
+        text
+    }
+
+    /// The identifiers of a worker and of its parent.
+    fn worker(&self) -> (String, String) {
+        let text = self.text("/");
+        let body = text.split("\r\n\r\n").nth(1).unwrap();
+        let (id, parent) = body.split_once(' ').unwrap_or_else(|| panic!("{text}"));
+        (id.to_owned(), parent.to_owned())
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+fn php() -> String {
+    std::env::var("PHP").unwrap_or_else(|_| "php".into())
+}
+
+/// These extensions are optional: without them, workers are separate.
+fn can_fork() -> bool {
+    let code = "exit((int) !(function_exists('pcntl_fork') && function_exists('posix_kill')));";
+    let status = Command::new(php()).args(["-r", code]).status().unwrap();
+    if !status.success() {
+        eprintln!("skipped: pcntl or posix is missing");
+    }
+    status.success()
+}
+
+fn wait_for_end(id: &str) {
+    let start = Instant::now();
+    loop {
+        let output = Command::new("ps")
+            .args(["-o", "stat=", "-p", id])
+            .output()
+            .unwrap();
+        let state = String::from_utf8(output.stdout).unwrap();
+        // A process that ended may wait for its parent to collect it.
+        if state.trim().is_empty() || state.trim().starts_with('Z') {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{id} is running");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn kill(id: &str) {
+    assert!(
+        Command::new("kill")
+            .args(["-9", id])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn workers_have_the_same_parent() {
+    if !can_fork() {
+        return;
+    }
+    let server = Server::start(&["--workers", "2", "--max-requests", "1"]);
+    let own = server.process.id().to_string();
+    let first = server.worker();
+    let second = server.worker();
+    let third = server.worker();
+    assert_ne!(first.0, second.0);
+    assert_ne!(second.0, third.0);
+    assert_ne!(first.1, own);
+    assert_eq!((&first.1, &first.1), (&second.1, &third.1));
+}
+
+#[test]
+fn a_php_without_pcntl_keeps_separate_workers() {
+    let options = ["--workers", "2", "--php-arg", "-d", "--php-arg"];
+    let server = Server::start(&[&options[..], &["disable_functions=pcntl_fork"]].concat());
+    let text = server.text("/");
+    assert!(
+        text.ends_with(&format!(" {}", server.process.id())),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_stuck_worker_is_killed() {
+    if !can_fork() {
+        return;
+    }
+    let server = Server::start(&["--workers", "1", "--timeout", "1"]);
+    let (stuck, parent) = server.worker();
+    assert!(server.text("/stuck").starts_with("HTTP/1.1 504 "));
+    let next = server.worker();
+    assert_ne!(next.0, stuck);
+    assert_eq!(next.1, parent);
+    wait_for_end(&stuck);
+}
+
+#[test]
+fn another_parent_replaces_a_stopped_one() {
+    if !can_fork() {
+        return;
+    }
+    let server = Server::start(&["--workers", "1", "--max-requests", "2"]);
+    let (first, parent) = server.worker();
+    kill(&parent);
+    // The current worker still answers. Its replacement has a new parent.
+    assert_eq!(server.worker().0, first);
+    let next = server.worker();
+    assert_ne!(next.0, first);
+    assert_ne!(next.1, parent);
+}
+
+#[test]
+fn nothing_survives_a_killed_server() {
+    if !can_fork() {
+        return;
+    }
+    let mut server = Server::start(&["--workers", "1"]);
+    let files = std::env::temp_dir().join(format!("symfony-server-{}-0", server.process.id()));
+    assert!(files.exists());
+    let (worker, parent) = server.worker();
+    let request = server.open("/stuck");
+    std::thread::sleep(Duration::from_millis(300));
+    server.process.kill().unwrap();
+    server.process.wait().unwrap();
+    drop(request);
+    wait_for_end(&worker);
+    wait_for_end(&parent);
+    assert!(!files.exists());
+}
+
+#[test]
+fn an_idle_worker_has_no_time_limit() {
+    let options = ["--workers", "1", "--php-arg", "-d", "--php-arg"];
+    for functions in ["", "pcntl_fork"] {
+        let disabled = format!("disable_functions={functions}");
+        let server = Server::start(
+            &[
+                &options[..],
+                &["default_socket_timeout=1", "--php-arg", "-d", "--php-arg"],
+                &[&disabled],
+            ]
+            .concat(),
+        );
+        let first = server.worker();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(first, server.worker());
+    }
+}

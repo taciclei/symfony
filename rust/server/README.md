@@ -58,6 +58,25 @@ Requests from a Unix socket have the address `127.0.0.1`. Trust that proxy in Sy
 - SIGTERM and SIGINT stop new connections, then wait for responses and terminate listeners.
 - Header names with an underscore and the `Proxy` header are dropped.
 
+## Shared OPcache
+
+With the `pcntl` and `posix` extensions, one PHP process forks the workers and they share its OPcache, as in PHP-FPM. It never loads the application. Without these extensions, or if `disable_functions` contains `pcntl_fork`, the server says so at startup and every worker compiles the application for itself.
+
+The first worker starts alone and fills the cache for the others. The forking process stops them all if the server disappears. It uses a private directory in the temporary directory and removes it when it stops.
+
+API Platform's demo ran with eight workers and 16 keep-alive connections on macOS arm64. The load generator, Redis and other programs shared the machine. The table gives the median requests per second over nine interleaved rounds of three seconds.
+
+| PHP and setup | One item | 30 items |
+| --- | ---: | ---: |
+| 8.6.1, separate OPcaches | 4,356 | 430 |
+| 8.6.1, shared OPcache | 5,213 | 695 |
+| 8.6.1, FrankenPHP 1.14.3 in worker mode | 5,408 | 691 |
+| 8.5.6 and the extension, separate OPcaches | 6,422 | 701 |
+| 8.5.6, shared OPcache | 9,771 | 986 |
+| 8.5.6 and the extension, shared OPcache | 10,522 | 986 |
+
+The two groups ran one after the other under a different load, so they do not compare PHP versions. The first group kept 612 MB in memory with separate caches, 355 MB with a shared one and 173 MB with FrankenPHP, whose workers are threads.
+
 ## Routes in Rust
 
 A few busy routes can be answered without PHP. This part is a first experiment. Create a program that depends on this crate and start it with the same options as `symfony-server`:
@@ -219,4 +238,4 @@ composer install --working-dir=rust/test-runtime
 CC=/usr/bin/cc PHP=php cargo test --release --locked --manifest-path rust/server/Cargo.toml
 ```
 
-The [integration tests](tests/server.rs) start the real server and PHP workers with [a small kernel](tests/app.php).
+The [integration tests](tests/server.rs) start the real server and PHP workers with [a small kernel](tests/app.php). [Other tests](tests/workers.rs) stop the forking process, a stuck worker or the server itself.

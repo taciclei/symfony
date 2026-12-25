@@ -662,6 +662,9 @@ async fn run(options: Options, routes: Routes) -> io::Result<()> {
         "symfony-server: listening on {address} with {} workers",
         options.workers
     );
+    if app.pool.separate().await {
+        eprintln!("symfony-server: enable pcntl and posix for the workers to share OPcache");
+    }
     tokio::select! {
         () = accept(&listener, &app, &graceful) => {}
         _ = terminate.recv() => {}

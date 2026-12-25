@@ -962,5 +962,13 @@ passes and 3 failures out of 207 tests with and without the extension.
   processes sharing one OPcache handle 924 lists per second against 693 for 8
   separate processes (PHP 8.5.6).
 
-Next step for the server: start the workers from one PHP process, so that they
-share OPcache, and measure again against FrankenPHP.
+The server now forks its workers from one PHP process, so that they
+[share OPcache](server/README.md#shared-opcache). On the same PHP build it is
+within 4% of FrankenPHP. FrankenPHP still uses half the memory.
+
+This work also found that an idle worker stopped after `default_socket_timeout`
+(60 seconds), which answered the next request with a 502. Workers now wait
+without that limit.
+
+Next: port the parts of Cache, Security, Validator and PropertyAccess that show
+up in these profiles.

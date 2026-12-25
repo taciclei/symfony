@@ -24,11 +24,50 @@ use Symfony\Component\HttpKernel\TerminableInterface;
 
 // The server embeds this program and runs it with "php -r". Standard input
 // is a socket: requests come in and responses go out as framed messages.
-(static function (string $app): void {
+// With a second argument, this process only forks the workers. They connect to
+// that socket and share the OPcache of this process, as in PHP-FPM.
+(static function (string $app, ?string $path = null): void {
     $socket = fopen('php://fd/0', 'r+');
     // Both ends may stay idle for days. PHP counts this limit in
     // milliseconds, with 32 bits.
     stream_set_timeout($socket, 2_000_000);
+    if (null !== $path) {
+        $able = function_exists('pcntl_fork') && function_exists('pcntl_waitpid') && function_exists('posix_kill');
+        fwrite($socket, $able ? '1' : '0');
+        $workers = [];
+        $forked = null;
+        while ($able && (false !== ($command = fgets($socket)) || !feof($socket))) {
+            // Only this process collects a stopped worker, so an identifier
+            // in this list never belongs to another program.
+            while (0 < $id = pcntl_waitpid(-1, $status, \WNOHANG)) {
+                unset($workers[$id]);
+            }
+            if ("fork\n" !== $command) {
+                if (isset($workers[$id = (int) $command])) {
+                    posix_kill($id, \SIGKILL);
+                }
+            } elseif (0 < $forked = pcntl_fork()) {
+                $workers[$forked] = true;
+            } elseif (0 === $forked) {
+                break;
+            } else {
+                fwrite(\STDERR, "Unable to fork a worker.\n");
+                exit(1);
+            }
+        }
+        if (0 !== $forked) {
+            foreach ($workers as $id => $_) {
+                posix_kill($id, \SIGKILL);
+            }
+            // The server may have stopped without removing its files.
+            @unlink($path) && @rmdir(dirname($path));
+            exit(0);
+        }
+        if (!$socket = stream_socket_client('unix://'.$path)) {
+            exit(1);
+        }
+        stream_set_timeout($socket, 2_000_000);
+    }
     stream_set_read_buffer($socket, 0);
     $send = static function (string $type, string $payload = '') use ($socket): void {
         $frame = pack('V', 1 + strlen($payload)).$type.$payload;
@@ -50,6 +89,8 @@ use Symfony\Component\HttpKernel\TerminableInterface;
 
         return $data;
     };
+
+    null === $path || $send('P', getmypid());
 
     // Nothing may reach standard output, or PHP would consider headers sent.
     ob_start(static fn () => '');
@@ -178,4 +219,4 @@ use Symfony\Component\HttpKernel\TerminableInterface;
         $request = $response = $content = $body = $head = $files = $file = $uploads = $handle = $handles = null;
         null === $final ? $send('I') : $send('G', $final);
     }
-})($argv[1]);
+})($argv[1], $argv[2] ?? null);

@@ -1,7 +1,9 @@
 //! PHP workers. Each one keeps a booted kernel and serves a request at a time.
 
-use std::io;
+use std::io::{self, Write};
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::net::UnixStream as Control;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -12,7 +14,7 @@ use std::time::Duration;
 use bytes::BytesMut;
 use hyper::body::{Buf, Bytes};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
+use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, Command};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
@@ -29,9 +31,145 @@ pub struct Config {
     pub request_timeout: Duration,
 }
 
+/// Start PHP with a socket as its standard input.
+fn php(config: &Config) -> io::Result<(Command, Control)> {
+    let (server, input) = Control::pair()?;
+    let mut command = Command::new(&config.php);
+    command
+        .args(["-d", "opcache.enable_cli=1", "-d", "display_errors=stderr"])
+        .args(["-d", "implicit_flush=0", "-d", "max_execution_time=0"])
+        .args(&config.php_args)
+        .args(["-r", WORKER.trim_start_matches("<?php"), "--"])
+        .arg(&config.app)
+        .stdin(Stdio::from(OwnedFd::from(input)))
+        .stdout(Stdio::null())
+        // A terminal's Ctrl-C must reach the server only.
+        .process_group(0);
+    Ok((command, server))
+}
+
+fn stopped() -> io::Error {
+    io::Error::other("the PHP worker stopped during startup")
+}
+
+/// A PHP process that forks the workers, for them to share its OPcache. It
+/// never loads the application, and stops them all when its input closes.
+struct Parent {
+    child: Child,
+    control: Arc<Mutex<Control>>,
+    listener: UnixListener,
+    directory: PathBuf,
+}
+
+impl Parent {
+    /// None if PHP cannot fork.
+    async fn start(config: &Config) -> io::Result<Option<Self>> {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        let mut number = 0;
+        let directory = loop {
+            let name = format!("symfony-server-{}-{number}", std::process::id());
+            let directory = std::env::temp_dir().join(name);
+            match builder.create(&directory) {
+                Ok(()) => break directory,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => number += 1,
+                Err(e) => return Err(e),
+            }
+        };
+        let result = Self::spawn(config, &directory).await;
+        if !matches!(result, Ok(Some(_))) {
+            let _ = std::fs::remove_dir_all(&directory);
+        }
+        result
+    }
+
+    async fn spawn(config: &Config, directory: &std::path::Path) -> io::Result<Option<Self>> {
+        let path = directory.join("workers");
+        let listener = UnixListener::bind(&path)?;
+        let (mut command, control) = php(config)?;
+        let child = command.arg(&path).spawn()?;
+        // The command keeps the other end of the socket open.
+        drop(command);
+        control.set_nonblocking(true)?;
+        let mut control = UnixStream::from_std(control)?;
+        let mut answer = [0];
+        match timeout(BOOT, control.read_exact(&mut answer)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(_)) => return Err(stopped()),
+            Err(_) => return Err(io::ErrorKind::TimedOut.into()),
+        }
+        if answer != *b"1" {
+            return Ok(None);
+        }
+        let control = control.into_std()?;
+        control.set_nonblocking(false)?;
+        Ok(Some(Self {
+            child,
+            control: Arc::new(Mutex::new(control)),
+            listener,
+            directory: directory.to_owned(),
+        }))
+    }
+
+    async fn fork(&mut self) -> io::Result<Worker> {
+        tell(&self.control, "fork")?;
+        let socket = tokio::select! {
+            result = self.listener.accept() => result?.0,
+            _ = self.child.wait() => return Err(stopped()),
+            () = tokio::time::sleep(BOOT) => return Err(io::ErrorKind::TimedOut.into()),
+        };
+        let mut worker = Worker {
+            process: None,
+            socket,
+            received: BytesMut::new(),
+            served: 0,
+        };
+        let frame = timeout(BOOT, worker.read()).await??;
+        let id = std::str::from_utf8(&frame.payload)
+            .ok()
+            .and_then(|id| id.parse().ok())
+            .filter(|_| frame.kind == b'P')
+            .ok_or(io::ErrorKind::InvalidData)?;
+        worker.process = Some(Process::Forked(id, self.control.clone()));
+        Ok(worker)
+    }
+}
+
+impl Drop for Parent {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+fn tell(control: &Mutex<Control>, command: &str) -> io::Result<()> {
+    let mut control = control.lock().unwrap_or_else(|e| e.into_inner());
+    control.write_all(format!("{command}\n").as_bytes())
+}
+
+enum Process {
+    /// Dropping the child kills it.
+    Own {
+        _child: Child,
+    },
+    Forked(u32, Arc<Mutex<Control>>),
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        if let Self::Forked(id, control) = self {
+            let _ = tell(control, &id.to_string());
+        }
+    }
+}
+
+enum Source {
+    Unknown,
+    Parent(Box<Parent>),
+    Separate,
+}
+
 struct Worker {
-    // Dropping the worker kills its process.
-    _child: Child,
+    process: Option<Process>,
     socket: UnixStream,
     // Bytes received after the last complete frame.
     received: BytesMut,
@@ -44,34 +182,41 @@ pub struct Frame {
 }
 
 impl Worker {
-    async fn start(config: &Config) -> io::Result<Self> {
-        let (server, worker) = std::os::unix::net::UnixStream::pair()?;
-        server.set_nonblocking(true)?;
-        let code = WORKER.trim_start_matches("<?php");
-        let child = Command::new(&config.php)
-            .args(["-d", "opcache.enable_cli=1", "-d", "display_errors=stderr"])
-            .args(["-d", "implicit_flush=0", "-d", "max_execution_time=0"])
-            .args(&config.php_args)
-            .args(["-r", code, "--"])
-            .arg(&config.app)
-            .stdin(Stdio::from(OwnedFd::from(worker)))
-            .stdout(Stdio::null())
-            // A terminal's Ctrl-C must reach the server only.
-            .process_group(0)
-            .kill_on_drop(true)
-            .spawn()?;
-        let mut worker = Self {
-            _child: child,
-            socket: UnixStream::from_std(server)?,
-            received: BytesMut::new(),
-            served: 0,
-        };
+    async fn start(config: &Config, source: &tokio::sync::Mutex<Source>) -> io::Result<Self> {
+        let mut worker = Self::connect(config, &mut *source.lock().await).await?;
         match timeout(BOOT, worker.read()).await {
             Ok(Ok(frame)) if frame.kind == b'R' => Ok(worker),
             Ok(Ok(_)) => Err(io::ErrorKind::InvalidData.into()),
-            Ok(Err(_)) => Err(io::Error::other("the PHP worker stopped during startup")),
+            Ok(Err(_)) => Err(stopped()),
             Err(_) => Err(io::ErrorKind::TimedOut.into()),
         }
+    }
+
+    async fn connect(config: &Config, source: &mut Source) -> io::Result<Self> {
+        if let Source::Unknown = source {
+            *source = match Parent::start(config).await? {
+                Some(parent) => Source::Parent(Box::new(parent)),
+                None => Source::Separate,
+            };
+        }
+        if let Source::Parent(parent) = source {
+            let worker = parent.fork().await;
+            if worker.is_err() {
+                // Another process will take its place.
+                *source = Source::Unknown;
+            }
+            return worker;
+        }
+        let (mut command, socket) = php(config)?;
+        socket.set_nonblocking(true)?;
+        Ok(Self {
+            process: Some(Process::Own {
+                _child: command.kill_on_drop(true).spawn()?,
+            }),
+            socket: UnixStream::from_std(socket)?,
+            received: BytesMut::new(),
+            served: 0,
+        })
     }
 
     async fn read(&mut self) -> io::Result<Frame> {
@@ -103,6 +248,7 @@ impl Worker {
 
 pub struct Pool {
     config: Config,
+    source: tokio::sync::Mutex<Source>,
     idle: Mutex<Vec<Worker>>,
     ready: Semaphore,
     closing: AtomicBool,
@@ -110,20 +256,22 @@ pub struct Pool {
 
 impl Pool {
     pub async fn start(config: Config, count: usize) -> io::Result<Arc<Self>> {
-        let config = Arc::new(config);
-        let starts: Vec<_> = (0..count)
+        let shared = Arc::new((config, tokio::sync::Mutex::new(Source::Unknown)));
+        // The first worker fills the OPcache that the others share.
+        let mut idle = vec![Worker::start(&shared.0, &shared.1).await?];
+        let starts: Vec<_> = (1..count)
             .map(|_| {
-                let config = config.clone();
-                tokio::spawn(async move { Worker::start(&config).await })
+                let shared = shared.clone();
+                tokio::spawn(async move { Worker::start(&shared.0, &shared.1).await })
             })
             .collect();
-        let mut idle = Vec::with_capacity(count);
         for start in starts {
             idle.push(start.await.map_err(io::Error::other)??);
         }
-        let config = Arc::into_inner(config).ok_or(io::ErrorKind::Other)?;
+        let (config, source) = Arc::into_inner(shared).ok_or(io::ErrorKind::Other)?;
         Ok(Arc::new(Self {
             config,
+            source,
             ready: Semaphore::new(idle.len()),
             idle: Mutex::new(idle),
             closing: AtomicBool::new(false),
@@ -132,6 +280,11 @@ impl Pool {
 
     pub fn request_timeout(&self) -> Duration {
         self.config.request_timeout
+    }
+
+    /// Whether every worker compiles the application for itself.
+    pub async fn separate(&self) -> bool {
+        matches!(*self.source.lock().await, Source::Separate)
     }
 
     pub fn close(&self) {
@@ -173,7 +326,7 @@ impl Pool {
         tokio::spawn(async move {
             let mut delay = Duration::from_millis(100);
             loop {
-                match Worker::start(&self.config).await {
+                match Worker::start(&self.config, &self.source).await {
                     Ok(worker) => return self.release(worker),
                     Err(e) => eprintln!("symfony-server: unable to start a worker: {e}"),
                 }
