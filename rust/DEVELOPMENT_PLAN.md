@@ -937,3 +937,30 @@ As of December 20, 2026, the branch has 212 commits through `56490b7270` since D
 | **First validated core release** | **20–36 total** |
 
 These planning ranges assume sustained work on the pinned version, the same compatibility and performance requirements and unchanged PHP applications. They put the first HTTP pilot in January or February 2027, the MVC and DI milestone in April through early July and a first validated release in May through August. The [JSON controller comparison](HTTP_FOUNDATION.md#compact-json-measurements) still uses PHP routing, kernel and DI. Revisit the range when the HTTP pilot passes with native routing and kernel, then again after the first cold container build and cache reload. Application compiler passes, lazy services and cache portability carry the most uncertainty. Broader API Platform and Sylius certification is a separate target.
+
+## API Platform demo and FrankenPHP (2026-12-25)
+
+Measured on macOS arm64 with other programs running, API Platform 5.1.0, SQLite
+instead of PostgreSQL and a local Redis. The demo's own suite gives the same 204
+passes and 3 failures out of 207 tests with and without the extension.
+
+- Responses: 37 requests (reads, writes, errors) are identical with and without
+  the extension. The GraphQL request only covers a query error.
+- The extension changes nothing under PHP-FPM and 0 to 5% of the latency under
+  the application server: API Platform replaces the Symfony normalizers.
+- Own time of the components not ported yet (Security, Validator,
+  PropertyAccess, PropertyInfo, TypeInfo, Cache, HttpClient, Console,
+  ExpressionLanguage, ObjectMapper), added together: 2 to 7% on seven pages out
+  of eight, 15% on a rejected authenticated POST. This is the most that porting
+  all of them could save. The sampling profiler crashed on some runs; those
+  runs are not counted.
+- FrankenPHP 1.14.3 in worker mode against this server, same PHP 8.6.1 build,
+  no extension: same latency with one worker (0 to 8% in our favor), but with 8
+  workers and 16 clients FrankenPHP serves about 7,170 item requests per second
+  against 5,220, and 775 list requests against 590.
+- Cause: every worker process has its own OPcache. Without any server, 8 forked
+  processes sharing one OPcache handle 924 lists per second against 693 for 8
+  separate processes (PHP 8.5.6).
+
+Next step for the server: start the workers from one PHP process, so that they
+share OPcache, and measure again against FrankenPHP.
