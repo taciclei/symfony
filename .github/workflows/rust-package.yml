@@ -48,15 +48,13 @@ jobs:
           name: packages-${{ matrix.os }}
           path: ${{ runner.temp }}/packages
           if-no-files-found: error
-      - name: Install the test runtimes
-        run: |
-          COMPOSER_ROOT_VERSION=8.3.x-dev composer update --no-interaction --no-progress --no-plugins --no-scripts
-          composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+      - name: Install the test runtime
+        run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
       - name: Run the project tests with PHP, then with the packaged extension
         run: |
           unzip -q "$RUNNER_TEMP"/packages/php_symfony_rust-*.zip -d "$RUNNER_TEMP/extension"
           export SYMFONY_RUST_TEST_EXTENSION="$RUNNER_TEMP/extension/symfony_rust.so"
-          tests=(-d memory_limit=-1 rust/test-runtime/vendor/bin/phpunit --bootstrap vendor/autoload.php
+          tests=(-d memory_limit=-1 rust/test-runtime/vendor/bin/phpunit --bootstrap rust/test-runtime/vendor/autoload.php
               --no-configuration --do-not-cache-result --colors=never rust/tests)
           php "${tests[@]}"
           php -d extension="$SYMFONY_RUST_TEST_EXTENSION" "${tests[@]}"
