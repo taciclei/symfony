@@ -2282,6 +2282,10 @@ function symfony_rust_route_order(#[SensitiveParameter] mixed $routes, #[Sensiti
 {
 }
 
+function symfony_rust_declared_class(mixed $code): ?string
+{
+}
+
 function symfony_rust_route_relative(#[SensitiveParameter] mixed $base_path, #[SensitiveParameter] mixed $target_path, mixed &$sites): mixed
 {
 }
