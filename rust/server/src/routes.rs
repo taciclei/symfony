@@ -3,6 +3,7 @@
 use std::future::{Future, poll_fn};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::Poll;
 
 use hyper::body::Bytes;
@@ -11,6 +12,9 @@ use hyper::{Method, Response, Uri};
 
 type Answer = Pin<Box<dyn Future<Output = Option<Response<Bytes>>> + Send>>;
 type Handler = Box<dyn Fn(Call) -> Answer + Send + Sync>;
+/// The request, or an answer as returned by a route.
+type Checked = Result<Call, Option<Response<Bytes>>>;
+type Check = Arc<dyn Fn(Call) -> Pin<Box<dyn Future<Output = Checked> + Send>> + Send + Sync>;
 
 /// A request matched by a route, with its whole body.
 pub struct Call {
@@ -28,6 +32,13 @@ impl Call {
     pub fn parameter(&self, name: &str) -> &str {
         let found = self.parameters.iter().find(|(key, _)| *key == name);
         found.map_or("", |(_, value)| value)
+    }
+
+    /// Pass a value to the route, for example the user found by a check. It
+    /// replaces a path parameter of the same name.
+    pub fn set_parameter(&mut self, name: &'static str, value: String) {
+        self.parameters.retain(|(key, _)| *key != name);
+        self.parameters.push((name, value));
     }
 
     /// The last value of a query parameter, as in PHP. Names with brackets
@@ -76,6 +87,7 @@ enum Segment {
 
 struct Route {
     method: Method,
+    path: &'static str,
     segments: Vec<Segment>,
     handler: Handler,
 }
@@ -106,7 +118,11 @@ impl Route {
 }
 
 #[derive(Default)]
-pub(crate) struct Routes(Vec<Route>);
+pub(crate) struct Routes {
+    routes: Vec<Route>,
+    // For the routes added from now on.
+    checks: Vec<Check>,
+}
 
 pub(crate) enum Outcome {
     Answer(Response<Bytes>),
@@ -116,7 +132,14 @@ pub(crate) enum Outcome {
 
 impl Routes {
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.routes.is_empty()
+    }
+
+    /// Each method and path, for example "GET /stock/{id}".
+    pub(crate) fn list(&self) -> impl Iterator<Item = String> {
+        self.routes
+            .iter()
+            .map(|route| format!("{} {}", route.method, route.path))
     }
 
     pub(crate) fn add<F, A>(&mut self, method: Method, path: &'static str, handler: F)
@@ -139,15 +162,43 @@ impl Routes {
                 name.map_or(Segment::Text(part), Segment::Parameter)
             })
             .collect();
-        self.0.push(Route {
+        let handler: Handler = if self.checks.is_empty() {
+            Box::new(move |call| Box::pin(handler(call)))
+        } else {
+            let checks: Arc<[Check]> = self.checks.clone().into();
+            let handler = Arc::new(handler);
+            Box::new(move |mut call| {
+                let (checks, handler) = (checks.clone(), handler.clone());
+                Box::pin(async move {
+                    for check in checks.iter() {
+                        call = match check(call).await {
+                            Ok(call) => call,
+                            Err(answer) => return answer,
+                        };
+                    }
+                    handler(call).await
+                })
+            })
+        };
+        self.routes.push(Route {
             method,
+            path,
             segments,
-            handler: Box::new(move |call| Box::pin(handler(call))),
+            handler,
         });
     }
 
+    pub(crate) fn check<F, A>(&mut self, check: F)
+    where
+        F: Fn(Call) -> A + Send + Sync + 'static,
+        A: Future<Output = Checked> + Send + 'static,
+    {
+        self.checks
+            .push(Arc::new(move |call| Box::pin(check(call))));
+    }
+
     pub(crate) fn find(&self, method: &Method, path: &str) -> Option<Match<'_>> {
-        self.0.iter().find_map(|route| {
+        self.routes.iter().find_map(|route| {
             Some(Match {
                 parameters: route.parameters(method, path)?,
                 handler: &route.handler,

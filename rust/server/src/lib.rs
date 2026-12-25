@@ -3,6 +3,7 @@
 //! behind a web server such as Caddy, which handles TLS and static files.
 
 mod cache;
+mod connections;
 mod multipart;
 mod pool;
 mod routes;
@@ -16,21 +17,23 @@ use std::time::Duration;
 
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Channel, Full, LengthLimitError, Limited};
-use hyper::body::{Bytes, Incoming};
+use hyper::body::{Body as _, Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
+use hyper::http::request::Parts;
 use hyper::{Method, Request, Response, StatusCode, Version};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, UnixListener};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
 
-use cache::Cache;
+use cache::{Cache, Stored, Turn};
 use multipart::Form;
 use pool::{Config, Frame, Lease, Pool};
 use routes::{Outcome, Routes};
 
+pub use connections::Connections;
 pub use hyper;
 pub use hyper::body::Bytes as Payload;
 pub use routes::Call;
@@ -50,13 +53,15 @@ Options:
     --timeout <seconds>     wait for a worker and for its response (default 30)
     --max-requests <count>  replace a worker after this many requests (default 0, never)
     --max-body <bytes>      largest request body (default 8388608)
-    --cache <bytes>         shared cache for public responses (default 0, off)";
+    --cache <bytes>         shared cache for public responses (default 0, off)
+    --check-routes          list the Symfony routes hidden by Rust routes, then stop";
 
 struct Options {
     listen: String,
     workers: usize,
     max_body: usize,
     cache: usize,
+    check_routes: bool,
     pool: Config,
 }
 
@@ -66,6 +71,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         workers: std::thread::available_parallelism().map_or(4, usize::from),
         max_body: 8 << 20,
         cache: 0,
+        check_routes: false,
         pool: Config {
             php: "php".into(),
             php_args: Vec::new(),
@@ -80,6 +86,10 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             if app.replace(name).is_some() {
                 return Err("Pass a single application file.".into());
             }
+            continue;
+        }
+        if name == "--check-routes" {
+            options.check_routes = true;
             continue;
         }
         let value = args.next().ok_or(format!("Missing value for {name}."))?;
@@ -362,6 +372,114 @@ async fn refuse(body: &mut Incoming, status: StatusCode) -> Response<Body> {
     plain(status)
 }
 
+/// Send a complete request to a PHP worker.
+async fn forward(app: &App, head: &Parts, peer: &str, body: Bytes) -> Reply {
+    let form = if multipart::is_form(&head.headers) {
+        match multipart::parse(&head.headers, &body) {
+            Some(form) => Some(form),
+            None => return Reply::Failed(StatusCode::BAD_REQUEST),
+        }
+    } else {
+        None
+    };
+    let server = server_params(head, peer, body.len(), form.as_ref());
+    let Some(lease) = app.pool.lease().await else {
+        return Reply::Failed(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let (sender, reply) = oneshot::channel();
+    let limit = app.pool.request_timeout();
+    tokio::spawn(exchange(lease, server, body, limit, sender));
+    reply
+        .await
+        .unwrap_or(Reply::Failed(StatusCode::BAD_GATEWAY))
+}
+
+/// Answer from an expired page. One request replaces it and the others wait,
+/// so a popular page does not take every worker when it expires. None sends
+/// this request to PHP: the page is not shared anymore, or its replacement
+/// failed.
+async fn expired(
+    app: &Arc<App>,
+    head: &Parts,
+    peer: &Arc<str>,
+    key: &[u8],
+    page: Stored,
+    turn: Turn,
+) -> Option<Response<Body>> {
+    let usable = page.while_revalidate();
+    match turn {
+        Turn::Lead(done) => {
+            // This task finishes even if the client leaves.
+            let task = tokio::spawn(replace(
+                app.clone(),
+                head.clone(),
+                peer.clone(),
+                key.to_vec(),
+                page.clone(),
+                done,
+            ));
+            if usable {
+                return Some(cached(&head.headers, page));
+            }
+            let failed = |_| plain(StatusCode::INTERNAL_SERVER_ERROR);
+            Some(task.await.unwrap_or_else(failed))
+        }
+        Turn::Wait(_) if usable => Some(cached(&head.headers, page)),
+        Turn::Wait(mut done) => {
+            let result = timeout(app.pool.request_timeout(), done.changed()).await;
+            if matches!(result, Ok(Ok(()))) && *done.borrow() && page.if_error() {
+                return Some(cached(&head.headers, page));
+            }
+            let page = app.cache.as_ref()?.get(key, &head.headers)?;
+            Some(cached(&head.headers, page))
+        }
+    }
+}
+
+async fn replace(
+    app: Arc<App>,
+    mut head: Parts,
+    peer: Arc<str>,
+    key: Vec<u8>,
+    old: Stored,
+    done: watch::Sender<bool>,
+) -> Response<Body> {
+    let Some(cache) = app.cache.as_ref() else {
+        return plain(StatusCode::INTERNAL_SERVER_ERROR);
+    };
+    let asked = head.headers.clone();
+    // The other clients need the page, not a 304 for this one.
+    head.headers.remove(header::IF_NONE_MATCH);
+    head.headers.remove(header::IF_MODIFIED_SINCE);
+    let reply = forward(&app, &head, &peer, Bytes::new()).await;
+    let (Reply::Full(status, ..) | Reply::Stream(status, ..) | Reply::Failed(status)) = &reply;
+    if matches!(status.as_u16(), 500 | 502 | 503 | 504) {
+        let _ = done.send(true);
+        if old.if_error() {
+            return cached(&asked, old);
+        }
+    }
+    match reply {
+        Reply::Failed(status) => plain(status),
+        Reply::Stream(status, mut headers, channel) => {
+            headers.remove(header::CONTENT_LENGTH);
+            cache.remove(&key, &old);
+            respond(status, headers, channel.boxed())
+        }
+        Reply::Full(status, mut headers, body) => {
+            headers.remove(header::CONTENT_LENGTH);
+            cache.put(&key, &head.headers, status, &headers, &body, Some(&old));
+            if let Some(page) = cache.get(&key, &asked) {
+                return cached(&asked, page);
+            }
+            if !*done.borrow() {
+                cache.remove(&key, &old);
+            }
+            respond(status, headers, whole(body))
+        }
+    }
+}
+
 async fn handle(app: Arc<App>, peer: Arc<str>, request: Request<Incoming>) -> Response<Body> {
     let (head, mut body) = request.into_parts();
     if head.method == Method::CONNECT {
@@ -376,9 +494,21 @@ async fn handle(app: Arc<App>, peer: Arc<str>, request: Request<Incoming>) -> Re
     if native.is_none()
         && let Some(cache) = cache
         && readable
-        && let Some(page) = cache.get(&key, &head.headers)
     {
-        return cached(&head.headers, page);
+        // Only a GET without a body can replace a page.
+        if head.method == Method::GET && body.is_end_stream() {
+            match cache.claim(&key, &head.headers) {
+                Some((page, None)) => return cached(&head.headers, page),
+                Some((page, Some(turn))) => {
+                    if let Some(response) = expired(&app, &head, &peer, &key, page, turn).await {
+                        return response;
+                    }
+                }
+                None => {}
+            }
+        } else if let Some(page) = cache.get(&key, &head.headers) {
+            return cached(&head.headers, page);
+        }
     }
     let limit = app.pool.request_timeout();
     let body = match timeout(limit, Limited::new(&mut body, app.max_body).collect()).await {
@@ -406,23 +536,7 @@ async fn handle(app: Arc<App>, peer: Arc<str>, request: Request<Incoming>) -> Re
             Err(_) => return plain(StatusCode::GATEWAY_TIMEOUT),
         }
     }
-    let form = if multipart::is_form(&head.headers) {
-        match multipart::parse(&head.headers, &body) {
-            Some(form) => Some(form),
-            None => return plain(StatusCode::BAD_REQUEST),
-        }
-    } else {
-        None
-    };
-    let server = server_params(&head, &peer, body.len(), form.as_ref());
-    let Some(lease) = app.pool.lease().await else {
-        return plain(StatusCode::SERVICE_UNAVAILABLE);
-    };
-    let (sender, reply) = oneshot::channel();
-    tokio::spawn(exchange(lease, server, body, limit, sender));
-    let reply = reply
-        .await
-        .unwrap_or(Reply::Failed(StatusCode::BAD_GATEWAY));
+    let reply = forward(&app, &head, &peer, body).await;
     let is_head = head.method == Method::HEAD;
     match reply {
         Reply::Failed(status) => plain(status),
@@ -437,7 +551,7 @@ async fn handle(app: Arc<App>, peer: Arc<str>, request: Request<Incoming>) -> Re
             }
             if let Some(cache) = cache {
                 if readable && !is_head {
-                    cache.put(&key, &head.headers, status, &headers, &body);
+                    cache.put(&key, &head.headers, status, &headers, &body, None);
                 } else if !head.method.is_safe() && status.as_u16() < 400 {
                     cache.forget(&key);
                 }
@@ -503,6 +617,26 @@ async fn accept(listener: &Listener, app: &Arc<App>, graceful: &GracefulShutdown
             // Out of file descriptors, for example. Do not spin.
             eprintln!("symfony-server: accept: {e}");
             tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+}
+
+/// Only this program knows its routes, and only PHP knows the others.
+fn check_routes(config: &Config, routes: &Routes) -> std::process::ExitCode {
+    let code = include_str!("check-routes.php").trim_start_matches("<?php");
+    let status = std::process::Command::new(&config.php)
+        .args(["-d", "display_errors=stderr"])
+        .args(&config.php_args)
+        .args(["-r", code, "--"])
+        .arg(&config.app)
+        .args(routes.list())
+        .status();
+    match status {
+        Ok(status) if status.success() => std::process::ExitCode::SUCCESS,
+        Ok(_) => std::process::ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("symfony-server: unable to start PHP: {e}");
+            std::process::ExitCode::FAILURE
         }
     }
 }
@@ -594,6 +728,17 @@ impl Server {
         self
     }
 
+    /// Run this before each route added after it. Return the request to go on,
+    /// Err(Some(response)) to answer, or Err(None) to let PHP handle it.
+    pub fn check<F, A>(mut self, check: F) -> Self
+    where
+        F: Fn(Call) -> A + Send + Sync + 'static,
+        A: Future<Output = Result<Call, Option<Response<Bytes>>>> + Send + 'static,
+    {
+        self.routes.check(check);
+        self
+    }
+
     /// Read the command line and serve until a stop signal.
     pub fn run(self) -> std::process::ExitCode {
         let args: Vec<_> = std::env::args().skip(1).collect();
@@ -608,6 +753,13 @@ impl Server {
                 return std::process::ExitCode::from(2);
             }
         };
+        if options.check_routes {
+            if self.routes.is_empty() {
+                println!("This program has no Rust routes.");
+                return std::process::ExitCode::SUCCESS;
+            }
+            return check_routes(&options.pool, &self.routes);
+        }
         let mut runtime = tokio::runtime::Builder::new_multi_thread();
         if self.routes.is_empty() {
             // PHP needs the other cores.

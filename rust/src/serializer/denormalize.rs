@@ -280,7 +280,7 @@ impl Denormalizer<'_> {
                 && common.fn_flags & (1 << 14) == 0
         });
         if class == "stdClass"
-            || u32::from(entry.type_.unsigned_abs()) != 2
+            || entry.type_ as u8 != 2
             || entry.ce_flags & BLOCKED != 0
             || !constructor
             || !self.base.known()?
