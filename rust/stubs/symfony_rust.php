@@ -3473,6 +3473,10 @@ function symfony_rust_route_generate(object $generator, string $name, #[Sensitiv
 {
 }
 
+function symfony_rust_validates(object $validator, #[SensitiveParameter] mixed $value): bool
+{
+}
+
 function symfony_rust_read_path(object|array $root, #[SensitiveParameter] mixed $path, array $cache): mixed
 {
 }

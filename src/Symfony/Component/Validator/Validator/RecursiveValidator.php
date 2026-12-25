@@ -15,12 +15,15 @@ use Psr\Container\ContainerInterface;
 use Symfony\Component\Validator\Constraint;
 use Symfony\Component\Validator\Constraints\GroupSequence;
 use Symfony\Component\Validator\ConstraintValidatorFactoryInterface;
+use Symfony\Component\Validator\ConstraintViolationList;
 use Symfony\Component\Validator\ConstraintViolationListInterface;
 use Symfony\Component\Validator\Context\ExecutionContextFactoryInterface;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
 use Symfony\Component\Validator\Mapping\Factory\MetadataFactoryInterface;
 use Symfony\Component\Validator\Mapping\MetadataInterface;
 use Symfony\Component\Validator\ObjectInitializerInterface;
+
+use function symfony_rust_validates as isCertainlyValid;
 
 /**
  * Recursive implementation of {@link ValidatorInterface}.
@@ -80,6 +83,11 @@ class RecursiveValidator implements ValidatorInterface
 
     public function validate(mixed $value, Constraint|array|null $constraints = null, string|GroupSequence|array|null $groups = null): ConstraintViolationListInterface
     {
+        // Rust returns false, before any effect, unless the value is certainly valid.
+        if (null === $constraints && null === $groups && \defined('SYMFONY_RUST_ABI_1') && isCertainlyValid($this, $value)) {
+            return new ConstraintViolationList();
+        }
+
         return $this->startContext($value)
             ->validate($value, $constraints, $groups)
             ->getViolations();

@@ -22,6 +22,7 @@ mod runtime;
 mod scoped;
 mod serializer;
 mod subscriber;
+mod validator;
 mod values;
 mod wrapped;
 mod yaml;
@@ -181,5 +182,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
     let module = routing::register(module);
     let module = http_kernel::register(module);
     let module = yaml::register(module);
+    let module = validator::register(module);
     http_foundation::register(module)
 }

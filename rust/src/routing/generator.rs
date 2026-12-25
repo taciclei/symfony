@@ -3,86 +3,20 @@
 use super::localized::{lookup, matches_default};
 use super::pattern::accepts;
 use super::{authority, encoding, export};
-use crate::values::{Entry, builtin_function, lookup_string, packed, visit};
-use ext_php_rs::ffi::{zend_hash_str_find, zend_property_info};
+use crate::values::{Entry, Layout, builtin_function, lookup_string, packed, visit};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
-use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
+use ext_php_rs::zend::ExecutorGlobals;
 use std::cell::Cell;
 
 const GENERATOR: &[u8] = br"Symfony\Component\Routing\Generator\CompiledUrlGenerator";
 const CONTEXT: &[u8] = br"Symfony\Component\Routing\RequestContext";
-const ACC_STATIC: u32 = 1 << 4;
 
 // The values of UrlGeneratorInterface.
 const ABSOLUTE_URL: i64 = 0;
 const ABSOLUTE_PATH: i64 = 1;
 const NETWORK_PATH: i64 = 3;
-
-/// The slots of one class, valid until the end of the request.
-#[derive(Clone, Copy)]
-struct Layout<const N: usize> {
-    class: *const ClassEntry,
-    offsets: [usize; N],
-}
-
-impl<const N: usize> Layout<N> {
-    const EMPTY: Self = Self {
-        class: std::ptr::null(),
-        offsets: [0; N],
-    };
-
-    /// Borrow the declared properties of an object of exactly this class.
-    #[inline]
-    fn read<'a>(
-        cache: &Cell<Self>,
-        object: &'a Zval,
-        class_name: &[u8],
-        names: [&str; N],
-    ) -> Option<[&'a Zval; N]> {
-        let object = object.dereference().object()?;
-        let mut layout = cache.get();
-        if !std::ptr::eq(object.ce, layout.class) {
-            layout = Self::resolve(object.ce, class_name, names)?;
-            cache.set(layout);
-        }
-        Some(layout.offsets.map(|offset| {
-            // SAFETY: The offset belongs to this exact class. The object owns
-            // the slot, and no PHP code runs while it is borrowed. A lazy or
-            // uninitialized object has undefined slots, which no reader accepts.
-            let slot = unsafe { &*std::ptr::from_ref(object).byte_add(offset).cast::<Zval>() };
-            slot.dereference()
-        }))
-    }
-
-    #[cold]
-    fn resolve(class: *mut ClassEntry, class_name: &[u8], names: [&str; N]) -> Option<Self> {
-        // SAFETY: A live object keeps its class, and the class its name and
-        // its property descriptors.
-        unsafe {
-            let entry = class.as_ref()?;
-            if entry.name.as_ref()?.as_bytes() != class_name {
-                return None;
-            }
-            let mut offsets = [0; N];
-            for (offset, name) in offsets.iter_mut().zip(names) {
-                let info =
-                    zend_hash_str_find(&entry.properties_info, name.as_ptr().cast(), name.len())
-                        .as_ref()?
-                        .value
-                        .ptr
-                        .cast::<zend_property_info>()
-                        .as_ref()?;
-                if info.flags & ACC_STATIC != 0 || !info.hooks.is_null() {
-                    return None;
-                }
-                *offset = info.offset as usize;
-            }
-            Some(Self { class, offsets })
-        }
-    }
-}
 
 thread_local! {
     static GENERATOR_LAYOUT: Cell<Layout<5>> = const { Cell::new(Layout::EMPTY) };
@@ -99,6 +33,7 @@ extern "C" fn symfony_route_generator_reset() {
     PATH_TABLE.set(std::ptr::null());
     FUNCTIONS.set(0);
     STARTED.set(false);
+    crate::validator::reset();
 }
 
 unsafe extern "C" {
