@@ -110,7 +110,7 @@ bool symfony_zend_call_public(const zval *receiver, const char *name, size_t len
 const zval *symfony_zend_public_slot(const zval *value, zend_string *name)
 {
     zend_object *object = Z_OBJ_P(value);
-    if (zend_object_is_lazy(object)) {
+    if (object->handlers->read_property != zend_std_read_property || zend_object_is_lazy(object)) {
         return NULL;
     }
     const zend_property_info *info = zend_hash_find_ptr(&object->ce->properties_info, name);

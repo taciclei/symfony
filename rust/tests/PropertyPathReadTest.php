@@ -46,6 +46,17 @@ final class PropertyPathReadTest extends TestCase
         }
     }
 
+    public function testInternalClassesReadTheirOwnProperties()
+    {
+        $date = new class('P3Y') extends \DateInterval {
+            public $y = 'property';
+        };
+        $accessor = new PropertyAccessor();
+        for ($i = 0; $i < 3; ++$i) {
+            self::assertSame($date->y, $accessor->getValue(['date' => $date], '[date].y'));
+        }
+    }
+
     public function testValuesAreNotSharedWithTheSource()
     {
         $value = ['b' => 1];
