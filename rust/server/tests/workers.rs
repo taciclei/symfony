@@ -263,6 +263,10 @@ fn commands_do_not_read_the_requests_for_workers() {
         let mut text = String::new();
         reader.read_to_string(&mut text).unwrap();
         assert!(text.ends_with("\r\n\r\nread: 0"), "{option}: {text}");
+        // PHP cannot remove these files because of open_basedir.
+        let files = server.files(0);
+        drop(server);
+        let _ = std::fs::remove_dir_all(files);
     }
 }
 

@@ -62,7 +62,7 @@ Requests from a Unix socket have the address `127.0.0.1`. Trust that proxy in Sy
 
 With the `pcntl` and `posix` extensions, one PHP process forks the workers and they share its OPcache, as in PHP-FPM. It never loads the application. Without these extensions, if `disable_functions` contains `pcntl_fork`, or if the temporary directory cannot hold a socket, the server gives the reason at startup and every worker compiles the application for itself.
 
-The first worker starts alone and fills the cache for the others. The forking process stops them all if the server disappears. It uses a private directory in the temporary directory and removes it when it stops. Another process takes its place if it dies.
+The first worker starts alone and fills the cache for the others. The forking process stops them all if the server disappears. It uses a private directory in the temporary directory and removes it when it stops. Another process takes its place if it dies. If the server is killed while `open_basedir` excludes the temporary directory, that directory remains.
 
 The server sets `opcache.revalidate_freq` and `opcache.file_update_protection` to 0, so that a new worker loads the current files. Change them with `--php-arg`. OPcache compares times in seconds. If a file changes twice in one second and a worker loads the first version, the second one is ignored until the next change or restart. Restart the server after a deployment. With `opcache.validate_timestamps=0`, only a restart of the server loads new code. `opcache_reset()` also waits for that restart.
 
