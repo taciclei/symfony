@@ -338,6 +338,8 @@ fn a_lost_temporary_directory_does_not_stop_the_server() {
     let parent = server.worker().1;
     std::fs::remove_dir_all(&directory).unwrap();
     kill(&parent);
+    // The parent may have started the next worker before it stopped.
+    server.text("/");
     for _ in 0..3 {
         assert_eq!(server.worker().1, server.process.id().to_string());
     }
