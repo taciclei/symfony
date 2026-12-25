@@ -22,7 +22,7 @@ Add `extension=symfony_rust` to an INI file that the CLI and PHP-FPM both read, 
 
 FrankenPHP needs the `zts` archive. Its configuration loads the extension [from an INI file](threads/README.md#try-it).
 
-A Linux binary needs the same glibc version as the build computer, or a newer one. Build on the oldest system that you support. The archives of the workflow need glibc 2.39, so they do not load on Debian 12.
+A Linux binary needs the same glibc version as the build computer, or a newer one. Build on the oldest system that you support. The workflow builds on Ubuntu 22.04 (glibc 2.35) and loads its archives on Debian 12 too.
 
 ## Status
 

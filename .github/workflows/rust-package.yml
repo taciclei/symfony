@@ -28,8 +28,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        # A binary needs at least the glibc version of its build system.
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
         threads: [nts, zts]
+        include:
+          - threads: nts
+            debian: php@sha256:a46a30aa1caf32c10565e24aba8c311842c48befea929bfe8881f4aaa6dd056d # 8.5-cli-bookworm
+          - threads: zts
+            debian: php@sha256:b0cb644c82d4aca1ac998d5a1a2e26706c11581e5caaf02c0a9a5c4aa976a195 # 8.5-zts-bookworm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,3 +67,13 @@ jobs:
               --no-configuration --do-not-cache-result --colors=never rust/tests)
           php "${tests[@]}"
           php -d extension="$SYMFONY_RUST_TEST_EXTENSION" "${tests[@]}"
+      - name: Load the archives on Debian 12
+        env:
+          DEBIAN: ${{ matrix.debian }}
+        run: |
+          unzip -q -o "$RUNNER_TEMP"/packages/symfony-server-*.zip -d "$RUNNER_TEMP/server"
+          docker run --rm -v "$RUNNER_TEMP/extension:/extension:ro" -v "$RUNNER_TEMP/server:/server:ro" "$DEBIAN" sh -euc '
+            grep PRETTY_NAME /etc/os-release
+            php -d extension=/extension/symfony_rust.so -r "exit(extension_loaded(\"symfony_rust\") && defined(\"SYMFONY_RUST_ABI_1\") ? 0 : 1);"
+            /server/symfony-server --help | head -n 1
+          '
