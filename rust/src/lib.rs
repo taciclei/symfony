@@ -19,6 +19,7 @@ mod relative_path;
 mod routing;
 mod runtime;
 mod scoped;
+mod serializer;
 mod subscriber;
 mod values;
 mod wrapped;
@@ -168,6 +169,7 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
     let module = dispatch::register(module);
     let module = subscriber::register(module);
     let module = scoped::register(module);
+    let module = serializer::register(module);
     let module = generic_event::register(module);
     let module = compiled::register(module);
     let module = wrapped::register(module);

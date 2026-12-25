@@ -1,0 +1,36 @@
+# Serializer in Rust
+
+`ObjectNormalizer` computes the attributes, groups and output names of a class again for each object. [Rust](src/serializer.rs) now resolves them once per class, groups and normalizer, keeps the result on the normalizer, and applies it to the other objects.
+
+| 200 objects with 7 attributes (µs per object) | PHP | Extension |
+| --- | ---: | ---: |
+| `Serializer::normalize()` | 15.8 | 3.2 |
+| `Serializer::denormalize()` | 70.5 | 8.5 |
+
+These are the lowest of 15 rounds on PHP 8.5.6 with CLI OPcache, macOS arm64. The objects contain an accessor pair, a nested object, an enumeration and a date.
+
+Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, date and JSON options. PHP keeps callbacks, the maximum depth, nested paths, discriminator maps, attribute contexts, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
+
+A plan stays valid for the life of the normalizer. Changing the metadata of a class after its first normalization has no effect on the plan.
+
+[Denormalization](src/serializer/denormalize.rs) checks all the values of an object before it creates anything. It handles constructor parameters, and scalar, array, date, enumeration and nested object types that already match, as well as arrays of dates, enumerations and objects. PHP builds the other objects from the start: variadic constructors, default values that are objects other than enumeration cases, missing arguments, unions, type conversions, collection classes, nested arrays of objects, error collection, XML and CSV. Setters still go through `setAttributeValue()`.
+
+An immutable object with seven constructor parameters, one of them an object, takes 47.4 microseconds in PHP and 5.6 with Rust (200 objects, lowest of 25 rounds).
+
+An order with ten line objects takes 155 microseconds in PHP and 16 with Rust (50 orders, lowest of 30 rounds).
+
+In a FrameworkBundle kernel with its default normalizers, a request that reads a JSON list of 100 such objects and returns it takes 7.1 ms in PHP and 1.1 ms with the extension (lowest of 60 requests). The two responses are identical.
+
+The figures above describe a process that keeps its plans, as in a worker. PHP-FPM starts each request without them, so PHP handles the first object of each class and Rust the next ones. These are the first calls of a new process with the same kernel and an OPcache file cache (median of 25 processes, µs):
+
+| Objects | `denormalize()` PHP | Extension | `normalize()` PHP | Extension |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2,248 | 2,269 | 598 | 569 |
+| 3 | 2,490 | 2,588 | 633 | 533 |
+| 10 | 2,937 | 2,584 | 776 | 547 |
+| 30 | 3,939 | 2,764 | 1,069 | 604 |
+| 100 | 7,656 | 3,294 | 2,234 | 823 |
+
+For fewer than about ten objects in a new process, `denormalize()` gains nothing and can lose up to 4%.
+
+Random comparisons found no difference with PHP: 65,000 sequences for normalization and 72,000 for denormalization, constructors included. Rust handled about 30% of the root objects in the first and 1 to 3% in the second, since most of the generated classes and options are unusual. A separate comparison of 45,000 sequences on arrays of objects found no difference either, with 30% of the root objects handled by Rust. The [tests](tests/NormalizationPlanTest.php) run on both backends.

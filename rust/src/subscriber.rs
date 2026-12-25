@@ -62,7 +62,7 @@ pub(crate) fn has_method(value: &Zval) -> PhpResult<bool> {
     Ok(result)
 }
 
-fn event_name(key: ArrayKey<'_>) -> PhpResult<Zval> {
+pub(crate) fn event_name(key: ArrayKey<'_>) -> PhpResult<Zval> {
     Ok(match key {
         ArrayKey::Long(index) => index.into_zval(false)?,
         ArrayKey::String(name) => name.into_zval(false)?,

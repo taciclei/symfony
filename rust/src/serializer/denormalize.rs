@@ -1,0 +1,942 @@
+use ext_php_rs::boxed::ZBox;
+use ext_php_rs::ffi::{
+    ZEND_ACC_PUBLIC, ZEND_ACC_STATIC, zend_call_known_function, zend_property_info,
+};
+use ext_php_rs::types::ZendObject;
+use ext_php_rs::zend::ClassEntry;
+
+use super::*;
+
+// Checked against the headers of the PHP used for this build.
+const ENUM: u32 = 1 << 28;
+const READONLY: u32 = 1 << 7;
+const VIRTUAL: u32 = 1 << 9;
+const SET_VISIBILITY: u32 = 7 << 10;
+// Unknown keys come from the input. Do not store an unlimited number.
+const KEYS: usize = 256;
+const FIRST: i64 = 1;
+
+const PATH: &str = "deserialization_path";
+const UNION: &str = "_union_member";
+const TYPE: &str = r"Symfony\Component\TypeInfo\Type\";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Scalar {
+    Int,
+    Text,
+    Float,
+    Bool,
+    Mixed,
+}
+
+impl Scalar {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "int" => Self::Int,
+            "string" => Self::Text,
+            "float" => Self::Float,
+            "bool" => Self::Bool,
+            "mixed" => Self::Mixed,
+            _ => return None,
+        })
+    }
+
+    fn accepts(self, value: &Zval) -> bool {
+        match self {
+            Self::Int => value.is_long(),
+            Self::Text => value.is_string(),
+            Self::Float => value.is_double(),
+            Self::Bool => value.is_bool(),
+            Self::Mixed => true,
+        }
+    }
+}
+
+// The first field of a row. The others are the attribute, the class or the
+// scalar name, whether null is accepted and whether the write is direct.
+const UNSUPPORTED: i64 = -1;
+const IGNORED: i64 = 0;
+const RAW: i64 = 1;
+const SCALAR: i64 = 2;
+const ARRAY: i64 = 3;
+const LIST: i64 = 4;
+const OBJECTS: i64 = 5;
+// Arrays of objects, by accepted keys.
+const ANY_KEYS: i64 = 6;
+const INT_KEYS: i64 = 7;
+const TEXT_KEYS: i64 = 8;
+const IN_ORDER: i64 = 9;
+
+enum Step {
+    Keep(Zval),
+    Nested(Zval, String),
+    Builtin(Zval, String, Zval),
+    Items(Vec<(Zval, Step)>),
+}
+
+struct Write {
+    attribute: Zval,
+    direct: bool,
+    step: Step,
+}
+
+struct Denormalizer<'a> {
+    base: Run<'a>,
+    json: bool,
+    // The context of the current object, as in denormalize().
+    context: Zval,
+    ready: bool,
+    depth: usize,
+}
+
+pub(super) fn text(value: &str) -> PhpResult<Zval> {
+    value.into_zval(false).map_err(Into::into)
+}
+
+fn put(context: &mut Zval, name: &str, value: Zval) -> PhpResult {
+    insert(context, &text(name)?, value)
+}
+
+fn options(context: &ZendHashTable) -> Option<String> {
+    let mut result = String::new();
+    let plain = visit(context, |entry| {
+        let value = entry.value;
+        match entry.key.and_then(|key| key.as_str().ok()) {
+            Some("groups") => group_key(value.dereference(), &mut result),
+            Some("cache_key") => value.str().is_some_and(|key| !matches!(key, "" | "0")),
+            // The constructor and the properties extend the path "0" differently.
+            Some(PATH) => value.str().is_some_and(|path| path != "0"),
+            Some("key_type" | "value_type" | "_read_attributes" | UNION) => true,
+            Some("enable_type_conversion") => value.bool() == Some(false),
+            Some(name) => neutral(name),
+            None => false,
+        }
+    });
+    plain.then_some(result)
+}
+
+impl Denormalizer<'_> {
+    // Follow the order in which denormalize() completes its context.
+    fn prepare(&mut self) -> PhpResult {
+        if self.ready {
+            return Ok(());
+        }
+        self.ready = true;
+        let mut context = copy(&self.context);
+        put(&mut context, "_read_attributes", Zval::from(false))?;
+        if context
+            .array()
+            .is_some_and(|array| array.get("cache_key").is_none())
+        {
+            let key = scoped(
+                self.base.normalizer,
+                "getCacheKey",
+                vec![&self.base.format, &context],
+            )?;
+            put(&mut context, "cache_key", key)?;
+        }
+        for name in ["key_type", "value_type", UNION] {
+            drop(crate::registry::remove(&mut context, &text(name)?)?);
+        }
+        if context
+            .array()
+            .is_some_and(|array| array.get("enable_type_conversion").is_none())
+        {
+            put(&mut context, "enable_type_conversion", Zval::from(false))?;
+        }
+        self.context = context;
+        Ok(())
+    }
+
+    fn attribute_context(&mut self, attribute: &Zval, child: bool) -> PhpResult<Zval> {
+        self.prepare()?;
+        let mut context = copy(&self.context);
+        let read = |name| {
+            self.context
+                .array()
+                .and_then(|context| context.get(name))
+                .and_then(|value| value.dereference().string())
+        };
+        let attribute = attribute.string().unwrap_or_default();
+        let path = match read(PATH) {
+            Some(path) if !matches!(path.as_str(), "" | "0") => format!("{path}.{attribute}"),
+            _ => attribute.clone(),
+        };
+        put(&mut context, PATH, text(&path)?)?;
+        if child {
+            let key = read("cache_key").ok_or_else(|| PhpException::from("Missing cache key."))?;
+            put(
+                &mut context,
+                "cache_key",
+                text(&format!("{key}-{attribute}"))?,
+            )?;
+        }
+        Ok(context)
+    }
+
+    fn cached(&self, key: &Zval) -> Option<Zval> {
+        let plans = self.base.field("normalizationPlans")?.array()?;
+        lookup_string(plans, key).map(copy)
+    }
+
+    // The rows of a class. Null means that PHP must build its objects.
+    fn class_plan(&mut self, class: &str, entry: &ClassEntry) -> PhpResult<(Zval, bool)> {
+        let key = text(&format!("d\0{class}\0{}", self.base.options.groups))?;
+        // PHP-FPM builds the plans again for each request, and a plan costs
+        // more than one object. PHP handles the first object of each class.
+        let seen = match self.cached(&key) {
+            Some(plan) if plan.is_long() => plan.long().unwrap_or_default(),
+            Some(plan) => return Ok((key, plan.is_array())),
+            None => 0,
+        };
+        if seen < FIRST {
+            self.base.store(&key, (seen + 1).into_zval(false)?)?;
+            return Ok((key, false));
+        }
+        let supported = self.supported(class, entry)?;
+        let parameters = if supported {
+            self.parameters(class, entry)?
+        } else {
+            None
+        };
+        let supported = parameters.is_some();
+        let mut plan = Zval::null();
+        if let Some(parameters) = parameters {
+            // The input cannot use the empty key.
+            plan = Zval::new_array();
+            insert(&mut plan, &text("")?, parameters)?;
+        }
+        self.base.store(&key, plan)?;
+        Ok((key, supported))
+    }
+
+    fn supported(&mut self, class: &str, entry: &ClassEntry) -> PhpResult<bool> {
+        // Interfaces, traits, enumerations and both kinds of abstract class.
+        const BLOCKED: u32 = 1 | 1 << 1 | 1 << 4 | 1 << 6 | ENUM;
+        // SAFETY: Zend owns the optional constructor of the linked class.
+        let constructor = unsafe { entry.constructor.as_ref() }.is_none_or(|method| {
+            // SAFETY: Every function starts with the common fields.
+            let common = unsafe { &method.common };
+            common.fn_flags & ZEND_ACC_PUBLIC != 0
+                // Variadic functions do not count their last parameter.
+                && common.fn_flags & (1 << 14) == 0
+        });
+        if class == "stdClass"
+            || u32::from(entry.type_.unsigned_abs()) != 2
+            || entry.ce_flags & BLOCKED != 0
+            || !constructor
+            || !self.base.known()?
+            // PHP rejects these options, even without data.
+            || !self.extra() && self.base.field("classMetadataFactory").is_none_or(Zval::is_null)
+        {
+            return Ok(false);
+        }
+        let name = text(class)?;
+        if let Some(resolver) = self.base.resolver()
+            && (!call(&resolver, c"getmappingforclass", [copy(&name)])?.is_null()
+                || !call(&resolver, c"getmappingformappedobject", [copy(&name)])?.is_null())
+        {
+            return Ok(false);
+        }
+        self.prepare()?;
+        let nested = scoped(
+            self.base.normalizer,
+            "getNestedAttributes",
+            vec![&name, &self.context],
+        )?;
+        Ok(empty(Some(&nested)))
+    }
+
+    fn allows(&self, class: &Zval, attribute: &Zval, context: &Zval) -> PhpResult<bool> {
+        let normalizer = self.base.normalizer;
+        let allowed = scoped(
+            normalizer,
+            "getAllowedAttributes",
+            vec![class, context, &true],
+        )?;
+        let listed = allowed.bool() == Some(false)
+            || allowed
+                .array()
+                .is_some_and(|names| names.values().any(|name| name.str() == attribute.str()));
+        let format = &self.base.format;
+        Ok(listed
+            && scoped(
+                normalizer,
+                "isAllowedAttribute",
+                vec![class, attribute, format, context],
+            )?
+            .bool()
+                == Some(true))
+    }
+
+    // Whether the metadata adds no option for this attribute.
+    fn plain(&self, class: &Zval, attribute: &Zval, context: &Zval) -> PhpResult<bool> {
+        let normalizer = self.base.normalizer;
+        let metadata = scoped(normalizer, "getAttributeMetadata", vec![class, attribute])?;
+        if metadata.is_null() {
+            return Ok(true);
+        }
+        let groups = scoped(normalizer, "getGroups", vec![context])?;
+        Ok(is(
+            &metadata,
+            &[r"Symfony\Component\Serializer\Mapping\AttributeMetadata"],
+        ) && empty(Some(&call(
+            &metadata,
+            c"getdenormalizationcontextforgroups",
+            [groups],
+        )?)))
+    }
+
+    // One row per constructor parameter. None leaves the class to PHP.
+    fn parameters(&mut self, class: &str, entry: &ClassEntry) -> PhpResult<Option<Zval>> {
+        let mut rows = Zval::new_array();
+        // SAFETY: Zend owns the optional constructor of the linked class.
+        let count = unsafe { entry.constructor.as_ref() }.map_or(0, |method| {
+            // SAFETY: Every function starts with the common fields.
+            unsafe { method.common.num_args }
+        });
+        if count == 0 {
+            return Ok(Some(rows));
+        }
+        self.prepare()?;
+        let context = copy(&self.context);
+        let name = text(class)?;
+        let converter = self
+            .base
+            .field("nameConverter")
+            .map(copy)
+            .unwrap_or_default();
+        let reflection = ClassEntry::try_find("ReflectionClass")
+            .ok_or_else(|| PhpException::from("Missing reflection."))?;
+        let reflection = ZendObject::new(reflection).into_zval(false)?;
+        call(&reflection, c"__construct", [copy(&name)])?;
+        let constructor = call(&reflection, c"getconstructor", [])?;
+        let parameters = call(&constructor, c"getparameters", [])?;
+        let Some(parameters) = parameters.array() else {
+            return Ok(None);
+        };
+        for parameter in parameters.values() {
+            let truth =
+                |method| Ok::<_, PhpException>(call(parameter, method, [])?.bool() == Some(true));
+            let attribute = call(parameter, c"getname", [])?;
+            if truth(c"ispassedbyreference")? || !self.plain(&name, &attribute, &context)? {
+                return Ok(None);
+            }
+            let key = if converter.is_null() {
+                copy(&attribute)
+            } else {
+                call(
+                    &converter,
+                    c"normalize",
+                    [
+                        copy(&attribute),
+                        copy(&name),
+                        copy(&self.base.format),
+                        copy(&context),
+                    ],
+                )?
+            };
+            if !matches!(
+                crate::registry::key(&key)?,
+                ext_php_rs::types::ArrayKey::ZendString(_)
+            ) || key.str() == Some("")
+            {
+                return Ok(None);
+            }
+            let optional = truth(c"isdefaultvalueavailable")?;
+            let nulls = truth(c"allowsnull")?;
+            let typed = truth(c"hastype")?;
+            let default = if optional {
+                call(parameter, c"getdefaultvalue", [])?
+            } else {
+                Zval::null()
+            };
+            if !constant(&default) {
+                return Ok(None);
+            }
+            let allowed = self.allows(&name, &attribute, &context)?;
+            let mut form = None;
+            if allowed {
+                let kind = scoped(self.base.normalizer, "getType", vec![&name, &attribute])?;
+                let declared = call(parameter, c"gettype", [])?;
+                let declared = if declared.is_null() {
+                    String::new()
+                } else {
+                    call(&declared, c"__tostring", [])?
+                        .string()
+                        .unwrap_or_default()
+                };
+                if !kind.is_null() {
+                    form = describe(kind)?.filter(|(kind, detail, _)| {
+                        let expected = if matches!(*kind, ARRAY | LIST | ANY_KEYS..=IN_ORDER) {
+                            Some("array")
+                        } else {
+                            detail.str()
+                        };
+                        let declared = declared.strip_prefix('?').unwrap_or(&declared);
+                        matches!(declared, "" | "mixed") || Some(declared) == expected
+                    });
+                }
+            }
+            let (kind, detail, nullable) = form.unwrap_or((UNSUPPORTED, Zval::null(), false));
+            let mut row = row(kind, &attribute, detail, nullable, allowed)?;
+            let values = crate::listener_array(&mut row)?;
+            values.push(key)?;
+            values.push(Zval::from(nulls))?;
+            // Without a type, PHP reports the missing argument.
+            values.push(Zval::from(optional || typed && nulls))?;
+            values.push(default)?;
+            crate::listener_array(&mut rows)?.push(row)?;
+        }
+        Ok(Some(rows))
+    }
+
+    fn extra(&self) -> bool {
+        self.base
+            .field("defaultContext")
+            .and_then(Zval::array)
+            .and_then(|options| options.get("allow_extra_attributes"))
+            .is_some_and(|allowed| allowed.dereference().bool() == Some(true))
+    }
+
+    fn row(&mut self, plan: &Zval, class: &str, entry: &ClassEntry, key: &Zval) -> PhpResult<Zval> {
+        let known = self.cached(plan).unwrap_or_default();
+        let count = known.array().map_or(0, ZendHashTable::len);
+        if let Some(row) = known.array().and_then(|rows| lookup_string(rows, key)) {
+            return Ok(copy(row));
+        }
+        if count >= KEYS {
+            return Ok(Zval::null());
+        }
+        drop(known);
+        let row = self.build(class, entry, key)?.unwrap_or_default();
+        if let Some(mut rows) = self.cached(plan) {
+            // This replaces the array that the normalizer holds. The rows
+            // contain no objects, so the old one runs no destructor.
+            insert(&mut rows, key, copy(&row))?;
+            self.base.store(plan, rows)?;
+        }
+        Ok(row)
+    }
+
+    fn build(&mut self, class: &str, entry: &ClassEntry, key: &Zval) -> PhpResult<Option<Zval>> {
+        self.prepare()?;
+        let normalizer = self.base.normalizer;
+        let context = copy(&self.context);
+        let format = copy(&self.base.format);
+        let name = text(class)?;
+        let converter = self
+            .base
+            .field("nameConverter")
+            .map(copy)
+            .unwrap_or_default();
+        let mut attribute = copy(key);
+        if !converter.is_null() {
+            let convert = |method, value: &Zval| {
+                call(
+                    &converter,
+                    method,
+                    [copy(value), copy(&name), copy(&format), copy(&context)],
+                )
+            };
+            attribute = convert(c"denormalize", key)?;
+            if attribute.str() == key.str()
+                && convert(c"normalize", &attribute)?.str() != attribute.str()
+            {
+                return Ok(None);
+            }
+        }
+        if !attribute.is_string() {
+            return Ok(None);
+        }
+        if !self.allows(&name, &attribute, &context)? {
+            let ignored = self.extra();
+            return ignored
+                .then(|| row(IGNORED, &attribute, Zval::null(), false, false))
+                .transpose();
+        }
+        let declared = scoped(
+            normalizer,
+            "getAttributeForMetadata",
+            vec![&name, &attribute, &context],
+        )?;
+        if !self.plain(&name, &declared, &context)? {
+            return Ok(None);
+        }
+        let direct = direct(entry, &attribute);
+        let mut kind = scoped(normalizer, "getType", vec![&name, &attribute])?;
+        if kind.is_null() {
+            return row(RAW, &attribute, Zval::null(), true, direct).map(Some);
+        }
+        kind = scoped(
+            normalizer,
+            "adaptTypeToWriteTarget",
+            vec![&kind, &name, &attribute, &context],
+        )?;
+        let Some((kind, detail, nullable)) = describe(kind)? else {
+            return Ok(None);
+        };
+        row(kind, &attribute, detail, nullable, direct).map(Some)
+    }
+
+    // Decide how to write a value before running any user code. None leaves
+    // the whole object to PHP.
+    fn step(&self, row: &[Zval], value: &Zval) -> Option<Step> {
+        let value = value.dereference();
+        let (kind, detail) = (row[0].long()?, row[2].str().unwrap_or_default());
+        if kind == RAW {
+            return Some(Step::Keep(copy(value)));
+        }
+        if value.is_null() && (row[3].bool() == Some(true)) {
+            return Some(Step::Keep(Zval::null()));
+        }
+        match kind {
+            SCALAR => {
+                let scalar = Scalar::parse(detail)?;
+                if scalar == Scalar::Float && self.json && value.is_long() {
+                    return Some(Step::Keep(Zval::from(value.long()? as f64)));
+                }
+                scalar.accepts(value).then(|| Step::Keep(copy(value)))
+            }
+            ARRAY | LIST => {
+                let scalar = Scalar::parse(detail)?;
+                let items = value.array()?;
+                let mut next = 0;
+                visit(items, |entry| {
+                    let ordered = entry.key.is_none() && entry.index == next;
+                    next += 1;
+                    (kind == ARRAY || ordered) && scalar.accepts(entry.value.dereference())
+                })
+                .then(|| Step::Keep(copy(value)))
+            }
+            OBJECTS => self.object_step(value, detail),
+            ANY_KEYS..=IN_ORDER => {
+                let items = value.array()?;
+                if !self.arrays(detail) {
+                    return None;
+                }
+                let mut steps = Vec::with_capacity(items.len());
+                visit(items, |entry| {
+                    let accepted = match kind {
+                        INT_KEYS => entry.key.is_none(),
+                        TEXT_KEYS => entry.key.is_some(),
+                        IN_ORDER => entry.key.is_none() && entry.index == steps.len() as u64,
+                        _ => true,
+                    };
+                    let key = match entry.key {
+                        Some(key) => key.as_str().ok().and_then(|key| text(key).ok()),
+                        None => (entry.index as i64).into_zval(false).ok(),
+                    };
+                    let step = self.object_step(entry.value.dereference(), detail);
+                    match (key, step) {
+                        (Some(key), Some(step)) if accepted => {
+                            steps.push((key, step));
+                            true
+                        }
+                        _ => false,
+                    }
+                })
+                .then_some(Step::Items(steps))
+            }
+            _ => None,
+        }
+    }
+
+    fn object_step(&self, value: &Zval, class: &str) -> Option<Step> {
+        if value.is_object() {
+            return None;
+        }
+        let normalizer = self.base.selected_in("denormalizerCache", class)??;
+        if is(
+            normalizer,
+            &[
+                r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer",
+                r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer",
+            ],
+        ) {
+            return Some(Step::Builtin(
+                copy(value),
+                class.to_owned(),
+                copy(normalizer),
+            ));
+        }
+        (value.is_array() && same(normalizer, self.base.normalizer))
+            .then(|| Step::Nested(copy(value), class.to_owned()))
+    }
+
+    // Whether the serializer gives arrays of this class to ArrayDenormalizer.
+    fn arrays(&self, class: &str) -> bool {
+        const ARRAYS: &str = r"Symfony\Component\Serializer\Normalizer\ArrayDenormalizer";
+        self.base
+            .first_in("denormalizerCache", &format!("{class}[]"))
+            .is_some_and(|(normalizer, _)| {
+                is(normalizer, &[ARRAYS])
+                    && declared_field(normalizer, ARRAYS, "denormalizer")
+                        .is_some_and(|serializer| same(serializer, &self.base.serializer))
+            })
+    }
+
+    fn apply(&mut self, data: &Zval, class: &str) -> PhpResult<Option<Zval>> {
+        let Some(entries) = data.array().filter(|_| self.depth < DEPTH) else {
+            return Ok(None);
+        };
+        let Some(entry) = ClassEntry::try_find(class) else {
+            return Ok(None);
+        };
+        if entry.name() != Some(class) {
+            return Ok(None);
+        }
+        let (plan, supported) = self.class_plan(class, entry)?;
+        if !supported {
+            return Ok(None);
+        }
+        let known = self.cached(&plan).unwrap_or_default();
+        let parameters = known
+            .array()
+            .and_then(|rows| rows.get(""))
+            .map(copy)
+            .unwrap_or_default();
+        drop(known);
+        let parameters = parameters.array().and_then(packed).unwrap_or_default();
+        let mut arguments = Vec::with_capacity(parameters.len());
+        for row in parameters {
+            let Some(row) = row.array().and_then(packed).filter(|row| row.len() == 9) else {
+                return Ok(None);
+            };
+            let provided = row[4].bool() == Some(true);
+            let value = lookup_string(entries, &row[5]).filter(|_| provided);
+            let step = match value {
+                Some(value) if value.is_null() => {
+                    (row[6].bool() == Some(true)).then(|| Step::Keep(Zval::null()))
+                }
+                Some(value) => self.step(row, value),
+                None if row[7].bool() == Some(true) => Some(Step::Keep(copy(&row[8]))),
+                None => None,
+            };
+            let Some(step) = step else {
+                return Ok(None);
+            };
+            arguments.push((copy(&row[1]), step));
+        }
+        let mut writes = Vec::with_capacity(entries.len());
+        for (key, value) in entries.iter() {
+            let key = crate::subscriber::event_name(key)?;
+            if !key.is_string() || key.str() == Some("") {
+                return Ok(None);
+            }
+            let consumed = parameters.iter().filter_map(Zval::array).any(|row| {
+                row.get_index(4).and_then(Zval::bool) == Some(true)
+                    && row.get_index(5).and_then(Zval::str) == key.str()
+            });
+            if consumed {
+                continue;
+            }
+            let row = self.row(&plan, class, entry, &key)?;
+            let Some(row) = row.array().and_then(packed).filter(|row| row.len() == 5) else {
+                return Ok(None);
+            };
+            if row[0].long() == Some(IGNORED) {
+                continue;
+            }
+            let Some(step) = self.step(row, value) else {
+                return Ok(None);
+            };
+            writes.push(Write {
+                attribute: copy(&row[1]),
+                direct: row[4].bool() == Some(true),
+                step,
+            });
+        }
+        let mut values = Vec::with_capacity(arguments.len());
+        for (attribute, step) in arguments {
+            values.push(self.run(&attribute, step)?);
+        }
+        let object = create(entry, &mut values)?;
+        for write in writes {
+            let value = self.run(&write.attribute, write.step)?;
+            if write.direct && assign(&object, &write.attribute, &value)? {
+                continue;
+            }
+            let context = self.attribute_context(&write.attribute, false)?;
+            scoped(
+                self.base.normalizer,
+                "setAttributeValue",
+                vec![
+                    &object,
+                    &write.attribute,
+                    &value,
+                    &self.base.format,
+                    &context,
+                ],
+            )?;
+        }
+        Ok(Some(object))
+    }
+
+    fn run(&mut self, attribute: &Zval, step: Step) -> PhpResult<Zval> {
+        match step {
+            Step::Keep(value) => Ok(value),
+            Step::Items(items) => {
+                let mut result = Zval::new_array();
+                if items.is_empty() {
+                    return Ok(result);
+                }
+                let shared = self.attribute_context(attribute, true)?;
+                let path = shared
+                    .array()
+                    .and_then(|context| context.get(PATH))
+                    .and_then(Zval::string)
+                    .unwrap_or_default();
+                for (key, step) in items {
+                    let mut context = copy(&shared);
+                    let name = match key.long() {
+                        Some(index) => index.to_string(),
+                        None => key.string().unwrap_or_default(),
+                    };
+                    put(&mut context, PATH, text(&format!("{path}[{name}]"))?)?;
+                    let value = self.object(step, context)?;
+                    insert(&mut result, &key, value)?;
+                }
+                Ok(result)
+            }
+            step => {
+                let nested = matches!(step, Step::Nested(..));
+                let context = self.attribute_context(attribute, nested)?;
+                self.object(step, context)
+            }
+        }
+    }
+
+    fn object(&mut self, step: Step, context: Zval) -> PhpResult<Zval> {
+        match step {
+            Step::Builtin(value, class, normalizer) => call(
+                &normalizer,
+                c"denormalize",
+                [value, text(&class)?, copy(&self.base.format), context],
+            ),
+            Step::Nested(value, class) => self.nested(value, &class, context),
+            step => self.run(&Zval::null(), step),
+        }
+    }
+
+    fn nested(&mut self, value: Zval, class: &str, context: Zval) -> PhpResult<Zval> {
+        let parent = std::mem::replace(&mut self.context, copy(&context));
+        self.depth += 1;
+        let result = self.apply(&value, class);
+        self.depth -= 1;
+        self.context = parent;
+        if let Some(object) = result? {
+            return Ok(object);
+        }
+        call(
+            &self.base.serializer,
+            c"denormalize",
+            [value, text(class)?, copy(&self.base.format), context],
+        )
+    }
+}
+
+// The usual forms of a resolved type: its kind, detail and nullability.
+fn describe(mut kind: Zval) -> PhpResult<Option<(i64, Zval, bool)>> {
+    let known = |value: &Zval, name: &str| {
+        super::class(value).is_some_and(|class| class.strip_prefix(TYPE) == Some(name))
+    };
+    let nullable = known(&kind, "NullableType");
+    if nullable {
+        kind = call(&kind, c"getwrappedtype", [])?;
+    }
+    let label = call(&kind, c"__tostring", [])?.string().unwrap_or_default();
+    let (kind, detail) = if known(&kind, "BuiltinType") {
+        match label.as_str() {
+            "array" => (ARRAY, text("mixed")?),
+            "mixed" | "int" | "string" | "float" | "bool" => (SCALAR, text(&label)?),
+            _ => return Ok(None),
+        }
+    } else if known(&kind, "CollectionType") {
+        if !(label == "array" || label.starts_with("array<") || label.starts_with("list<")) {
+            return Ok(None);
+        }
+        let list = call(&kind, c"islist", [])?.bool() == Some(true);
+        let value = call(&kind, c"getcollectionvaluetype", [])?;
+        if known(&value, "ObjectType") || known(&value, "BackedEnumType") {
+            let keys = call(&kind, c"getcollectionkeytype", [])?;
+            let keys = call(&keys, c"__tostring", [])?.string().unwrap_or_default();
+            let kind = match keys.as_str() {
+                _ if list => IN_ORDER,
+                "int|string" | "string|int" | "mixed" => ANY_KEYS,
+                "int" => INT_KEYS,
+                "string" => TEXT_KEYS,
+                _ => return Ok(None),
+            };
+            (kind, call(&value, c"getclassname", [])?)
+        } else {
+            let value = call(&value, c"__tostring", [])?
+                .string()
+                .unwrap_or_default();
+            if Scalar::parse(&value).is_none() {
+                return Ok(None);
+            }
+            (if list { LIST } else { ARRAY }, text(&value)?)
+        }
+    } else if known(&kind, "ObjectType") || known(&kind, "BackedEnumType") {
+        (OBJECTS, call(&kind, c"getclassname", [])?)
+    } else {
+        return Ok(None);
+    };
+    Ok(Some((kind, detail, nullable)))
+}
+
+// These defaults can be reused for each new instance. Enumeration cases are
+// unique and have no destructor.
+fn constant(value: &Zval) -> bool {
+    if let Some(object) = value.object() {
+        return object.get_class_entry().ce_flags & ENUM != 0;
+    }
+    value
+        .array()
+        .is_none_or(|items| visit(items, |item| constant(item.value)))
+}
+
+fn row(kind: i64, attribute: &Zval, detail: Zval, nullable: bool, direct: bool) -> PhpResult<Zval> {
+    let mut row = Zval::new_array();
+    let values = crate::listener_array(&mut row)?;
+    for value in [
+        kind.into_zval(false)?,
+        copy(attribute),
+        detail,
+        Zval::from(nullable),
+        Zval::from(direct),
+    ] {
+        values.push(value)?;
+    }
+    Ok(row)
+}
+
+// A writable public property without another way to write it.
+fn direct(entry: &ClassEntry, attribute: &Zval) -> bool {
+    let Some(info) = attribute
+        .str()
+        .and_then(|name| entry.properties_info.get(name))
+    else {
+        return false;
+    };
+    // SAFETY: Zend stores property descriptors in this table.
+    let Some(info) = (unsafe {
+        info.ptr::<zend_property_info>()
+            .and_then(|info| info.as_ref())
+    }) else {
+        return false;
+    };
+    let blocked = ZEND_ACC_STATIC | READONLY | VIRTUAL | SET_VISIBILITY;
+    let name: Vec<u8> = attribute
+        .str()
+        .unwrap_or_default()
+        .bytes()
+        .filter(|byte| *byte != b'_')
+        .map(|byte| byte.to_ascii_lowercase())
+        .collect();
+    info.flags & ZEND_ACC_PUBLIC != 0
+        && info.flags & blocked == 0
+        && info.hooks.is_null()
+        && !entry.function_table.iter().any(|(method, _)| {
+            let method = method.to_string().replace('_', "").to_ascii_lowercase();
+            method.starts_with("add") || method.as_bytes().ends_with(&name)
+        })
+}
+
+fn create(entry: &'static ClassEntry, arguments: &mut [Zval]) -> PhpResult<Zval> {
+    let object: ZBox<ZendObject> = ZendObject::new(entry);
+    let mut result = object.into_zval(false)?;
+    // SAFETY: The caller owns one argument per parameter. The result owns the new
+    // object, and Zend releases it when the constructor throws.
+    unsafe {
+        if !entry.constructor.is_null()
+            && let Some(object) = result.object_mut()
+        {
+            let mut returned = Zval::null();
+            zend_call_known_function(
+                entry.constructor,
+                object,
+                std::ptr::from_ref(entry).cast_mut(),
+                &mut returned,
+                arguments.len() as u32,
+                arguments.as_mut_ptr(),
+                std::ptr::null_mut(),
+            );
+        }
+    }
+    pending_exception()?;
+    Ok(result)
+}
+
+// A failed write leaves the property unchanged. PHP repeats it to report it.
+fn assign(object: &Zval, attribute: &Zval, value: &Zval) -> PhpResult<bool> {
+    let mut target = copy(object);
+    let mut value = copy(value);
+    // SAFETY: Both values are owned here. The caller checked the property.
+    unsafe {
+        let (Some(object), Some(name)) = (target.object_mut(), attribute.zend_str()) else {
+            return Ok(false);
+        };
+        let Some(write) = object
+            .handlers
+            .as_ref()
+            .and_then(|handlers| handlers.write_property)
+        else {
+            return Ok(false);
+        };
+        write(
+            object,
+            std::ptr::from_ref(name).cast_mut(),
+            &mut value,
+            std::ptr::null_mut(),
+        );
+    }
+    if pending_exception().is_ok() {
+        return Ok(true);
+    }
+    drop(ExecutorGlobals::take_exception());
+    Ok(false)
+}
+
+// Null leaves the whole object to PHP, before any user code has run.
+#[php_function]
+pub fn symfony_rust_denormalize_object(
+    normalizer: &Zval,
+    data: &Zval,
+    class: &str,
+    format: &Zval,
+    context: &Zval,
+) -> PhpResult<Option<Zval>> {
+    let json = match format.str() {
+        Some("xml" | "csv") => return Ok(None),
+        Some(format) => format.contains("json"),
+        None => false,
+    };
+    let Some(groups) = context
+        .array()
+        .and_then(options)
+        .filter(|_| data.is_array())
+    else {
+        return Ok(None);
+    };
+    let options = Options {
+        groups,
+        skip_null: false,
+    };
+    let Some(base) = Run::open(normalizer, format, context, options) else {
+        return Ok(None);
+    };
+    Denormalizer {
+        json,
+        context: copy(context),
+        base,
+        ready: false,
+        depth: 0,
+    }
+    .apply(data, class)
+}
+
+pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
+    module.function(wrap_function!(symfony_rust_denormalize_object))
+}
