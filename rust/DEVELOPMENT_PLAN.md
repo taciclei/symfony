@@ -970,5 +970,40 @@ This work also found that an idle worker stopped after `default_socket_timeout`
 (60 seconds), which answered the next request with a 502. Workers now wait
 without that limit.
 
-Next: port the parts of Cache, Security, Validator and PropertyAccess that show
-up in these profiles.
+### PropertyAccess, Cache, Security and Validator
+
+`PropertyAccessor::getValue()` follows a path with several segments in one Rust
+call when it only crosses arrays and resolved public properties. Accessors,
+hooks, optional segments, wildcards and errors stay in PHP, and nothing has run
+when Rust hands them over. Medians on macOS arm64 with PHP 8.5.6, in ns:
+
+| Read | PHP | Rust |
+| --- | ---: | ---: |
+| `sub.title` | 951 | 338 |
+| `tags[a][b]` on an object | 997 | 244 |
+| `[a][b]` on an array | 590 | 102 |
+| `title` | 221 | 217 (stays in PHP) |
+
+A single name stays in PHP: a Rust call would save 60 ns on a public property
+but add 70 ns to every getter. 2.7 million random reads gave the same values and
+errors with and without the extension. API Platform mostly reads single names,
+so its pages do not change.
+
+Cache, Security and Validator have no function worth a port in these profiles.
+The largest is `FilesystemAdapter::doFetch()`, 1.5 to 4.9%, which waits for the
+file system. Every other function takes less than 0.6%, spread over more than a
+hundred methods that call application code.
+
+### Short-lived objects
+
+A form with 20 fields took 8% longer with the extension, because it creates one
+dispatcher per field. `addListener()`, `addSubscriber()` and the immutable
+dispatcher now use the original PHP code, and the form takes the same time with
+and without the extension. Its read-only dispatch went from 298 to 134 ns,
+against 204 ns in PHP.
+
+A scan of 37 operations on new objects of the ported components then compared
+the extension with the pinned Symfony source. Three are slower: the first
+serialization and deserialization of a new serializer (1.1 and 0.7 µs more) and
+the parsing of an `Accept` header (0.4 µs more). The others take the same time
+or up to 95% less.
