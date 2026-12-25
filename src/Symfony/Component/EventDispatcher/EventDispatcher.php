@@ -200,12 +200,7 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function addListener(string $eventName, callable|array $listener, int $priority = 0): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_add_listener($this->listeners, $eventName, $listener, $priority);
-        } else {
-            $this->listeners[$eventName][$priority][] = $listener;
-        }
-
+        $this->listeners[$eventName][$priority][] = $listener;
         unset($this->sorted[$eventName], $this->optimized[$eventName]);
     }
 
@@ -259,16 +254,6 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function addSubscriber(EventSubscriberInterface $subscriber): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_add_subscriber($this, $subscriber, self::getDefaultPriority(...), static function ($listeners) {
-                foreach ($listeners as $listener) {
-                    yield $listener;
-                }
-            });
-
-            return;
-        }
-
         foreach ($subscriber->getSubscribedEvents() as $eventName => $params) {
             if (\is_string($params)) {
                 $this->addListener($eventName, [$subscriber, $params]);
