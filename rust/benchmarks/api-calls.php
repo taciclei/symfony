@@ -114,11 +114,13 @@ if ('serializer' === $group) {
     $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
     $valid = new ApiOrder('ada@example.com', new ApiLine('A-1', 2));
     $invalid = new ApiOrder('ada', new ApiLine('', -1));
-    $list = array_fill(0, 20, $valid);
+    $list = array_map(static fn (int $i) => new ApiOrder('ada@example.com', new ApiLine('A-'.$i, $i)), range(1, 20));
     $constraints = [new Assert\NotBlank(), new Assert\Email()];
     $cases = [
         'validObject' => [1, static fn () => $validator->validate($valid)],
-        'validList20' => [10, static fn () => $validator->validate($list, new Assert\Valid())],
+        'validList20' => [10, static fn () => $validator->validate($list)],
+        'validListConstraint20' => [10, static fn () => $validator->validate($list, new Assert\Valid())],
+        'validGroups' => [1, static fn () => $validator->validate($valid, null, ['Default', 'create'])],
         'invalidObject' => [1, static fn () => $validator->validate($invalid)],
         'validValue' => [1, static fn () => $validator->validate('ada@example.com', $constraints)],
     ];
