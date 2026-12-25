@@ -3,7 +3,7 @@ use ext_php_rs::ffi::{
     ZEND_ACC_PUBLIC, ZEND_ACC_STATIC, zend_call_known_function, zend_property_info,
 };
 use ext_php_rs::types::ZendObject;
-use ext_php_rs::zend::ClassEntry;
+use ext_php_rs::zend::{ClassEntry, Function};
 
 use super::*;
 
@@ -17,6 +17,10 @@ const KEYS: usize = 256;
 const FIRST: i64 = 1;
 
 const PATH: &str = "deserialization_path";
+// Serializer shares this list of errors by reference with the whole graph.
+const ERRORS: &str = "not_normalizable_value_exceptions";
+const INVALID: &str = r"Symfony\Component\Serializer\Exception\NotNormalizableValueException";
+const DATES: &str = r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer";
 const UNION: &str = "_union_member";
 const TYPE: &str = r"Symfony\Component\TypeInfo\Type\";
 
@@ -80,9 +84,28 @@ struct Write {
     step: Step,
 }
 
+struct Choices {
+    groups: String,
+    collect: bool,
+    convert: Option<bool>,
+    filter: bool,
+    extra: Option<bool>,
+}
+
 struct Denormalizer<'a> {
     base: Run<'a>,
     json: bool,
+    xml: bool,
+    // XML and CSV, where an empty string can mean null.
+    markup: bool,
+    // Whether strings are converted to the type of the attribute.
+    convert: bool,
+    // Whether "on", "yes" and similar strings are accepted as booleans.
+    filter: bool,
+    // Whether invalid values are added to a list instead of thrown.
+    collect: bool,
+    // The option of this call, before the one of the normalizer.
+    extra: Option<bool>,
     // The context of the current object, as in denormalize().
     context: Zval,
     ready: bool,
@@ -97,21 +120,52 @@ fn put(context: &mut Zval, name: &str, value: Zval) -> PhpResult {
     insert(context, &text(name)?, value)
 }
 
-fn options(context: &ZendHashTable) -> Option<String> {
-    let mut result = String::new();
+fn options(context: &ZendHashTable) -> Option<Choices> {
+    let mut result = Choices {
+        groups: String::new(),
+        collect: false,
+        convert: None,
+        filter: false,
+        extra: None,
+    };
     let plain = visit(context, |entry| {
         let value = entry.value;
         match entry.key.and_then(|key| key.as_str().ok()) {
-            Some("groups") => group_key(value.dereference(), &mut result),
+            Some("groups") => group_key(value.dereference(), &mut result.groups),
             Some("cache_key") => value.str().is_some_and(|key| !matches!(key, "" | "0")),
             // The constructor and the properties extend the path "0" differently.
             Some(PATH) => value.str().is_some_and(|path| path != "0"),
             Some("key_type" | "value_type" | "_read_attributes" | UNION) => true,
-            Some("enable_type_conversion") => value.bool() == Some(false),
+            Some("enable_type_conversion") => {
+                result.convert = value.bool();
+                value.is_bool()
+            }
+            Some("filter_bool") => {
+                result.filter = value.bool() == Some(true);
+                value.is_bool()
+            }
+            Some(ERRORS) => {
+                result.collect = true;
+                value.is_reference() && value.dereference().is_array()
+            }
+            // PHP builds the objects that have unknown keys.
+            Some("extra_attributes_exceptions") => true,
+            // PHP receives every value that does not match its type.
+            Some("disable_type_enforcement") => value.is_bool(),
+            Some("allow_extra_attributes") => {
+                result.extra = value.bool();
+                value.is_bool()
+            }
             Some(name) => neutral(name),
             None => false,
         }
     });
+    if let Some(extra) = result.extra {
+        // The rows of a plan depend on this option.
+        result
+            .groups
+            .push_str(if extra { "\0\0+" } else { "\0\0-" });
+    }
     plain.then_some(result)
 }
 
@@ -142,7 +196,11 @@ impl Denormalizer<'_> {
             .array()
             .is_some_and(|array| array.get("enable_type_conversion").is_none())
         {
-            put(&mut context, "enable_type_conversion", Zval::from(false))?;
+            put(
+                &mut context,
+                "enable_type_conversion",
+                Zval::from(self.convert),
+            )?;
         }
         self.context = context;
         Ok(())
@@ -392,6 +450,9 @@ impl Denormalizer<'_> {
     }
 
     fn extra(&self) -> bool {
+        if let Some(extra) = self.extra {
+            return extra;
+        }
         self.base
             .field("defaultContext")
             .and_then(Zval::array)
@@ -490,17 +551,58 @@ impl Denormalizer<'_> {
         if value.is_null() && (row[3].bool() == Some(true)) {
             return Some(Step::Keep(Zval::null()));
         }
-        match kind {
-            SCALAR => {
-                let scalar = Scalar::parse(detail)?;
-                if scalar == Scalar::Float && self.json && value.is_long() {
-                    return Some(Step::Keep(Zval::from(value.long()? as f64)));
+        let blank = value.str() == Some("");
+        if blank && self.convert {
+            match kind {
+                // XML puts a single element in an array instead.
+                ARRAY if !self.xml || detail == "mixed" => {
+                    return Some(Step::Keep(Zval::new_array()));
                 }
-                scalar.accepts(value).then(|| Step::Keep(copy(value)))
+                LIST | ANY_KEYS..=IN_ORDER if !self.xml => {
+                    return Some(Step::Keep(Zval::new_array()));
+                }
+                _ => {}
             }
+        }
+        if blank && self.markup && row[3].bool() == Some(true) {
+            let null = match kind {
+                SCALAR => !matches!(
+                    (Scalar::parse(detail)?, self.filter),
+                    (Scalar::Text | Scalar::Mixed, _) | (Scalar::Bool, true)
+                ),
+                OBJECTS => {
+                    let normalizer = self.base.selected_in("denormalizerCache", detail)??;
+                    // An enumeration can have an empty case.
+                    if !is(normalizer, &[DATES]) {
+                        return None;
+                    }
+                    true
+                }
+                _ => false,
+            };
+            if null {
+                return Some(Step::Keep(Zval::null()));
+            }
+        }
+        match kind {
+            SCALAR => self.scalar(Scalar::parse(detail)?, value).map(Step::Keep),
             ARRAY | LIST => {
                 let scalar = Scalar::parse(detail)?;
-                let items = value.array()?;
+                let Some(items) = value.array() else {
+                    if !self.xml || scalar == Scalar::Mixed {
+                        return None;
+                    }
+                    let mut result = Zval::new_array();
+                    let value = self.scalar(scalar, value)?;
+                    crate::listener_array(&mut result).ok()?.push(value).ok()?;
+                    return Some(Step::Keep(result));
+                };
+                if self.xml && scalar != Scalar::Mixed && !indexed(items) {
+                    return None;
+                }
+                if (self.convert || self.filter || self.json) && scalar != Scalar::Mixed {
+                    return self.scalars(items, scalar, kind == LIST, value);
+                }
                 let mut next = 0;
                 visit(items, |entry| {
                     let ordered = entry.key.is_none() && entry.index == next;
@@ -511,10 +613,18 @@ impl Denormalizer<'_> {
             }
             OBJECTS => self.object_step(value, detail),
             ANY_KEYS..=IN_ORDER => {
-                let items = value.array()?;
                 if !self.arrays(detail) {
                     return None;
                 }
+                // XML does not distinguish one element from a list of one.
+                if self.xml && !value.array().is_some_and(indexed) {
+                    if kind == TEXT_KEYS || value.array().is_some_and(ZendHashTable::is_empty) {
+                        return None;
+                    }
+                    let step = self.object_step(value, detail)?;
+                    return Some(Step::Items(vec![(0_i64.into_zval(false).ok()?, step)]));
+                }
+                let items = value.array()?;
                 let mut steps = Vec::with_capacity(items.len());
                 visit(items, |entry| {
                     let accepted = match kind {
@@ -542,6 +652,90 @@ impl Denormalizer<'_> {
         }
     }
 
+    // The value in the type of the attribute, or None if PHP must decide.
+    fn scalar(&self, scalar: Scalar, value: &Zval) -> Option<Zval> {
+        if scalar.accepts(value) {
+            return Some(copy(value));
+        }
+        match (scalar, value.str()) {
+            (Scalar::Float, None) if self.json || self.xml => {
+                value.long().map(|value| Zval::from(value as f64))
+            }
+            (Scalar::Text, None) if self.xml => text(&value.long()?.to_string()).ok(),
+            (Scalar::Int, Some(value)) if self.convert => {
+                let digits = value.strip_prefix('-').unwrap_or(value);
+                if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return None;
+                }
+                value.parse::<i64>().ok()?.into_zval(false).ok()
+            }
+            (Scalar::Float, Some(value)) if self.convert => {
+                let digits = value.strip_prefix('-').unwrap_or(value);
+                let plain = |byte: u8| byte.is_ascii_digit() || byte == b'.';
+                if !digits.bytes().all(plain) {
+                    return None;
+                }
+                value.parse::<f64>().ok().map(Zval::from)
+            }
+            (Scalar::Bool, Some(value)) => {
+                let known = |names: &[&str]| {
+                    names.iter().any(|name| {
+                        if self.filter {
+                            name.eq_ignore_ascii_case(value)
+                        } else {
+                            *name == value
+                        }
+                    })
+                };
+                if !self.convert && !self.filter {
+                    None
+                } else if known(&["1", "true"]) || self.filter && known(&["on", "yes"]) {
+                    Some(Zval::from(true))
+                } else if known(&["0", "false"]) || self.filter && known(&["off", "no", ""]) {
+                    Some(Zval::from(false))
+                } else {
+                    None
+                }
+            }
+            (Scalar::Bool, None) if self.filter => match value.long()? {
+                0 => Some(Zval::from(false)),
+                1 => Some(Zval::from(true)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn scalars(
+        &self,
+        items: &ZendHashTable,
+        scalar: Scalar,
+        list: bool,
+        value: &Zval,
+    ) -> Option<Step> {
+        let mut same = true;
+        let mut next = 0;
+        let valid = visit(items, |entry| {
+            let ordered = entry.key.is_none() && entry.index == next;
+            next += 1;
+            same &= scalar.accepts(entry.value.dereference());
+            ordered || !list
+        });
+        if !valid {
+            return None;
+        }
+        if same {
+            return Some(Step::Keep(copy(value)));
+        }
+        let mut result = Zval::new_array();
+        for (key, value) in items.iter() {
+            let key = crate::subscriber::event_name(key).ok()?;
+            let value = self.scalar(scalar, value.dereference())?;
+            insert(&mut result, &key, value).ok()?;
+        }
+        Some(Step::Keep(result))
+    }
+
     fn object_step(&self, value: &Zval, class: &str) -> Option<Step> {
         if value.is_object() {
             return None;
@@ -550,7 +744,7 @@ impl Denormalizer<'_> {
         if is(
             normalizer,
             &[
-                r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer",
+                DATES,
                 r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer",
             ],
         ) {
@@ -616,7 +810,9 @@ impl Denormalizer<'_> {
             let Some(step) = step else {
                 return Ok(None);
             };
-            arguments.push((copy(&row[1]), step));
+            // An invalid argument reaches the constructor unchanged.
+            let raw = value.map(copy).unwrap_or_default();
+            arguments.push((copy(&row[1]), step, raw));
         }
         let mut writes = Vec::with_capacity(entries.len());
         for (key, value) in entries.iter() {
@@ -647,18 +843,29 @@ impl Denormalizer<'_> {
                 step,
             });
         }
+        let errors = self.errors();
         let mut values = Vec::with_capacity(arguments.len());
-        for (attribute, step) in arguments {
-            values.push(self.run(&attribute, step)?);
+        for (attribute, step, raw) in arguments {
+            let value = self.run(&attribute, step);
+            values.push(self.caught(value)?.unwrap_or(raw));
         }
-        let object = create(entry, &mut values)?;
+        let object = match create(entry, &mut values) {
+            Err(error) if self.collect => {
+                let object = self.refused(entry, error, errors)?;
+                return self.populate(data, class, object).map(Some);
+            }
+            result => result?,
+        };
         for write in writes {
-            let value = self.run(&write.attribute, write.step)?;
+            let value = self.run(&write.attribute, write.step);
+            let Some(value) = self.caught(value)? else {
+                continue;
+            };
             if write.direct && assign(&object, &write.attribute, &value)? {
                 continue;
             }
             let context = self.attribute_context(&write.attribute, false)?;
-            scoped(
+            let result = scoped(
                 self.base.normalizer,
                 "setAttributeValue",
                 vec![
@@ -668,9 +875,84 @@ impl Denormalizer<'_> {
                     &self.base.format,
                     &context,
                 ],
-            )?;
+            );
+            self.caught(result)?;
         }
         Ok(Some(object))
+    }
+
+    // PHP also writes the arguments of a refused constructor as properties.
+    fn populate(&mut self, data: &Zval, class: &str, object: Zval) -> PhpResult<Zval> {
+        let mut context = copy(&self.context);
+        put(&mut context, "object_to_populate", object)?;
+        call(
+            self.base.normalizer,
+            c"denormalize",
+            [copy(data), text(class)?, copy(&self.base.format), context],
+        )
+    }
+
+    fn errors(&self) -> usize {
+        self.context
+            .array()
+            .and_then(|context| context.get(ERRORS))
+            .and_then(|errors| errors.dereference().array())
+            .map_or(0, ZendHashTable::len)
+    }
+
+    fn report(&mut self, error: Zval) -> PhpResult {
+        let mut errors = crate::registry::entry_reference(&mut self.context, &text(ERRORS)?)?;
+        crate::listener_array(&mut errors)?.push(error)?;
+        Ok(())
+    }
+
+    // Without a value, the error is in the list and the next attribute follows.
+    fn caught(&mut self, result: PhpResult<Zval>) -> PhpResult<Option<Zval>> {
+        match result {
+            Err(error) if self.collect => {
+                self.report(thrown(INVALID, error)?)?;
+                Ok(None)
+            }
+            result => result.map(Some),
+        }
+    }
+
+    // The constructor refused its arguments. Report it unless one of them is
+    // already in the list, and create the object without the constructor.
+    fn refused(
+        &mut self,
+        entry: &'static ClassEntry,
+        error: PhpException,
+        errors: usize,
+    ) -> PhpResult<Zval> {
+        let error = thrown("TypeError", error)?;
+        if self.errors() == errors {
+            let message = call(&error, c"getmessage", [])?;
+            let message = format!(
+                "Failed to create an instance of \"{}\" from constructor: {}",
+                entry.name().unwrap_or_default(),
+                message.string().unwrap_or_default()
+            );
+            let path = self
+                .context
+                .array()
+                .and_then(|context| context.get(PATH))
+                .map(copy)
+                .unwrap_or_default();
+            let factory = Function::try_from_method(INVALID, "createForUnexpectedDataType")
+                .ok_or_else(|| PhpException::from("Missing serializer exception."))?;
+            let report = factory.try_call(vec![
+                &message,
+                &Zval::null(),
+                &vec!["unknown"],
+                &path,
+                &false,
+                &0_i64,
+                &error,
+            ])?;
+            self.report(report)?;
+        }
+        ZendObject::new(entry).into_zval(false).map_err(Into::into)
     }
 
     fn run(&mut self, attribute: &Zval, step: Step) -> PhpResult<Zval> {
@@ -734,6 +1016,30 @@ impl Denormalizer<'_> {
             [value, text(class)?, copy(&self.base.format), context],
         )
     }
+}
+
+// Whether the first key is an integer.
+fn indexed(items: &ZendHashTable) -> bool {
+    let mut first = None;
+    visit(items, |entry| {
+        first = Some(entry.key.is_none());
+        false
+    });
+    first == Some(true)
+}
+
+// Take the pending exception if it belongs to this class.
+fn thrown(class: &str, error: PhpException) -> PhpResult<Zval> {
+    let Some(exception) = ExecutorGlobals::take_exception() else {
+        return Err(error);
+    };
+    let expected = ClassEntry::try_find(class).is_some_and(|class| exception.instance_of(class));
+    let exception = exception.into_zval(false)?;
+    if expected {
+        return Ok(exception);
+    }
+    ext_php_rs::exception::throw_object(exception)?;
+    Err(error)
 }
 
 // The usual forms of a resolved type: its kind, detail and nullability.
@@ -909,19 +1215,24 @@ pub fn symfony_rust_denormalize_object(
     context: &Zval,
 ) -> PhpResult<Option<Zval>> {
     let json = match format.str() {
-        Some("xml" | "csv") => return Ok(None),
         Some(format) => format.contains("json"),
         None => false,
     };
-    let Some(groups) = context
+    let Some(choices) = context
         .array()
         .and_then(options)
         .filter(|_| data.is_array())
     else {
         return Ok(None);
     };
+    let xml = format.str() == Some("xml");
+    let markup = xml || format.str() == Some("csv");
+    let convert = choices.convert.unwrap_or(markup);
+    if xml && !convert {
+        return Ok(None);
+    }
     let options = Options {
-        groups,
+        groups: choices.groups,
         skip_null: false,
     };
     let Some(base) = Run::open(normalizer, format, context, options) else {
@@ -929,6 +1240,12 @@ pub fn symfony_rust_denormalize_object(
     };
     Denormalizer {
         json,
+        xml,
+        markup,
+        convert,
+        filter: choices.filter,
+        collect: choices.collect,
+        extra: choices.extra,
         context: copy(context),
         base,
         ready: false,

@@ -13,7 +13,7 @@ Rust handles the built-in metadata factories and name converters, and the `group
 
 A plan stays valid for the life of the normalizer. Changing the metadata of a class after its first normalization has no effect on the plan.
 
-[Denormalization](src/serializer/denormalize.rs) checks all the values of an object before it creates anything. It handles constructor parameters, and scalar, array, date, enumeration and nested object types that already match, as well as arrays of dates, enumerations and objects. PHP builds the other objects from the start: variadic constructors, default values that are objects other than enumeration cases, missing arguments, unions, type conversions, collection classes, nested arrays of objects, error collection, XML and CSV. Setters still go through `setAttributeValue()`.
+[Denormalization](src/serializer/denormalize.rs) checks all the values of an object before it creates anything. It handles constructor parameters, and scalar, array, date, enumeration and nested object types that match or that [text can be converted to](#forms-query-strings-xml-and-csv), as well as arrays of dates, enumerations and objects. PHP builds the other objects from the start: variadic constructors, default values that are objects other than enumeration cases, missing arguments, unions, unusual type conversions, collection classes, nested arrays of objects, and objects with an invalid value. The XML and CSV encoders also stay in PHP. Setters still go through `setAttributeValue()`.
 
 An immutable object with seven constructor parameters, one of them an object, takes 47.4 microseconds in PHP and 5.6 with Rust (200 objects, lowest of 25 rounds).
 
@@ -34,3 +34,45 @@ The figures above describe a process that keeps its plans, as in a worker. PHP-F
 For fewer than about ten objects in a new process, `denormalize()` gains nothing and can lose up to 4%.
 
 Random comparisons found no difference with PHP: 65,000 sequences for normalization and 72,000 for denormalization, constructors included. Rust handled about 30% of the root objects in the first and 1 to 3% in the second, since most of the generated classes and options are unusual. A separate comparison of 45,000 sequences on arrays of objects found no difference either, with 30% of the root objects handled by Rust. The [tests](tests/NormalizationPlanTest.php) run on both backends.
+
+## Error collection
+
+`#[MapRequestPayload]` always sets `collect_denormalization_errors`. Rust now builds the valid objects of such a call. When a value is invalid, PHP builds that object again from the start and adds the errors to the same list. An error raised by a setter, a nested object or a constructor goes to the list with the same path and message as before. Rust also accepts `disable_type_enforcement`, `allow_extra_attributes` and `collect_extra_attributes_errors`.
+
+These are complete `HttpKernel::handle()` calls with a JSON order in a `#[MapRequestPayload]` argument (lowest of 400 calls in one process, µs):
+
+| Lines in the order | PHP | Before | Extension |
+| ---: | ---: | ---: | ---: |
+| 1 | 46.9 | 41.8 | 12.2 |
+| 10 | 177.8 | 177.2 | 26.8 |
+| 100 | 1,470.9 | 1,494.9 | 163.7 |
+
+`deserialize()` of 100 objects with a date, three nested tags and an author:
+
+| Option, in µs | PHP | Before | Extension |
+| --- | ---: | ---: | ---: |
+| `collect_denormalization_errors` | 8,697 | 8,708 | 2,055 |
+| `disable_type_enforcement` | 8,651 | 8,758 | 2,015 |
+| `allow_extra_attributes: false` | 9,281 | 9,340 | 2,056 |
+
+A random comparison of 74,000 sequences with PHP, 64,000 of them with these options, found no difference in the objects, errors, messages, paths and order of the calls. The [tests](tests/DenormalizationErrorsTest.php) run on both backends. The first object of each class still goes to PHP, so a PHP-FPM request with a single object gains nothing.
+
+## Forms, query strings, XML and CSV
+
+These sources contain text, so `"36"` must become an integer. Rust now converts integers, floats, booleans, empty values and arrays of them. It accepts `enable_type_conversion` and `filter_bool`, and a single XML element where a list is expected. PHP handles the unusual forms, such as numbers with spaces or exponents, and every error.
+
+Complete `HttpKernel::handle()` calls (lowest of 3,000 calls in one process, µs):
+
+| Argument | PHP | Extension |
+| --- | ---: | ---: |
+| `#[MapQueryString]`, 6 parameters | 36.4 | 7.4 |
+| `#[MapRequestPayload]`, form of 7 fields | 73.6 | 12.8 |
+
+`deserialize()` of 100 objects with 5 properties (lowest of 200 calls, µs):
+
+| Source | PHP | Extension | Decoder alone, in PHP |
+| --- | ---: | ---: | ---: |
+| XML | 2,027.8 | 737.5 | 442.2 |
+| CSV | 1,678.0 | 500.9 | 102.0 |
+
+A random comparison of 2.4 million calls with difficult text found no difference with PHP. The [tests](tests/TextDenormalizationTest.php) run on both backends. As above, PHP handles the first object of each class.
