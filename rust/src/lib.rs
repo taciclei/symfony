@@ -23,6 +23,7 @@ mod serializer;
 mod subscriber;
 mod values;
 mod wrapped;
+mod yaml;
 
 unsafe extern "C" {
     fn zend_iterator_dtor(iterator: *mut ZendIterator);
@@ -177,5 +178,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
     let module = compiler::register(module);
     let module = routing::register(module);
     let module = http_kernel::register(module);
+    let module = yaml::register(module);
     http_foundation::register(module)
 }
