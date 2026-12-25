@@ -3,7 +3,7 @@ use ext_php_rs::ffi::{
     ZEND_ACC_PUBLIC, ZEND_ACC_STATIC, zend_call_known_function, zend_property_info,
 };
 use ext_php_rs::types::ZendObject;
-use ext_php_rs::zend::ClassEntry;
+use ext_php_rs::zend::{ClassEntry, Function};
 
 use super::*;
 
@@ -17,6 +17,9 @@ const KEYS: usize = 256;
 const FIRST: i64 = 1;
 
 const PATH: &str = "deserialization_path";
+// Serializer shares this list of errors by reference with the whole graph.
+const ERRORS: &str = "not_normalizable_value_exceptions";
+const INVALID: &str = r"Symfony\Component\Serializer\Exception\NotNormalizableValueException";
 const UNION: &str = "_union_member";
 const TYPE: &str = r"Symfony\Component\TypeInfo\Type\";
 
@@ -80,9 +83,19 @@ struct Write {
     step: Step,
 }
 
+struct Choices {
+    groups: String,
+    collect: bool,
+    extra: Option<bool>,
+}
+
 struct Denormalizer<'a> {
     base: Run<'a>,
     json: bool,
+    // Whether invalid values are added to a list instead of thrown.
+    collect: bool,
+    // The option of this call, before the one of the normalizer.
+    extra: Option<bool>,
     // The context of the current object, as in denormalize().
     context: Zval,
     ready: bool,
@@ -97,21 +110,43 @@ fn put(context: &mut Zval, name: &str, value: Zval) -> PhpResult {
     insert(context, &text(name)?, value)
 }
 
-fn options(context: &ZendHashTable) -> Option<String> {
-    let mut result = String::new();
+fn options(context: &ZendHashTable) -> Option<Choices> {
+    let mut result = Choices {
+        groups: String::new(),
+        collect: false,
+        extra: None,
+    };
     let plain = visit(context, |entry| {
         let value = entry.value;
         match entry.key.and_then(|key| key.as_str().ok()) {
-            Some("groups") => group_key(value.dereference(), &mut result),
+            Some("groups") => group_key(value.dereference(), &mut result.groups),
             Some("cache_key") => value.str().is_some_and(|key| !matches!(key, "" | "0")),
             // The constructor and the properties extend the path "0" differently.
             Some(PATH) => value.str().is_some_and(|path| path != "0"),
             Some("key_type" | "value_type" | "_read_attributes" | UNION) => true,
             Some("enable_type_conversion") => value.bool() == Some(false),
+            Some(ERRORS) => {
+                result.collect = true;
+                value.is_reference() && value.dereference().is_array()
+            }
+            // PHP builds the objects that have unknown keys.
+            Some("extra_attributes_exceptions") => true,
+            // PHP receives every value that does not match its type.
+            Some("disable_type_enforcement") => value.is_bool(),
+            Some("allow_extra_attributes") => {
+                result.extra = value.bool();
+                value.is_bool()
+            }
             Some(name) => neutral(name),
             None => false,
         }
     });
+    if let Some(extra) = result.extra {
+        // The rows of a plan depend on this option.
+        result
+            .groups
+            .push_str(if extra { "\0\0+" } else { "\0\0-" });
+    }
     plain.then_some(result)
 }
 
@@ -392,6 +427,9 @@ impl Denormalizer<'_> {
     }
 
     fn extra(&self) -> bool {
+        if let Some(extra) = self.extra {
+            return extra;
+        }
         self.base
             .field("defaultContext")
             .and_then(Zval::array)
@@ -616,7 +654,9 @@ impl Denormalizer<'_> {
             let Some(step) = step else {
                 return Ok(None);
             };
-            arguments.push((copy(&row[1]), step));
+            // An invalid argument reaches the constructor unchanged.
+            let raw = value.map(copy).unwrap_or_default();
+            arguments.push((copy(&row[1]), step, raw));
         }
         let mut writes = Vec::with_capacity(entries.len());
         for (key, value) in entries.iter() {
@@ -647,18 +687,29 @@ impl Denormalizer<'_> {
                 step,
             });
         }
+        let errors = self.errors();
         let mut values = Vec::with_capacity(arguments.len());
-        for (attribute, step) in arguments {
-            values.push(self.run(&attribute, step)?);
+        for (attribute, step, raw) in arguments {
+            let value = self.run(&attribute, step);
+            values.push(self.caught(value)?.unwrap_or(raw));
         }
-        let object = create(entry, &mut values)?;
+        let object = match create(entry, &mut values) {
+            Err(error) if self.collect => {
+                let object = self.refused(entry, error, errors)?;
+                return self.populate(data, class, object).map(Some);
+            }
+            result => result?,
+        };
         for write in writes {
-            let value = self.run(&write.attribute, write.step)?;
+            let value = self.run(&write.attribute, write.step);
+            let Some(value) = self.caught(value)? else {
+                continue;
+            };
             if write.direct && assign(&object, &write.attribute, &value)? {
                 continue;
             }
             let context = self.attribute_context(&write.attribute, false)?;
-            scoped(
+            let result = scoped(
                 self.base.normalizer,
                 "setAttributeValue",
                 vec![
@@ -668,9 +719,84 @@ impl Denormalizer<'_> {
                     &self.base.format,
                     &context,
                 ],
-            )?;
+            );
+            self.caught(result)?;
         }
         Ok(Some(object))
+    }
+
+    // PHP also writes the arguments of a refused constructor as properties.
+    fn populate(&mut self, data: &Zval, class: &str, object: Zval) -> PhpResult<Zval> {
+        let mut context = copy(&self.context);
+        put(&mut context, "object_to_populate", object)?;
+        call(
+            self.base.normalizer,
+            c"denormalize",
+            [copy(data), text(class)?, copy(&self.base.format), context],
+        )
+    }
+
+    fn errors(&self) -> usize {
+        self.context
+            .array()
+            .and_then(|context| context.get(ERRORS))
+            .and_then(|errors| errors.dereference().array())
+            .map_or(0, ZendHashTable::len)
+    }
+
+    fn report(&mut self, error: Zval) -> PhpResult {
+        let mut errors = crate::registry::entry_reference(&mut self.context, &text(ERRORS)?)?;
+        crate::listener_array(&mut errors)?.push(error)?;
+        Ok(())
+    }
+
+    // Without a value, the error is in the list and the next attribute follows.
+    fn caught(&mut self, result: PhpResult<Zval>) -> PhpResult<Option<Zval>> {
+        match result {
+            Err(error) if self.collect => {
+                self.report(thrown(INVALID, error)?)?;
+                Ok(None)
+            }
+            result => result.map(Some),
+        }
+    }
+
+    // The constructor refused its arguments. Report it unless one of them is
+    // already in the list, and create the object without the constructor.
+    fn refused(
+        &mut self,
+        entry: &'static ClassEntry,
+        error: PhpException,
+        errors: usize,
+    ) -> PhpResult<Zval> {
+        let error = thrown("TypeError", error)?;
+        if self.errors() == errors {
+            let message = call(&error, c"getmessage", [])?;
+            let message = format!(
+                "Failed to create an instance of \"{}\" from constructor: {}",
+                entry.name().unwrap_or_default(),
+                message.string().unwrap_or_default()
+            );
+            let path = self
+                .context
+                .array()
+                .and_then(|context| context.get(PATH))
+                .map(copy)
+                .unwrap_or_default();
+            let factory = Function::try_from_method(INVALID, "createForUnexpectedDataType")
+                .ok_or_else(|| PhpException::from("Missing serializer exception."))?;
+            let report = factory.try_call(vec![
+                &message,
+                &Zval::null(),
+                &vec!["unknown"],
+                &path,
+                &false,
+                &0_i64,
+                &error,
+            ])?;
+            self.report(report)?;
+        }
+        ZendObject::new(entry).into_zval(false).map_err(Into::into)
     }
 
     fn run(&mut self, attribute: &Zval, step: Step) -> PhpResult<Zval> {
@@ -734,6 +860,20 @@ impl Denormalizer<'_> {
             [value, text(class)?, copy(&self.base.format), context],
         )
     }
+}
+
+// Take the pending exception if it belongs to this class.
+fn thrown(class: &str, error: PhpException) -> PhpResult<Zval> {
+    let Some(exception) = ExecutorGlobals::take_exception() else {
+        return Err(error);
+    };
+    let expected = ClassEntry::try_find(class).is_some_and(|class| exception.instance_of(class));
+    let exception = exception.into_zval(false)?;
+    if expected {
+        return Ok(exception);
+    }
+    ext_php_rs::exception::throw_object(exception)?;
+    Err(error)
 }
 
 // The usual forms of a resolved type: its kind, detail and nullability.
@@ -913,7 +1053,7 @@ pub fn symfony_rust_denormalize_object(
         Some(format) => format.contains("json"),
         None => false,
     };
-    let Some(groups) = context
+    let Some(choices) = context
         .array()
         .and_then(options)
         .filter(|_| data.is_array())
@@ -921,7 +1061,7 @@ pub fn symfony_rust_denormalize_object(
         return Ok(None);
     };
     let options = Options {
-        groups,
+        groups: choices.groups,
         skip_null: false,
     };
     let Some(base) = Run::open(normalizer, format, context, options) else {
@@ -929,6 +1069,8 @@ pub fn symfony_rust_denormalize_object(
     };
     Denormalizer {
         json,
+        collect: choices.collect,
+        extra: choices.extra,
         context: copy(context),
         base,
         ready: false,
