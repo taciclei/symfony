@@ -147,7 +147,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
      */
     private array $typeCache = [];
     private array $attributesCache = [];
-    private array $normalizationPlans = [];
+    private array $normalizationPlans = []; // @phpstan-ignore property.onlyWritten (symfony_rust reads it)
     private array $typePropertiesCache = [];
     private ?TypeContextFactory $typeContextFactory = null;
     private ?PropertyAccessorInterface $nestedAttributesReader = null;

@@ -10,9 +10,9 @@
  */
 
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\PropertyInfo\PropertyInfoExtractor;
+use Symfony\Component\PropertyInfo\PropertyTypeExtractorInterface;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Serializer\Attribute\SerializedName;
 use Symfony\Component\Serializer\Exception\CircularReferenceException;
@@ -30,6 +30,7 @@ use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Normalizer\UnwrappingDenormalizer;
 use Symfony\Component\Serializer\Serializer;
+use Symfony\Component\TypeInfo\Type;
 
 final class NormalizationPlanTest extends TestCase
 {
@@ -202,7 +203,18 @@ final class NormalizationPlanTest extends TestCase
         $metadata = new ClassMetadataFactory(new AttributeLoader());
         $names = new MetadataAwareNameConverter($metadata, new CamelCaseToSnakeCaseNameConverter());
 
-        $types = new PropertyInfoExtractor([], [new PhpDocExtractor(), new ReflectionExtractor()]);
+        // The test runtime has no parser for the types in doc comments.
+        $lists = new class implements PropertyTypeExtractorInterface {
+            public function getType(string $class, string $property, array $context = []): ?Type
+            {
+                return match ([$class, $property]) {
+                    [PlannedList::class, 'levels'] => Type::list(Type::object(PlannedLevel::class)),
+                    [PlannedList::class, 'dates'] => Type::dict(Type::object(DateTimeImmutable::class)),
+                    default => null,
+                };
+            }
+        };
+        $types = new PropertyInfoExtractor([], [$lists, new ReflectionExtractor()]);
 
         return new Serializer([...$first, new DateTimeNormalizer(), new BackedEnumNormalizer(), new ArrayDenormalizer(), new ObjectNormalizer($metadata, $names, null, $types)]);
     }
