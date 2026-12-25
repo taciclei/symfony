@@ -1210,10 +1210,14 @@ fn assign(object: &Zval, attribute: &Zval, value: &Zval) -> PhpResult<bool> {
 pub fn symfony_rust_denormalize_object(
     normalizer: &Zval,
     data: &Zval,
-    class: &str,
+    class: &Zval,
     format: &Zval,
     context: &Zval,
 ) -> PhpResult<Option<Zval>> {
+    // PHP handles a class name that is not UTF-8.
+    let Some(class) = class.str() else {
+        return Ok(None);
+    };
     let json = match format.str() {
         Some(format) => format.contains("json"),
         None => false,

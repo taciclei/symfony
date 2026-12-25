@@ -9,6 +9,16 @@
 
 These are the lowest of 15 rounds on PHP 8.5.6 with CLI OPcache, macOS arm64. The objects contain an accessor pair, a nested object, an enumeration and a date.
 
+Whole requests of a small JSON API with FrameworkBundle and SecurityBundle, in one process that stays in memory (median of 7 alternating runs, µs):
+
+| Request | Original Symfony | Extension before | Extension now |
+| --- | ---: | ---: | ---: |
+| List of 30 products (200) | 567.9 | 144.3 | 111.6 |
+| One product from the cache (200) | 136.0 | 83.0 | 81.5 |
+| Create an order (201) | 176.8 | 64.8 | 64.0 |
+
+"Before" is the version that copied class names and looked up the normalizers through these copies. Arrays nested more than 64 levels continue in PHP.
+
 Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, date and JSON options. PHP keeps callbacks, the maximum depth, nested paths, discriminator maps, attribute contexts, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
 
 A plan stays valid for the life of the normalizer. Changing the metadata of a class after its first normalization has no effect on the plan.

@@ -1,12 +1,16 @@
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
+use ext_php_rs::ffi::{
+    zend_hash_add, zend_hash_find, zend_hash_index_find, zend_hash_index_update, zend_hash_str_find,
+};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
-use ext_php_rs::zend::ExecutorGlobals;
+use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
+use std::cell::Cell;
 use std::ffi::{CStr, c_char};
 
 use crate::registry::{copy, insert, pending_exception};
-use crate::values::{declared_field, lookup_string, packed, visit};
+use crate::values::{Layout, declared_field, lookup_string, packed, slot, visit};
 
 mod denormalize;
 
@@ -15,6 +19,18 @@ const SERIALIZER: &str = r"Symfony\Component\Serializer\Serializer";
 const COUNTERS: &str = "circular_reference_limit_counters";
 // Leave deeper graphs to PHP, which checks its own stack limit.
 const DEPTH: usize = 64;
+
+thread_local! {
+    static SERIALIZER_LAYOUT: Cell<Layout<4>> = const { Cell::new(Layout::EMPTY) };
+    // The properties of the normalizer that each value needs.
+    static OWN_SLOTS: Cell<(*const ClassEntry, [usize; 3])> =
+        const { Cell::new((std::ptr::null(), [0; 3])) };
+}
+
+pub(crate) fn reset() {
+    SERIALIZER_LAYOUT.set(Layout::EMPTY);
+    OWN_SLOTS.set((std::ptr::null(), [0; 3]));
+}
 
 unsafe extern "C" {
     fn symfony_zend_inherited_field(
@@ -40,8 +56,29 @@ fn class(value: &Zval) -> Option<String> {
     value.dereference().object()?.get_class_name().ok()
 }
 
+fn class_name(value: &Zval) -> Option<&ZendStr> {
+    // SAFETY: A live object keeps its class, and the class its name.
+    unsafe { value.dereference().object()?.ce.as_ref()?.name.as_ref() }
+}
+
 fn is(value: &Zval, names: &[&str]) -> bool {
-    class(value).is_some_and(|class| names.contains(&class.as_str()))
+    class_name(value).is_some_and(|class| {
+        let class = class.as_bytes();
+        names.iter().any(|name| name.as_bytes() == class)
+    })
+}
+
+// Zend stores the hash of a key in the key itself.
+fn find<'a>(table: &'a ZendHashTable, key: &ZendStr) -> Option<&'a Zval> {
+    // SAFETY: Both are live. The table owns the value, and no PHP code runs.
+    unsafe { zend_hash_find(table, std::ptr::from_ref(key).cast_mut()).as_ref() }
+        .map(Zval::dereference)
+}
+
+fn find_bytes<'a>(table: &'a ZendHashTable, key: &[u8]) -> Option<&'a Zval> {
+    // SAFETY: Both are live. The table owns the value, and no PHP code runs.
+    unsafe { zend_hash_str_find(table, key.as_ptr().cast(), key.len()).as_ref() }
+        .map(Zval::dereference)
 }
 
 fn call<const N: usize>(receiver: &Zval, name: &CStr, mut args: [Zval; N]) -> PhpResult<Zval> {
@@ -71,6 +108,66 @@ fn inherited<'a>(normalizer: &'a Zval, name: &'static str) -> Option<&'a Zval> {
             .as_ref()
     }
     .map(Zval::dereference)
+}
+
+// The serializer, the property accessor and the plans of an ObjectNormalizer.
+fn own(normalizer: &Zval) -> Option<[&Zval; 3]> {
+    let object = normalizer.dereference().object()?;
+    let (class, mut offsets) = OWN_SLOTS.get();
+    if !std::ptr::eq(object.ce, class) {
+        for (offset, name) in
+            offsets
+                .iter_mut()
+                .zip(["serializer", "propertyAccessor", "normalizationPlans"])
+        {
+            // SAFETY: The object owns the slot. Only its address is read.
+            let slot = unsafe {
+                symfony_zend_inherited_field(
+                    normalizer.dereference(),
+                    name.as_ptr().cast(),
+                    name.len(),
+                )
+            };
+            if slot.is_null() {
+                return None;
+            }
+            *offset = slot.addr() - std::ptr::from_ref(object).addr();
+        }
+        OWN_SLOTS.set((object.ce, offsets));
+    }
+    // SAFETY: The offsets belong to this exact class. A lazy object has
+    // undefined slots, which no reader accepts.
+    Some(offsets.map(|offset| unsafe { slot(object, offset) }))
+}
+
+/// Add an entry to a new array.
+fn add(result: &mut Zval, key: Option<&ZendStr>, index: u64, mut value: Zval) -> PhpResult {
+    let table = crate::listener_array(result)?;
+    // SAFETY: The array is not shared. On success it takes over the value and
+    // its own reference to the key.
+    let added = unsafe {
+        match key {
+            Some(key) => zend_hash_add(table, std::ptr::from_ref(key).cast_mut(), &raw mut value),
+            None => zend_hash_index_update(table, index, &raw mut value),
+        }
+    };
+    if added.is_null() {
+        // Two attributes have the same name, so the last one wins.
+        let key = key.ok_or_else(|| PhpException::from("Invalid array key."))?;
+        let mut name = Zval::null();
+        name.set_zend_string(ZendStr::new(key.as_bytes(), false));
+        return insert(result, &name, value);
+    }
+    std::mem::forget(value);
+    Ok(())
+}
+
+fn array_of(size: usize) -> Zval {
+    let mut result = Zval::new();
+    result.set_hashtable(ZendHashTable::with_capacity(
+        u32::try_from(size).unwrap_or(0),
+    ));
+    result
 }
 
 // Call a method in the scope of the calling PHP method. An exception that a
@@ -204,6 +301,10 @@ struct Run<'a> {
     // Objects and attributes from the root to the current value.
     path: Vec<(i64, Option<Zval>)>,
     scalars: [Option<bool>; 6],
+    // The buffer for the keys of plans.
+    key: Vec<u8>,
+    // The arrays around the current value.
+    depth: usize,
 }
 
 impl<'a> Run<'a> {
@@ -211,8 +312,8 @@ impl<'a> Run<'a> {
         if !is(normalizer, &[OBJECT]) {
             return None;
         }
-        let serializer = copy(inherited(normalizer, "serializer")?);
-        let accessor = copy(inherited(normalizer, "propertyAccessor")?);
+        let [serializer, accessor, _] = own(normalizer)?;
+        let (serializer, accessor) = (copy(serializer), copy(accessor));
         (is(&serializer, &[SERIALIZER])
             && is(
                 &accessor,
@@ -227,6 +328,8 @@ impl<'a> Run<'a> {
             options,
             path: Vec::new(),
             scalars: [None; 6],
+            key: Vec::new(),
+            depth: 0,
         })
     }
 
@@ -276,16 +379,23 @@ impl<'a> Run<'a> {
     }
 
     // Null means that this class needs the PHP implementation.
-    fn plan(&self, data: &Zval) -> PhpResult<Zval> {
-        let name = class(data).unwrap_or_default();
-        let key = format!("{name}\0{}", self.options.groups).into_zval(false)?;
-        if let Some(plan) = self
-            .field("normalizationPlans")
-            .and_then(Zval::array)
-            .and_then(|plans| lookup_string(plans, &key))
+    fn plan(&mut self, data: &Zval) -> PhpResult<Zval> {
+        self.key.clear();
+        self.key
+            .extend_from_slice(class_name(data).map_or(b"", ZendStr::as_bytes));
+        self.key.push(0);
+        self.key.extend_from_slice(self.options.groups.as_bytes());
+        if let Some(plan) = own(self.normalizer)
+            .and_then(|[_, _, plans]| plans.array())
+            .and_then(|plans| find_bytes(plans, &self.key))
         {
             return Ok(copy(plan));
         }
+        // PHP handles a class name that is not UTF-8.
+        let Some(name) = class(data) else {
+            return Ok(Zval::null());
+        };
+        let key = format!("{name}\0{}", self.options.groups).into_zval(false)?;
         let plan = self.build(data, &name)?.unwrap_or_else(Zval::null);
         self.store(&key, copy(&plan))?;
         Ok(plan)
@@ -422,31 +532,74 @@ impl<'a> Run<'a> {
     }
 
     fn selected_in(&self, cache: &'static str, name: &str) -> Option<Option<&Zval>> {
-        if self.cache(cache, name)?.is_empty() {
+        self.select(self.cache(cache, |types| find_bytes(types, name.as_bytes()))?)
+    }
+
+    fn select(&self, known: &ZendHashTable) -> Option<Option<&Zval>> {
+        if known.is_empty() {
             return Some(None);
         }
-        let (normalizer, supported) = self.first_in(cache, name)?;
+        let (normalizer, supported) = self.first(known)?;
         supported.then_some(Some(normalizer))
     }
 
-    fn cache(&self, cache: &'static str, name: &str) -> Option<&ZendHashTable> {
-        let format = self.format.str().unwrap_or_default();
-        declared_field(&self.serializer, SERIALIZER, cache)?
-            .array()?
-            .get(format)?
-            .dereference()
-            .array()?
-            .get(name)?
-            .dereference()
-            .array()
+    // The normalizers, their two caches and the default context.
+    fn services(&self) -> Option<[&Zval; 4]> {
+        SERIALIZER_LAYOUT.with(|layout| {
+            Layout::read(
+                layout,
+                &self.serializer,
+                SERIALIZER.as_bytes(),
+                [
+                    "normalizers",
+                    "normalizerCache",
+                    "denormalizerCache",
+                    "defaultContext",
+                ],
+            )
+        })
+    }
+
+    fn cache<'b>(
+        &'b self,
+        cache: &'static str,
+        find_type: impl Fn(&'b ZendHashTable) -> Option<&'b Zval>,
+    ) -> Option<&'b ZendHashTable> {
+        let [_, normalizers, denormalizers, _] = self.services()?;
+        let formats = if cache == "normalizerCache" {
+            normalizers
+        } else {
+            denormalizers
+        }
+        .array()?;
+        let types = match self.format.zend_str() {
+            // PHP stores a numeric format under an integer key.
+            Some(format) => find(formats, format)
+                .or_else(|| formats.get(format.as_str().ok()?).map(Zval::dereference)),
+            None => find_bytes(formats, b""),
+        }?;
+        find_type(types.array()?)?.array()
     }
 
     // The first normalizer to ask, and whether its answer is already known.
     fn first_in(&self, cache: &'static str, name: &str) -> Option<(&Zval, bool)> {
-        let normalizers = declared_field(&self.serializer, SERIALIZER, "normalizers")?.array()?;
-        for (key, supported) in self.cache(cache, name)?.iter() {
-            let normalizer = normalizers.get(key)?.dereference();
-            let supported = supported.dereference().bool() == Some(true);
+        self.first(self.cache(cache, |types| find_bytes(types, name.as_bytes()))?)
+    }
+
+    fn first(&self, known: &ZendHashTable) -> Option<(&Zval, bool)> {
+        let normalizers = self.services()?[0].array()?;
+        let mut found = None;
+        visit(known, |entry| {
+            let normalizer = match entry.key {
+                Some(key) => find(normalizers, key),
+                // SAFETY: The table owns the value, and no PHP code runs.
+                None => unsafe { zend_hash_index_find(normalizers, entry.index).as_ref() },
+            };
+            let Some(normalizer) = normalizer else {
+                return false;
+            };
+            let normalizer = normalizer.dereference();
+            let supported = entry.value.dereference().bool() == Some(true);
             // It only acts on an option that the accepted contexts exclude.
             if supported
                 || !is(
@@ -454,10 +607,12 @@ impl<'a> Run<'a> {
                     &[r"Symfony\Component\Serializer\Normalizer\UnwrappingDenormalizer"],
                 )
             {
-                return Some((normalizer, supported));
+                found = Some((normalizer, supported));
+                return false;
             }
-        }
-        None
+            true
+        });
+        found
     }
 
     fn php(&self, value: Zval) -> PhpResult<Zval> {
@@ -491,24 +646,35 @@ impl<'a> Run<'a> {
             return Ok(value);
         };
         if array.is_empty()
-            || !declared_field(&self.serializer, SERIALIZER, "defaultContext")
-                .and_then(Zval::array)
+            || !self
+                .services()
+                .and_then(|[_, _, _, context]| context.array())
                 .is_some_and(ZendHashTable::is_empty)
         {
             return self.php(copy(&value));
         }
-        let mut result = Zval::new_array();
-        // The owned value roots the table while its items run PHP code.
-        for (key, item) in array.iter() {
-            let item = self.value(copy(item))?;
-            crate::listener_array(&mut result)?.insert(key, item)?;
+        // Leave deeper arrays to PHP too, which does not use the native stack.
+        if self.depth >= DEPTH {
+            return self.php(copy(&value));
         }
-        Ok(result)
+        self.depth += 1;
+        let mut result = array_of(array.len());
+        let mut error = Ok(());
+        // The owned value roots the table while its items run PHP code.
+        visit(array, |entry| {
+            error = self
+                .value(copy(entry.value))
+                .and_then(|item| add(&mut result, entry.key, entry.index, item));
+            error.is_ok()
+        });
+        self.depth -= 1;
+        error.map(|()| result)
     }
 
     fn object(&mut self, value: Zval) -> PhpResult<Zval> {
-        let selected = class(&value)
-            .and_then(|name| self.selected(&name))
+        let selected = class_name(&value)
+            .and_then(|name| self.cache("normalizerCache", |types| find(types, name)))
+            .and_then(|known| self.select(known))
             .flatten()
             .map(copy);
         let Some(normalizer) = selected else {
@@ -581,14 +747,14 @@ impl<'a> Run<'a> {
             values.push((row, value));
         }
         self.path.push((id, None));
-        let mut result = Zval::new_array();
+        let mut result = array_of(values.len());
         for (row, value) in values {
             if let Some(last) = self.path.last_mut() {
                 last.1 = Some(copy(&row[0]));
             }
             let value = self.value(value)?;
             if !(self.options.skip_null && value.is_null()) {
-                insert(&mut result, &row[1], value)?;
+                add(&mut result, row[1].zend_str(), 0, value)?;
             }
         }
         self.path.pop();
