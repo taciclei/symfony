@@ -65,6 +65,28 @@ Measure cold container compilation, warm requests, CPU time, resident memory, th
 Use PHP OPcache and the usual production caches in the PHP reference, and keep database and external-service conditions equivalent.
 Publish measured gains and regressions per scenario; Rust is the implementation choice, not evidence of a speedup.
 
+### Symfony Demo check
+
+[Symfony Demo 3.2.0](https://github.com/symfony/demo/tree/v3.2.0) ran on macOS arm64 and PHP 8.5.6 with 50 packages from this repository. Its application code was not changed.
+
+- Its 54 tests passed with and without the extension.
+- Both modes generated the same 698 production cache files.
+- 60 requests returned the same status, headers and body in both modes: public pages, sign-in, administration, invalid forms and errors. Random tokens, identifiers and times were ignored.
+
+The extension did not make this application noticeably faster. These are medians for one client and one PHP process, in ms. The PHP-FPM columns use OPcache without timestamp checks and without preloading:
+
+| Page | FPM, PHP | FPM, extension | Server, PHP | Server, extension |
+| --- | ---: | ---: | ---: | ---: |
+| Post list | 6.81 | 6.82 | 2.32 | 2.23 |
+| Post | 7.41 | 7.41 | 2.28 | 2.21 |
+| RSS feed | 3.91 | 3.91 | 0.96 | 0.91 |
+| Sign-in | 4.70 | 4.70 | 1.08 | 1.05 |
+| Page not found | 3.93 | 3.93 | 0.73 | 0.71 |
+
+The FPM client opened a connection for each request, and the server client kept one open. Cache warmup took 0.79 s with PHP and 0.78 s with the extension. In a profile of the post page, 88% of the samples were inside Twig rendering, which includes Markdown, HTML sanitizing and lazy Doctrine queries. The ported components have little time left to save there.
+
+The application server gives most of the gain on such pages, because it keeps the kernel in memory. The extension helps more when an application spends its time in the ported code, such as [JSON payloads](SERIALIZER.md).
+
 ### API Platform and Sylius package checks
 
 Local checks on PHP 8.5.6 used the [split packages](README.md#frameworkbundle-applications) at `8.3.x-dev`, six native manifests and the PHP reference at `42c5c3beed`. Composer used local path repositories with development versions allowed, stable releases preferred and scripts and plugins disabled. Applications locked to another Symfony minor or restricted to stable packages need a compatible distribution. The extension alone cannot change their locks.

@@ -11,10 +11,15 @@ The application file returns the kernel:
 ```php
 <?php // worker.php
 
-require __DIR__.'/vendor/autoload.php';
+use Symfony\Component\Dotenv\Dotenv;
 
-return new App\Kernel('prod', false);
+require __DIR__.'/vendor/autoload.php';
+(new Dotenv())->bootEnv(__DIR__.'/.env');
+
+return new App\Kernel($_SERVER['APP_ENV'], (bool) $_SERVER['APP_DEBUG']);
 ```
+
+Set `APP_ENV=prod` before the server starts. The server does not use `symfony/runtime`, so this file loads `.env` itself. Without that line, an application that reads a variable from `.env` answers with errors.
 
 ```sh
 CC=/usr/bin/cc cargo build --release --locked --manifest-path rust/server/Cargo.toml
