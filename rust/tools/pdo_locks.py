@@ -334,32 +334,11 @@ def cli(root, php, extension):
                          'active': False,
                          'released': True,
                          'escaped': None}}
-    observations = {'select-fields': ['select'],
- 'select-begin-driver': ['select'],
- 'select-unlocked': ['select'],
- 'select-mixed-driver': ['select'],
- 'select-unsupported': ['select'],
- 'select-field-error': ['select'],
- 'integer-empty': ['integer'],
- 'integer-seven': ['integer'],
- 'integer-warning-throw': ['integer'],
- 'integer-bytes': [],
- 'advisory-pg-short': ['advisory', 'integer'],
- 'advisory-mixed-driver': ['advisory'],
- 'advisory-substr-alias': ['advisory'],
- 'advisory-bind-error': ['advisory'],
- 'advisory-late-substr': ['advisory'],
- 'advisory-client-replacement': ['advisory'],
- 'advisory-prepare-error': ['advisory'],
- 'advisory-execute-error': ['advisory'],
- 'select-coerced-mode': ['select'],
- 'advisory-key-error': ['advisory'],
- 'select-field-direct': ['select']}
     for native in (False, True):
         for mode, state in cases.items():
             command = [php, '-n'] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/pdo-lock-cli.php'), mode], capture_output=True, text=True, check=True)
-            expected = dict(state, native=native, observed=observations[mode] if native else [], sensitive=True)
+            expected = dict(state, native=native, observed=[], sensitive=True)
             actual = json.loads(result.stdout)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'PDO lock CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
@@ -405,7 +384,7 @@ def run(send, root, native, authoritative, worker, directory):
             initial = ''
         if mode in ('update', 'none', 'after-busy', 'recovery'):
             prior = mode
-        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=['advisory' if mode == 'advisory' else 'select'] if native else [],
+        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=[],
                         events=events, error=error, initial=initial, rows={'id': (prior.encode() + b'\0\xff').hex()}, active=False, expired=mode in ('expired', 'recovery'))
         if status != 200 or errors or actual != expected or any(h.lower().startswith(b'set-cookie:') for h in headers):
             raise RuntimeError(f'PDO lock FPM {mode}: {status}, {errors!r}, {actual!r}; expected={expected!r}')

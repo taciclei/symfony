@@ -21,7 +21,7 @@ def cli(root, php, extension):
             process = subprocess.run(command + [str(root / 'rust/integration/streamed-response-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             chunks = mode.startswith('chunks')
             expected = {
-                'native': native, 'paths': {'headers': native and not chunks, 'content': native and chunks, 'chunks': native and chunks},
+                'native': native, 'paths': {'headers': False, 'content': False, 'chunks': False},
                 'calls': calls, 'states': states,
                 'errors': [['RuntimeException', 'Headers failed.']] if mode.startswith('failed-') else [['RuntimeException', 'Flush failed.']] if mode == 'chunks-fail' else [],
                 'warnings': [[512, True, 'Expected flush warning.']] * 2 if mode == 'chunks' else [],
@@ -78,10 +78,8 @@ def run(send, root, native, authoritative, worker, directory):
         steps = [] if not streamed else ['recovery', 'done'] if mode == 'recovery' else ['first', 'ack'] if mode == 'chunks-error' else ['first', 'ack', 'second'] if mode == 'json-error' else ['first', 'ack', 'second', 'done']
         expected = {
             'pid': worker, 'native': native, 'authoritative': authoritative,
-            'paths': {operation: native and enabled for operation, enabled in (
-                ('initialize', True), ('headers', True), ('content', True), ('set_content', True), ('chunks', streamed and not is_json),
-                ('json_type', is_json), ('json_start', is_json and streamed), ('json_data', is_json and streamed),
-                ('json_array', mode == 'json-nested'), ('json_iterable', is_json and streamed),
+            'paths': {operation: False for operation in (
+                'initialize', 'headers', 'content', 'set_content', 'chunks', 'json_type', 'json_start', 'json_data', 'json_array', 'json_iterable',
             )},
             'steps': steps, 'ack': streamed and mode != 'recovery',
             'error': ['RuntimeException', 'Stream failed.'] if mode == 'chunks-error' else ['JsonException', 'Inf and NaN cannot be JSON encoded'] if mode == 'json-error' else None,

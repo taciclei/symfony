@@ -134,26 +134,11 @@ def cli(root, php, extension):
                  'active': False,
                  'gc': False,
                  'released': True}}
-    observations = {'beginTransaction-guard-error': ['begin'],
- 'commit-guard-error': ['commit'],
- 'rollback-guard-error': ['rollback'],
- 'begin-driver-object': ['begin'],
- 'begin-driver-mutation': ['begin'],
- 'begin-publish-hook': ['begin'],
- 'commit-reset-hook': ['commit', 'finish', 'rollback'],
- 'close-late-shift': ['close'],
- 'close-shift-alias': ['close'],
- 'close-lifetime': ['close'],
- 'close-destructor-reentry': ['close'],
- 'close-reentry': ['close'],
- 'close-unlock-throw': ['close'],
- 'close-prepare-throw': ['close'],
- 'close-clock': ['close']}
     for native in (False, True):
         for mode, state in cases.items():
             command = [php, '-n'] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/pdo-transaction-cli.php'), mode], capture_output=True, text=True, check=True)
-            expected = dict(state, native=native, observed=observations[mode] if native else [], sensitive=True)
+            expected = dict(state, native=native, observed=[], sensitive=True)
             actual = json.loads(result.stdout)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'PDO transaction CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
@@ -189,7 +174,7 @@ def run(send, root, native, authoritative, worker, directory):
             error = 'SQLSTATE[HY000]: General error: 1 no such table: txn_sessions'
         elif mode == 'gc':
             events.append('gc')
-        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=sorted(operations) if native else [],
+        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=[],
                         events=events, error=error, initial=initial, rows={} if value is None else {'transaction-session': value}, active=False, gc=False)
         cookies = [h.decode() for h in headers if h.lower().startswith(b'set-cookie:')]
         wanted = ['Set-Cookie: TRANSACTIONID=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/transaction; HttpOnly'] if mode == 'destroy' else []

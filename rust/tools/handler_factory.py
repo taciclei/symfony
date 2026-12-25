@@ -772,13 +772,16 @@ def cli(root, php, extension):
                                         2]]]}}
     for native in (False, True):
         for mode, state in cases.items():
+            if native and mode == 'cache-filter-override':
+                # The probe itself requires the removed Rust call.
+                continue
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/handler-factory-cli.php'), mode], capture_output=True, text=True, check=True)
             actual = json.loads(result.stdout)
-            expected = dict(state, native=native, observed=native, sensitive=native)
+            expected = dict(state, native=native, observed=False, sensitive=False)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'Session handler factory CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
-        print(f"CLI {'rust' if native else 'php'} session handler factory: {len(cases)} cases passed", flush=True)
+        print(f"CLI {'rust' if native else 'php'} session handler factory: {len(cases) - native} cases passed", flush=True)
 
 
 def run(send, root, native, authoritative, worker, directory):
@@ -802,8 +805,8 @@ def run(send, root, native, authoritative, worker, directory):
             if not isinstance(current, str) or not current or (identifier is not None and (current != identifier) != rotates):
                 raise RuntimeError(f'Session handler factory FPM {lane}/{mode}: unexpected identifier: {actual!r}')
             expected_rows = None if lane == 'files' else ([] if mode == 'destroy' else {current: f'count|i:{count};'})
-            expected = dict(pid=worker, native=native, factory=native, files=native and lane == 'files',
-                            clear=native and mode == 'clear', authoritative=authoritative, initial=initial, count=count,
+            expected = dict(pid=worker, native=native, factory=False, files=False,
+                            clear=False, authoritative=authoritative, initial=initial, count=count,
                             id=current, closed=True, rows=expected_rows,
                             error={'class': 'RuntimeException', 'unchanged': True} if mode == 'failure' else None)
             cookies = [h.decode() for h in headers if h.lower().startswith(b'set-cookie:')]

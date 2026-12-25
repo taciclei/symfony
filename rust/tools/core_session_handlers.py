@@ -317,7 +317,7 @@ def cli(root, php, extension):
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/core-session-handler-cli.php'), mode], capture_output=True, text=True, check=True)
             actual = json.loads(result.stdout)
-            expected = dict(state, native=native, observed=native, sensitive=native)
+            expected = dict(state, native=native, observed=False, sensitive=False)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'Core session handler CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
         print(f"CLI {'rust' if native else 'php'} core session handlers: {len(cases)} cases passed", flush=True)
@@ -403,7 +403,7 @@ def run(send, root, native, authoritative, worker, directory):
         if not isinstance(current, str) or not current or (identifier is not None and (current != identifier) != (mode == 'regenerate')):
             raise RuntimeError(f'Core session handler FPM {mode}: unexpected identifier: {actual!r}')
         initial, count = counters[mode]
-        expected = dict(pid=worker, native=native, observed=native, authoritative=authoritative, initial=initial, count=count,
+        expected = dict(pid=worker, native=native, observed=False, authoritative=authoritative, initial=initial, count=count,
                         id=current, closed=True, events=events[mode], error='New storage refused the write.' if mode == 'failure' else None)
         cookies = [h.decode() for h in headers if h.lower().startswith(b'set-cookie:')]
         wanted = []

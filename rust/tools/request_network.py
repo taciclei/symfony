@@ -26,7 +26,7 @@ def run(send, root, native, authoritative, worker):
             parameters["HTTP_FORWARDED"] = 'for=203.0.113.2;host=conflict.test;proto=http'
         status, result, stderr = send(parameters, b"")
         expected = {
-            "pid": worker, "native": native, "paths": {operation: native for operation in ("client_ips", "host", "port", "secure", "protocol")},
+            "pid": worker, "native": native, "paths": {operation: False for operation in ("client_ips", "host", "port", "secure", "protocol")},
             "authoritative": authoritative, "initial": [[], -1, []],
             "ips": ips, "host": host, "port": port, "secure": secure, "protocol": protocol, "errors": errors,
         }

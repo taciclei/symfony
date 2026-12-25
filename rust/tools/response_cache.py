@@ -12,7 +12,7 @@ def run(send, root, native, authoritative, worker):
         status, result, errors = send(parameters, b'')
         expected = {
             'pid': worker, 'native': native, 'authoritative': authoritative,
-            'paths': {operation: native for operation in ('cache_options', 'cache_test', 'cache_change', 'etag', 'ttl', 'set_ttl', 'age', 'max_age', 'date', 'vary')},
+            'paths': {operation: native and operation in ('ttl', 'set_ttl') for operation in ('cache_options', 'cache_test', 'cache_change', 'etag', 'ttl', 'set_ttl', 'age', 'max_age', 'date', 'vary')},
             'before': [90, 10, 80, True, True], 'vary': ['Accept-Encoding', 'Accept', 'Accept'], 'matched': matched,
             'after': [304 if matched else 200, '' if matched else 'body', 90 if index == 7 else 10, 0 if index == 7 else 80, not matched, index != 7, not matched],
         }

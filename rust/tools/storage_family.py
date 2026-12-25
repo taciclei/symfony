@@ -883,7 +883,7 @@ def cli(root, php, extension):
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/storage-family-cli.php'), mode], capture_output=True, text=True, check=True)
             actual = json.loads(result.stdout)
-            expected = dict(state, native=native, observed=native and mode != 'id-empty', sensitive=native and mode != 'id-empty')
+            expected = dict(state, native=native, observed=False, sensitive=False)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'Session storage family CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
         print(f"CLI {'rust' if native else 'php'} session storage family: {len(cases)} cases passed", flush=True)
@@ -1044,7 +1044,7 @@ def run(send, root, native, authoritative, worker, directory):
             if mode in ('mock-keep', 'mock-destroy') and (storage / (identifier + '.mocksess')).exists() != (mode == 'mock-keep'):
                 raise RuntimeError(f'Session storage family FPM {mode}: old-file lifetime differs.')
             identifier = current
-            expected = dict(expected_states[mode], pid=worker, native=native, observed=native, authoritative=authoritative, id=identifier)
+            expected = dict(expected_states[mode], pid=worker, native=native, observed=False, authoritative=authoritative, id=identifier)
             cookies = [value.decode() for value in headers if value.lower().startswith(b'set-cookie:')]
             if cookies != (['Set-Cookie: BRIDGEID=' + identifier + '; path=/; secure'] if mode == 'bridge-seed' else []):
                 raise RuntimeError(f'Session storage family FPM {mode}: unexpected cookies: {headers!r}')

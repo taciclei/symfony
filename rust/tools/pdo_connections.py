@@ -321,7 +321,7 @@ def cli(root, php, extension):
         for mode, state in cases.items():
             command = [php, '-n'] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/pdo-connection-cli.php'), mode], capture_output=True, text=True, check=True)
-            expected = dict(state, native=native, observed=native, sensitive=native)
+            expected = dict(state, native=native, observed=False, sensitive=False)
             actual = json.loads(result.stdout)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'PDO connection CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
@@ -355,7 +355,7 @@ def run(send, root, native, authoritative, worker, directory):
         operations = ['construct'] if mode == 'existing' else (['open'] if mode == 'save-path' else ['construct', 'dsn', 'connection' if mode == 'probe' else 'open'])
         observed = sorted('symfony_rust_pdo_connection_' + operation for operation in operations) if native else []
         error = 'could not find driver' if mode == 'failure' else ('The scheme "oracle" is not supported by the PdoSessionHandler URL configuration. Pass a PDO DSN directly.' if mode == 'bad-url' else None)
-        expected = dict(pid=worker, native=native, observed=observed, authoritative=authoritative, initial=initial, count=count,
+        expected = dict(pid=worker, native=native, observed=[], authoritative=authoritative, initial=initial, count=count,
                         id=current, same=True if mode == 'probe' else None, connected=mode == 'existing', closed=True,
                         events=events, rows={} if mode == 'destroy' else {current: f'count|i:{count};'}, error=error)
         cookies = [h.decode() for h in headers if h.lower().startswith(b'set-cookie:')]

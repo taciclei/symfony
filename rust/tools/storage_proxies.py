@@ -164,7 +164,7 @@ def cli(root, php, extension):
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/storage-proxy-cli.php'), mode], capture_output=True, text=True, check=True)
             actual = json.loads(result.stdout)
-            expected = dict(state, native=native, observed=native, sensitive=native)
+            expected = dict(state, native=native, observed=False, sensitive=False)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'Session handler proxy CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
         print(f"CLI {'rust' if native else 'php'} session handler proxies: {len(cases)} cases passed", flush=True)
@@ -200,7 +200,7 @@ def run(send, root, native, authoritative, worker, directory):
             raise RuntimeError('Session regeneration kept the old file.')
         identifier = current
         initial, count = counts[mode]
-        expected = dict(pid=worker, native=native, observed=native, authoritative=authoritative, id=identifier,
+        expected = dict(pid=worker, native=native, observed=False, authoritative=authoritative, id=identifier,
                         initial=initial, count=count, events=events[mode], closed=True,
                         guards=['Cannot change the ID of an active session.', 'Cannot change the name of an active session.'],
                         error='Timestamp refused.' if mode == 'failure' else None)

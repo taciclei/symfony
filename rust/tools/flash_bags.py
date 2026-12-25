@@ -21,7 +21,7 @@ def cli(root, php, extension):
     }
     for native in (False, True):
         for mode, state in cases.items():
-            expected = dict(state, native=native, observed=native and mode not in ('auto-has-invalid', 'normal-keys-hook', 'auto-keys-hook'))
+            expected = dict(state, native=native, observed=False)
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/flash-bag-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             actual = json.loads(result.stdout)
@@ -72,7 +72,7 @@ def run(send, root, native, authoritative, worker, directory):
                 identifier = actual.get('id')
                 if not isinstance(identifier, str) or not identifier:
                     raise RuntimeError(f'FlashBag FPM {kind}/{mode} has no session identifier: {actual!r}')
-            expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'observed': native, 'id': identifier, 'initial': initial, 'result': result, 'stored': stored, 'error': 'Presence failed.' if mode == 'failure' else None, 'closed': True}
+            expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'observed': False, 'id': identifier, 'initial': initial, 'result': result, 'stored': stored, 'error': 'Presence failed.' if mode == 'failure' else None, 'closed': True}
             if status != 200 or errors or actual != expected:
                 raise RuntimeError(f'FlashBag FPM {kind}/{mode}: {status}, {errors!r}, {actual!r}; expected={expected!r}')
     print(f"FPM {'rust' if native else 'php'} flash bags: 14 requests; persisted messages, delayed display, expiration, consumption, virtual failure and recovery passed", flush=True)

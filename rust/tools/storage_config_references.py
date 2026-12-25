@@ -38,7 +38,7 @@ def cli(root, php, extension):
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/tests/Fixtures/StorageConfigReferenceProbe.php'), mode], capture_output=True, text=True, check=True)
             actual = json.loads(result.stdout)
-            expected = dict(state, native=native, observed=native)
+            expected = dict(state, native=native, observed=False)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'Session configuration references {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
         print(f"CLI {'rust' if native else 'php'} session configuration references: {len(cases)} cases passed", flush=True)

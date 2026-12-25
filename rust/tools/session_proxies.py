@@ -23,7 +23,7 @@ def cli(root, php, extension):
     }
     for native in (False, True):
         for mode, state in cases.items():
-            expected = dict(state, native=native, observed=native and mode != 'null-reporter')
+            expected = dict(state, native=native, observed=False)
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/session-proxy-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             actual = json.loads(result.stdout)
@@ -64,7 +64,7 @@ def run(send, root, native, authoritative, worker, directory):
             identifier = actual.get('id')
             if not isinstance(identifier, str) or not identifier:
                 raise RuntimeError(f'SessionBagProxy FPM {mode} has no session identifier: {actual!r}')
-        expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'id': identifier, 'initial': initial, 'before': 4, 'index': index, 'reports': [[value, 0, native] for value in [1, 2, 3, 4] + reports], 'result': result, 'active': active, 'stored': stored, 'error': 'Report failed.' if mode == 'throw' else None, 'closed': True}
+        expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'id': identifier, 'initial': initial, 'before': 4, 'index': index, 'reports': [[value, 0, False] for value in [1, 2, 3, 4] + reports], 'result': result, 'active': active, 'stored': stored, 'error': 'Report failed.' if mode == 'throw' else None, 'closed': True}
         if status != 200 or errors or actual != expected:
             raise RuntimeError(f'SessionBagProxy FPM {mode}: {status}, {errors!r}, {actual!r}; expected={expected!r}')
     print(f"FPM {'rust' if native else 'php'} SessionBagProxy: {len(cases)} requests; shared counters, negative suppression, nested/throwing reporters, reference rebinding, persistence and recovery passed", flush=True)

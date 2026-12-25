@@ -191,7 +191,7 @@ def cli(root, php, extension):
                          'released': True}}
     for native in (False, True):
         for mode, state in cases.items():
-            expected = dict(state, native=native, observed=native)
+            expected = dict(state, native=native, observed=False)
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/metadata-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             actual = json.loads(result.stdout)
@@ -289,7 +289,7 @@ def run(send, root, native, authoritative, worker, directory):
             raise RuntimeError(f'MetadataBag FPM {mode} has an unexpected session identifier: {actual!r}')
         identifier = current
         expected = dict(state, pid=worker, native=native, authoritative=authoritative, id=identifier)
-        expected['clocks'] = [[value, failed, native] for value, failed in state['clocks']]
+        expected['clocks'] = [[value, failed, False] for value, failed in state['clocks']]
         if status != 200 or errors or actual != expected:
             raise RuntimeError(f'MetadataBag FPM {mode}: {status}, {errors!r}, {actual!r}; expected={expected!r}')
     print(f"FPM {'rust' if native else 'php'} MetadataBag: {len(cases)} requests; persisted timestamps, threshold boundaries, backward clocks, lifetime selection, regeneration and failure recovery passed", flush=True)

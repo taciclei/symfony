@@ -45,7 +45,7 @@ def cli(root, php, extension):
             process = subprocess.run(command + [str(root / 'rust/integration/response-transport-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             operation = 'close_buffers' if mode.startswith('buffers-') else 'send' if mode in ('fastcgi', 'litespeed', 'both', 'no-flush') else 'headers'
             expected = {
-                'native': native, 'paths': {key: native and key == operation for key in ('headers', 'send', 'close_buffers')},
+                'native': native, 'paths': {key: False for key in ('headers', 'send', 'close_buffers')},
                 'calls': expected_calls,
                 'sent': {'X-Multi': ['b', 'c'], 'content-TYPE': ['text/html'], 'X-Empty': []} if mode == 'information' else {'X-Multi': ['a', 'b']} if mode == 'addition' else [],
                 'warnings': [[2, 'foreach() argument must be of type array|object, int given']] if mode == 'scalar' else [[2, 'Undefined array key 0']] if mode == 'buffers-sparse' else [[2, 'Undefined array key -1']] if mode == 'buffers-empty' else [],
@@ -89,7 +89,7 @@ def run(send, root, native, authoritative, worker, directory, fallback=False):
         preserved = mode in ('plain', 'no-flush', 'override', 'barrier', 'fallback-no-flush')
         expected = {
             'pid': worker, 'native': native, 'authoritative': authoritative,
-            'paths': {'headers': native, 'send': native and mode not in ('late', 'override'), 'close_buffers': native and mode in ('fallback', 'recovery')},
+            'paths': {'headers': False, 'send': False, 'close_buffers': False},
             'arguments': [[202]] if mode in ('late', 'override') else [[103], []] if mode == 'information' else [[]],
             'closed': [['ResponseTransportFpmResponse', [0, True]]] if mode in ('fallback', 'barrier', 'recovery') else [],
             'finish': not fallback, 'buffers': [mode != 'late', preserved or mode == 'late', not preserved],

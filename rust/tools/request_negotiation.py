@@ -24,7 +24,7 @@ def run(send, root, native, authoritative, worker):
         status, result, errors = send(parameters, b'')
         expected = {
             'pid': worker, 'native': native, 'authoritative': authoritative,
-            'paths': {operation: native for operation in ('format', 'mime', 'set_format', 'preferred_format', 'languages', 'preferred_language', 'accept_values', 'safe_content', 'no_cache')},
+            'paths': {operation: False for operation in ('format', 'mime', 'set_format', 'preferred_format', 'languages', 'preferred_language', 'accept_values', 'safe_content', 'no_cache')},
             'values': [None, None, 'application/json', form, languages, preferred, ['0', 'utf-8'], ['br', 'gzip'], safe, no_cache, form if form != 'fallback' else 'changed', safe],
         }
         if status != 200 or errors or json.dumps(result, sort_keys=True) != json.dumps(expected, sort_keys=True):
