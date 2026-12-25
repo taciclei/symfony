@@ -3469,6 +3469,10 @@ function symfony_rust_route_values(#[SensitiveParameter] mixed $values): bool
 {
 }
 
+function symfony_rust_read_path(object|array $root, #[SensitiveParameter] mixed $path, array $cache): mixed
+{
+}
+
 function symfony_rust_normalize_object(object $normalizer, mixed $data, ?string $format, array $context): ?array
 {
 }

@@ -30,6 +30,8 @@ use Symfony\Component\PropertyInfo\PropertyReadInfoExtractorInterface;
 use Symfony\Component\PropertyInfo\PropertyWriteInfo;
 use Symfony\Component\PropertyInfo\PropertyWriteInfoExtractorInterface;
 
+use function symfony_rust_read_path as readPath;
+
 /**
  * Default implementation of {@link PropertyAccessorInterface}.
  *
@@ -100,6 +102,10 @@ class PropertyAccessor implements PropertyAccessorInterface
     {
         if (\is_object($objectOrArray) && (\is_string($propertyPath) || $propertyPath instanceof PropertyPath) && (false === strpbrk($path = (string) $propertyPath, '.[?') || $objectOrArray instanceof \stdClass && property_exists($objectOrArray, $path))) {
             return $this->readProperty($objectOrArray, $path, $this->ignoreInvalidProperty, false, false, true);
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $value = readPath($objectOrArray, $propertyPath, $this->readPropertyCache)) {
+            return $value;
         }
 
         $propertyPath = $this->getPropertyPath($propertyPath);

@@ -14,6 +14,7 @@ mod generic_event;
 mod http_foundation;
 mod http_kernel;
 mod http_status;
+mod property_access;
 mod registry;
 mod relative_path;
 mod routing;
@@ -171,6 +172,7 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
     let module = subscriber::register(module);
     let module = scoped::register(module);
     let module = serializer::register(module);
+    let module = property_access::register(module);
     let module = generic_event::register(module);
     let module = compiled::register(module);
     let module = wrapped::register(module);
