@@ -11,9 +11,9 @@
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\PropertyInfo\PropertyInfoExtractor;
+use Symfony\Component\PropertyInfo\PropertyTypeExtractorInterface;
 use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
@@ -22,6 +22,7 @@ use Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer;
 use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
+use Symfony\Component\TypeInfo\Type;
 
 final class TextDenormalizationTest extends TestCase
 {
@@ -30,7 +31,18 @@ final class TextDenormalizationTest extends TestCase
     protected function setUp(): void
     {
         $reflection = new ReflectionExtractor();
-        $types = new PropertyInfoExtractor([$reflection], [new PhpDocExtractor(), $reflection], [], [$reflection], [$reflection]);
+        // The test runtime has no parser for PHPDoc types.
+        $arrays = new class implements PropertyTypeExtractorInterface {
+            public function getType(string $class, string $property, array $context = []): ?Type
+            {
+                return match ($property) {
+                    'counts' => Type::array(Type::int()),
+                    'lines' => Type::list(Type::object(TextLine::class)),
+                    default => null,
+                };
+            }
+        };
+        $types = new PropertyInfoExtractor([$reflection], [$arrays, $reflection], [], [$reflection], [$reflection]);
         $this->serializer = new Serializer([
             new DateTimeNormalizer(),
             new BackedEnumNormalizer(),
@@ -138,8 +150,6 @@ final class TextForm
     public ?string $note = 'note';
     public ?DateTimeImmutable $date = null;
     public ?TextLevel $level = TextLevel::High;
-    /** @var int[] */
     public array $counts = [];
-    /** @var list<TextLine> */
     public array $lines = [];
 }
