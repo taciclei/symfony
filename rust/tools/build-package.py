@@ -163,6 +163,8 @@ def main():
             raise SystemExit(f"{binary} needs libraries that other computers may not have: {unknown}")
         if str(Path.home()).encode() in built.read_bytes():
             raise SystemExit(f"{binary} contains the path of your home directory.")
+        # PIE only names a debug build.
+        suffix = suffix.replace("-nodebug", "")
         path = arguments.output / f"{prefix}-{metadata['packages'][0]['version']}{suffix}.zip"
         archive(path, {
             entry: (built.read_bytes(), mode),

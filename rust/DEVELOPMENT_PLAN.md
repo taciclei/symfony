@@ -937,3 +937,73 @@ As of December 20, 2026, the branch has 212 commits through `56490b7270` since D
 | **First validated core release** | **20–36 total** |
 
 These planning ranges assume sustained work on the pinned version, the same compatibility and performance requirements and unchanged PHP applications. They put the first HTTP pilot in January or February 2027, the MVC and DI milestone in April through early July and a first validated release in May through August. The [JSON controller comparison](HTTP_FOUNDATION.md#compact-json-measurements) still uses PHP routing, kernel and DI. Revisit the range when the HTTP pilot passes with native routing and kernel, then again after the first cold container build and cache reload. Application compiler passes, lazy services and cache portability carry the most uncertainty. Broader API Platform and Sylius certification is a separate target.
+
+## API Platform demo and FrankenPHP (2026-12-25)
+
+Measured on macOS arm64 with other programs running, API Platform 5.1.0, SQLite
+instead of PostgreSQL and a local Redis. The demo's own suite gives the same 204
+passes and 3 failures out of 207 tests with and without the extension.
+
+- Responses: 37 requests (reads, writes, errors) are identical with and without
+  the extension. The GraphQL request only covers a query error.
+- The extension changes nothing under PHP-FPM and 0 to 5% of the latency under
+  the application server: API Platform replaces the Symfony normalizers.
+- Own time of the components not ported yet (Security, Validator,
+  PropertyAccess, PropertyInfo, TypeInfo, Cache, HttpClient, Console,
+  ExpressionLanguage, ObjectMapper), added together: 2 to 7% on seven pages out
+  of eight, 15% on a rejected authenticated POST. This is the most that porting
+  all of them could save. The sampling profiler crashed on some runs; those
+  runs are not counted.
+- FrankenPHP 1.14.3 in worker mode against this server, same PHP 8.6.1 build,
+  no extension: same latency with one worker (0 to 8% in our favor), but with 8
+  workers and 16 clients FrankenPHP serves about 7,170 item requests per second
+  against 5,220, and 775 list requests against 590.
+- Cause: every worker process has its own OPcache. Without any server, 8 forked
+  processes sharing one OPcache handle 924 lists per second against 693 for 8
+  separate processes (PHP 8.5.6).
+
+The server now forks its workers from one PHP process, so that they
+[share OPcache](server/README.md#shared-opcache). On the same PHP build it is
+within 4% of FrankenPHP. FrankenPHP still uses half the memory.
+
+This work also found that an idle worker stopped after `default_socket_timeout`
+(60 seconds), which answered the next request with a 502. Workers now wait
+without that limit.
+
+### PropertyAccess, Cache, Security and Validator
+
+`PropertyAccessor::getValue()` follows a path with several segments in one Rust
+call when it only crosses arrays and resolved public properties. Accessors,
+hooks, optional segments, wildcards and errors stay in PHP, and nothing has run
+when Rust hands them over. Medians on macOS arm64 with PHP 8.5.6, in ns:
+
+| Read | PHP | Rust |
+| --- | ---: | ---: |
+| `sub.title` | 951 | 338 |
+| `tags[a][b]` on an object | 997 | 244 |
+| `[a][b]` on an array | 590 | 102 |
+| `title` | 221 | 217 (stays in PHP) |
+
+A single name stays in PHP: a Rust call would save 60 ns on a public property
+but add 70 ns to every getter. 2.7 million random reads gave the same values and
+errors with and without the extension. API Platform mostly reads single names,
+so its pages do not change.
+
+Cache, Security and Validator have no function worth a port in these profiles.
+The largest is `FilesystemAdapter::doFetch()`, 1.5 to 4.9%, which waits for the
+file system. Every other function takes less than 0.6%, spread over more than a
+hundred methods that call application code.
+
+### Short-lived objects
+
+A form with 20 fields took 8% longer with the extension, because it creates one
+dispatcher per field. `addListener()`, `addSubscriber()` and the immutable
+dispatcher now use the original PHP code, and the form takes the same time with
+and without the extension. Its read-only dispatch went from 298 to 134 ns,
+against 204 ns in PHP.
+
+A scan of 37 operations on new objects of the ported components then compared
+the extension with the pinned Symfony source. Three are slower: the first
+serialization and deserialization of a new serializer (1.1 and 0.7 µs more) and
+the parsing of an `Accept` header (0.4 µs more). The others take the same time
+or up to 95% less.

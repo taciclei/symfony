@@ -14,7 +14,7 @@ The extension works only with the PHP version, architecture and thread mode in i
 
 ```sh
 sha256sum --check SHA256SUMS
-unzip php_symfony_rust-0.1.0_php8.5-x86_64-linux-glibc-nodebug-nts.zip -d symfony-rust
+unzip php_symfony_rust-0.1.0_php8.5-x86_64-linux-glibc-nts.zip -d symfony-rust
 sudo install -m 0644 symfony-rust/symfony_rust.so "$(php-config --extension-dir)"
 ```
 
@@ -26,4 +26,18 @@ A Linux binary needs the same glibc version as the build computer, or a newer on
 
 The macOS arm64 archives ran [Symfony Demo](DEVELOPMENT_PLAN.md#symfony-demo-check) with the same 60 responses as PHP. The [workflow](../.github/workflows/rust-package.yml) builds the Linux archives for x86_64 and arm64, and runs the project tests with them. Nothing is published: there is no release.
 
-The extension archive has the name and content that [PIE](https://github.com/php/pie) expects for `pre-packaged-binary`. Installation with PIE is not tested. It also needs a repository with its own `composer.json` of type `php-ext`, which this one cannot have.
+The extension archive has the name and content that [PIE](https://github.com/php/pie) expects for `pre-packaged-binary`. PIE 1.6.4 installed the macOS archive in a private directory, and PHP loaded the extension. That test used a local copy of the GitHub interface, because PIE needs a release and a repository with its own `composer.json` of type `php-ext`, which this one cannot have:
+
+```json
+{
+    "name": "vendor/symfony-rust",
+    "type": "php-ext",
+    "license": "MIT",
+    "require": {"php": "~8.5.0"},
+    "php-ext": {
+        "extension-name": "symfony_rust",
+        "support-zts": false,
+        "download-url-method": ["pre-packaged-binary"]
+    }
+}
+```
