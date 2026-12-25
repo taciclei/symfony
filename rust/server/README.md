@@ -96,7 +96,30 @@ The load generator shared the machine, and requests per second varied by up to 4
 - `Cache-Control` contains `s-maxage`, or `public` with `max-age`, and none of `private`, `no-store` and `no-cache`;
 - it has no `Set-Cookie` header, is not streamed and does not use `Vary: *`.
 
-The key contains the path, the query, the host and the forwarded host, port, prefix and scheme. Each combination of the `Vary` headers has its own copy. The server answers `If-None-Match` and `If-Modified-Since`. A successful POST, PUT, PATCH or DELETE drops the copies of the same address. The oldest entries leave first when the cache is full. There is no ESI, stale response, tag invalidation or request coalescing yet. Requests with `Cache-Control: no-cache` still get the stored copy, as with Symfony's `HttpCache`.
+The key contains the path, the query, the host and the forwarded host, port, prefix and scheme. Each combination of the `Vary` headers has its own copy. The server answers `If-None-Match` and `If-Modified-Since`. A successful POST, PUT, PATCH or DELETE drops the copies of the same address. The oldest entries leave first when the cache is full. There is no ESI or tag invalidation yet. Requests with `Cache-Control: no-cache` still get the stored copy, as with Symfony's `HttpCache`.
+
+### Expired pages
+
+When a stored page expires, one request replaces it. The others for the same page wait for that result instead of each taking a PHP worker. If the new response cannot be stored, they all go to PHP, and later requests no longer wait. A page seen for the first time is never shared this way, because it may be private.
+
+Two `Cache-Control` directives allow an expired copy, unless `must-revalidate` or `proxy-revalidate` is present:
+
+- `stale-while-revalidate=<seconds>` answers at once with the old copy during the replacement.
+- `stale-if-error=<seconds>` answers with the old copy when PHP returns a 500, 502, 503 or 504, stops or takes too long.
+
+```php
+$response->setSharedMaxAge(60);
+$response->setStaleWhileRevalidate(30);
+$response->setStaleIfError(3600);
+```
+
+A page that takes 300 ms to build and expires every second was requested by 64 clients for ten seconds, with four workers on macOS arm64. Another client requested a different page that is not cached.
+
+| Expired page | Built by PHP | Slowest response | Slowest response, other page |
+| --- | ---: | ---: | ---: |
+| Before | 129 times | 4,946 ms | 3,712 ms |
+| One replacement | 8 times | 322 ms | 14 ms |
+| With `stale-while-revalidate` | 8 times | 8 ms | 14 ms |
 
 ## Limits
 

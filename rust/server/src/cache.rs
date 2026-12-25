@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use hyper::body::Bytes;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, StatusCode, Uri};
+use tokio::sync::watch;
 
 #[derive(Clone)]
 pub struct Stored {
@@ -18,12 +19,43 @@ pub struct Stored {
     created: Instant,
     age: Duration,
     lifetime: Duration,
+    while_revalidate: Duration,
+    if_error: Duration,
+    // Open while a request replaces this expired page.
+    pending: Option<watch::Receiver<bool>>,
     sequence: u64,
+}
+
+/// What to do with an expired page.
+pub enum Turn {
+    /// Replace the page. Send true if the application fails.
+    Lead(watch::Sender<bool>),
+    /// Another request already replaces it.
+    Wait(watch::Receiver<bool>),
 }
 
 impl Stored {
     pub fn age(&self) -> Duration {
         self.age + self.created.elapsed()
+    }
+
+    /// The application accepts this copy during its replacement.
+    pub fn while_revalidate(&self) -> bool {
+        self.age() < self.lifetime.saturating_add(self.while_revalidate)
+    }
+
+    /// The application accepts this copy instead of an error.
+    pub fn if_error(&self) -> bool {
+        self.age() < self.lifetime.saturating_add(self.if_error)
+    }
+
+    fn is_pending(&self) -> bool {
+        let open = |v: &watch::Receiver<bool>| v.has_changed().is_ok_and(|changed| !changed);
+        self.pending.as_ref().is_some_and(open)
+    }
+
+    fn matches(&self, request: &HeaderMap) -> bool {
+        self.vary.iter().all(|(n, v)| *v == selected(request, n))
     }
 
     fn size(&self) -> usize {
@@ -87,6 +119,25 @@ fn lifetime(headers: &HeaderMap) -> Option<Duration> {
     (seconds > 0).then(|| Duration::from_secs(seconds.min(31_536_000)))
 }
 
+/// How long an expired page may still be used, during its replacement and on
+/// an error. Only an explicit permission counts.
+fn grace(headers: &HeaderMap) -> (Duration, Duration) {
+    let list = directives(headers);
+    if list
+        .iter()
+        .any(|(n, _)| n == "must-revalidate" || n == "proxy-revalidate")
+    {
+        return Default::default();
+    }
+    let seconds = |name: &str| {
+        let mut values = list.iter().filter(|(n, _)| n == name);
+        let value = values.next().and_then(|(_, v)| v.as_ref()?.parse().ok());
+        let value = value.filter(|_| values.next().is_none()).unwrap_or(0);
+        Duration::from_secs(value.min(31_536_000))
+    };
+    (seconds("stale-while-revalidate"), seconds("stale-if-error"))
+}
+
 /// Everything that can change the generated URLs is part of the key.
 pub fn key(uri: &Uri, headers: &HeaderMap) -> Vec<u8> {
     let mut key = uri
@@ -143,14 +194,37 @@ impl Cache {
             .pages
             .get(key)?
             .iter()
-            .find(|page| {
-                page.age() < page.lifetime
-                    && page.vary.iter().all(|(n, v)| *v == selected(request, n))
-            })
+            .find(|page| page.age() < page.lifetime && page.matches(request))
             .cloned()
     }
 
-    /// Call only for a GET request accepted by readable().
+    /// Like get(), but also returns an expired page with the turn of this
+    /// request. An unknown page returns None: it may be private, and requests
+    /// for private pages must not wait for each other.
+    pub fn claim(&self, key: &[u8], request: &HeaderMap) -> Option<(Stored, Option<Turn>)> {
+        let mut entries = self.entries();
+        let pages = entries.pages.get_mut(key)?;
+        let mut expired = None;
+        for page in pages.iter_mut().filter(|page| page.matches(request)) {
+            if page.age() < page.lifetime {
+                return Some((page.clone(), None));
+            }
+            expired = Some(page);
+        }
+        let page = expired?;
+        let turn = match &page.pending {
+            Some(pending) if page.is_pending() => Turn::Wait(pending.clone()),
+            _ => {
+                let (sender, receiver) = watch::channel(false);
+                page.pending = Some(receiver);
+                Turn::Lead(sender)
+            }
+        };
+        Some((page.clone(), Some(turn)))
+    }
+
+    /// Call only for a GET request accepted by readable(). With "replaces",
+    /// keep the response only if that page was not removed in the meantime.
     pub fn put(
         &self,
         key: &[u8],
@@ -158,6 +232,7 @@ impl Cache {
         status: StatusCode,
         headers: &HeaderMap,
         body: &Bytes,
+        replaces: Option<&Stored>,
     ) {
         if !matches!(status.as_u16(), 200 | 301 | 404 | 410)
             || headers.contains_key(header::SET_COOKIE)
@@ -185,7 +260,16 @@ impl Cache {
             .get(header::AGE)
             .and_then(|v| v.to_str().ok()?.parse().ok())
             .map_or(Duration::ZERO, Duration::from_secs);
+        let (while_revalidate, if_error) = grace(headers);
         let mut entries = self.entries();
+        if let Some(old) = replaces
+            && !entries
+                .pages
+                .get(key)
+                .is_some_and(|pages| pages.iter().any(|p| p.sequence == old.sequence))
+        {
+            return;
+        }
         let page = Stored {
             status,
             headers: headers.clone(),
@@ -194,6 +278,9 @@ impl Cache {
             created: Instant::now(),
             age,
             lifetime,
+            while_revalidate,
+            if_error,
+            pending: None,
             sequence: entries.next,
         };
         let size = page.size() + key.len();
@@ -202,7 +289,7 @@ impl Cache {
         }
         entries.next += 1;
         entries.remove_if(key, |old| {
-            old.vary == page.vary || old.age() >= old.lifetime
+            old.vary == page.vary || !(old.while_revalidate() || old.if_error() || old.is_pending())
         });
         entries.order.insert(page.sequence, key.to_vec());
         entries.size += size;
@@ -213,6 +300,12 @@ impl Cache {
             };
             entries.remove_if(&key, |old| old.sequence == sequence);
         }
+    }
+
+    /// Remove one page, for example when its address became private.
+    pub fn remove(&self, key: &[u8], page: &Stored) {
+        self.entries()
+            .remove_if(key, |old| old.sequence == page.sequence);
     }
 
     pub fn forget(&self, key: &[u8]) {
@@ -278,7 +371,7 @@ mod tests {
 
     fn put(cache: &Cache, key: &[u8], request: &HeaderMap, response: &HeaderMap) {
         let body = Bytes::from_static(b"page");
-        cache.put(key, request, StatusCode::OK, response, &body);
+        cache.put(key, request, StatusCode::OK, response, &body, None);
     }
 
     #[test]
@@ -352,7 +445,7 @@ mod tests {
         assert!(cache.get(&[0], &map(&[])).is_none());
         assert!(cache.get(&[99], &map(&[])).is_some());
         let big = Bytes::from(vec![0; 4096]);
-        cache.put(b"big", &map(&[]), StatusCode::OK, &shared, &big);
+        cache.put(b"big", &map(&[]), StatusCode::OK, &shared, &big, None);
         assert!(cache.get(b"big", &map(&[])).is_none());
     }
 
@@ -398,5 +491,58 @@ mod tests {
             one,
             key(&uri, &map(&[("host", "y"), ("x-forwarded-proto", "https")]))
         );
+    }
+
+    #[test]
+    fn expired_pages_need_an_explicit_permission() {
+        let seconds = |v| {
+            let (during, error) = grace(&map(&[("cache-control", v)]));
+            (during.as_secs(), error.as_secs())
+        };
+        assert_eq!(seconds("s-maxage=1"), (0, 0));
+        assert_eq!(
+            seconds("s-maxage=1, stale-while-revalidate=5, stale-if-error=9"),
+            (5, 9)
+        );
+        assert_eq!(seconds("stale-if-error=9, must-revalidate"), (0, 0));
+        assert_eq!(seconds("stale-if-error=9, proxy-revalidate"), (0, 0));
+        assert_eq!(seconds("stale-if-error=9, stale-if-error=9"), (0, 0));
+        assert_eq!(seconds("stale-while-revalidate=x, stale-if-error"), (0, 0));
+    }
+
+    #[test]
+    fn one_request_replaces_an_expired_page() {
+        let cache = Cache::new(100_000);
+        let (none, a, b) = (map(&[]), map(&[("accept", "a")]), map(&[("accept", "b")]));
+        // This page is already older than its lifetime.
+        let old = map(&[
+            ("cache-control", "s-maxage=1"),
+            ("age", "2"),
+            ("vary", "accept"),
+        ]);
+        let new = map(&[("cache-control", "s-maxage=60"), ("vary", "accept")]);
+        assert!(cache.claim(b"k", &none).is_none());
+        put(&cache, b"k", &a, &old);
+        let Some((page, Some(Turn::Lead(done)))) = cache.claim(b"k", &a) else {
+            panic!("the first request replaces the page");
+        };
+        assert!(!page.while_revalidate() && !page.if_error());
+        let wait = |request| matches!(cache.claim(b"k", request), Some((_, Some(Turn::Wait(_)))));
+        assert!(wait(&a));
+        // Another variant neither waits nor removes the pending page.
+        assert!(cache.claim(b"k", &b).is_none());
+        put(&cache, b"k", &b, &new);
+        assert!(wait(&a));
+        // Without a result, the next request takes over.
+        drop(done);
+        let Some((page, Some(Turn::Lead(_done)))) = cache.claim(b"k", &a) else {
+            panic!("the next request replaces the page");
+        };
+        // A write in the meantime cancels the replacement.
+        cache.forget(b"k");
+        let body = Bytes::from_static(b"page");
+        cache.put(b"k", &a, StatusCode::OK, &new, &body, Some(&page));
+        assert!(cache.get(b"k", &a).is_none());
+        assert_eq!(cache.entries().size, 0);
     }
 }

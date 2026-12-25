@@ -392,3 +392,140 @@ fn a_stop_signal_lets_current_work_finish() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "done");
     std::fs::remove_file(file).unwrap();
 }
+
+/// A page that expires after a second, with four workers.
+struct Expiry {
+    server: Server,
+    directory: std::path::PathBuf,
+}
+
+impl Expiry {
+    fn start(name: &str) -> Self {
+        let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let variable = format!("EXPIRY_DIR={}", directory.display());
+        let php = std::env::var("PHP").unwrap_or_else(|_| "php".into());
+        // The workers receive the directory from this script.
+        let script = directory.join("php");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\n{variable} exec {php} \"$@\"\n"),
+        )
+        .unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&script, mode).unwrap();
+        let php = script.to_str().unwrap();
+        let options = ["--workers", "4", "--cache", "1000000", "--php", php];
+        Self {
+            server: Server::start_app("expiry.php", &options),
+            directory,
+        }
+    }
+
+    fn calls(&self) -> usize {
+        std::fs::read(self.directory.join("log")).map_or(0, |log| log.len())
+    }
+
+    fn mode(&self, mode: &str) {
+        std::fs::write(self.directory.join("mode"), mode).unwrap();
+    }
+
+    fn expire(&self) {
+        std::thread::sleep(Duration::from_millis(1100));
+    }
+
+    /// Statuses and bodies of twelve simultaneous requests.
+    fn together(&self, request: &str) -> Vec<(u16, Vec<u8>)> {
+        std::thread::scope(|scope| {
+            let send = || {
+                let (status, _, body) = self.server.send(request, b"");
+                (status, body)
+            };
+            let all: Vec<_> = (0..12).map(|_| scope.spawn(send)).collect();
+            all.into_iter().map(|v| v.join().unwrap()).collect()
+        })
+    }
+}
+
+#[test]
+fn one_request_replaces_an_expired_page() {
+    let site = Expiry::start("expiry-one");
+    let old = site.server.text("GET /page");
+    site.expire();
+    // A client with a copy must not deprive the others of the page.
+    let (all, first) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| site.server.send("GET /page\nIf-None-Match: \"tag\"", b"").0);
+        std::thread::sleep(Duration::from_millis(100));
+        (site.together("GET /page"), first.join().unwrap())
+    });
+    assert_eq!((first, site.calls()), (304, 2));
+    assert!(all.iter().all(|v| *v == all[0]) && all[0].1 != old.into_bytes());
+}
+
+#[test]
+fn a_page_that_became_private_is_not_shared() {
+    for mode in ["private", "stream"] {
+        let site = Expiry::start(&format!("expiry-{mode}"));
+        site.server.text("GET /page");
+        site.mode(mode);
+        site.expire();
+        let mut all = site.together("GET /page");
+        all.sort();
+        all.dedup();
+        assert_eq!((all.len(), site.calls()), (12, 13), "{mode}");
+        // Nobody waits for another request now.
+        let start = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| site.server.text("GET /page"));
+            }
+        });
+        assert!(start.elapsed() < Duration::from_millis(900), "{mode}");
+    }
+}
+
+#[test]
+fn an_expired_page_can_answer_during_its_replacement() {
+    let site = Expiry::start("expiry-while");
+    let old = site.server.text("GET /while-revalidate").into_bytes();
+    site.expire();
+    let start = std::time::Instant::now();
+    let all = site.together("GET /while-revalidate");
+    assert!(start.elapsed() < Duration::from_millis(250));
+    assert!(all.iter().all(|v| *v == (200, old.clone())));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_ne!(site.server.text("GET /while-revalidate").into_bytes(), old);
+    assert_eq!(site.calls(), 2);
+}
+
+#[test]
+fn an_expired_page_can_hide_an_error() {
+    for mode in ["error", "exit"] {
+        let site = Expiry::start(&format!("expiry-{mode}"));
+        let old = site.server.text("GET /if-error").into_bytes();
+        site.server.text("GET /page");
+        site.mode(mode);
+        site.expire();
+        let all = site.together("GET /if-error");
+        assert!(all.iter().all(|v| *v == (200, old.clone())), "{mode}");
+        assert_eq!(site.calls(), 3, "{mode}");
+        // This page did not allow it.
+        assert!(site.server.send("GET /page", b"").0 >= 500, "{mode}");
+        site.mode("");
+        assert_eq!(site.server.send("GET /page", b"").0, 200, "{mode}");
+        assert_ne!(site.server.text("GET /if-error").into_bytes(), old);
+    }
+}
+
+#[test]
+fn a_client_that_leaves_does_not_stop_the_replacement() {
+    let site = Expiry::start("expiry-leave");
+    site.server.text("GET /page");
+    site.expire();
+    drop(site.server.open("GET /page", b""));
+    std::thread::sleep(Duration::from_millis(100));
+    let all = site.together("GET /page");
+    assert!(all.iter().all(|v| *v == all[0]));
+    assert_eq!(site.calls(), 2);
+}
