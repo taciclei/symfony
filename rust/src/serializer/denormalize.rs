@@ -60,11 +60,17 @@ const SCALAR: i64 = 2;
 const ARRAY: i64 = 3;
 const LIST: i64 = 4;
 const OBJECTS: i64 = 5;
+// Arrays of objects, by accepted keys.
+const ANY_KEYS: i64 = 6;
+const INT_KEYS: i64 = 7;
+const TEXT_KEYS: i64 = 8;
+const IN_ORDER: i64 = 9;
 
 enum Step {
     Keep(Zval),
     Nested(Zval, String),
     Builtin(Zval, String, Zval),
+    Items(Vec<(Zval, Step)>),
 }
 
 struct Write {
@@ -354,7 +360,7 @@ impl Denormalizer<'_> {
                 };
                 if !kind.is_null() {
                     form = describe(kind)?.filter(|(kind, detail, _)| {
-                        let expected = if matches!(*kind, ARRAY | LIST) {
+                        let expected = if matches!(*kind, ARRAY | LIST | ANY_KEYS..=IN_ORDER) {
                             Some("array")
                         } else {
                             detail.str()
@@ -495,29 +501,71 @@ impl Denormalizer<'_> {
                 })
                 .then(|| Step::Keep(copy(value)))
             }
-            OBJECTS => {
-                if value.is_object() {
+            OBJECTS => self.object_step(value, detail),
+            ANY_KEYS..=IN_ORDER => {
+                let items = value.array()?;
+                if !self.arrays(detail) {
                     return None;
                 }
-                let normalizer = self.base.selected_in("denormalizerCache", detail)??;
-                if is(
-                    normalizer,
-                    &[
-                        r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer",
-                        r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer",
-                    ],
-                ) {
-                    return Some(Step::Builtin(
-                        copy(value),
-                        detail.to_owned(),
-                        copy(normalizer),
-                    ));
-                }
-                (value.is_array() && same(normalizer, self.base.normalizer))
-                    .then(|| Step::Nested(copy(value), detail.to_owned()))
+                let mut steps = Vec::with_capacity(items.len());
+                visit(items, |entry| {
+                    let accepted = match kind {
+                        INT_KEYS => entry.key.is_none(),
+                        TEXT_KEYS => entry.key.is_some(),
+                        IN_ORDER => entry.key.is_none() && entry.index == steps.len() as u64,
+                        _ => true,
+                    };
+                    let key = match entry.key {
+                        Some(key) => key.as_str().ok().and_then(|key| text(key).ok()),
+                        None => (entry.index as i64).into_zval(false).ok(),
+                    };
+                    let step = self.object_step(entry.value.dereference(), detail);
+                    match (key, step) {
+                        (Some(key), Some(step)) if accepted => {
+                            steps.push((key, step));
+                            true
+                        }
+                        _ => false,
+                    }
+                })
+                .then_some(Step::Items(steps))
             }
             _ => None,
         }
+    }
+
+    fn object_step(&self, value: &Zval, class: &str) -> Option<Step> {
+        if value.is_object() {
+            return None;
+        }
+        let normalizer = self.base.selected_in("denormalizerCache", class)??;
+        if is(
+            normalizer,
+            &[
+                r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer",
+                r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer",
+            ],
+        ) {
+            return Some(Step::Builtin(
+                copy(value),
+                class.to_owned(),
+                copy(normalizer),
+            ));
+        }
+        (value.is_array() && same(normalizer, self.base.normalizer))
+            .then(|| Step::Nested(copy(value), class.to_owned()))
+    }
+
+    // Whether the serializer gives arrays of this class to ArrayDenormalizer.
+    fn arrays(&self, class: &str) -> bool {
+        const ARRAYS: &str = r"Symfony\Component\Serializer\Normalizer\ArrayDenormalizer";
+        self.base
+            .first_in("denormalizerCache", &format!("{class}[]"))
+            .is_some_and(|(normalizer, _)| {
+                is(normalizer, &[ARRAYS])
+                    && declared_field(normalizer, ARRAYS, "denormalizer")
+                        .is_some_and(|serializer| same(serializer, &self.base.serializer))
+            })
     }
 
     fn apply(&mut self, data: &Zval, class: &str) -> PhpResult<Option<Zval>> {
@@ -620,20 +668,50 @@ impl Denormalizer<'_> {
     fn run(&mut self, attribute: &Zval, step: Step) -> PhpResult<Zval> {
         match step {
             Step::Keep(value) => Ok(value),
-            Step::Builtin(value, class, normalizer) => {
-                let context = self.attribute_context(attribute, false)?;
-                call(
-                    &normalizer,
-                    c"denormalize",
-                    [value, text(&class)?, copy(&self.base.format), context],
-                )
+            Step::Items(items) => {
+                let mut result = Zval::new_array();
+                if items.is_empty() {
+                    return Ok(result);
+                }
+                let shared = self.attribute_context(attribute, true)?;
+                let path = shared
+                    .array()
+                    .and_then(|context| context.get(PATH))
+                    .and_then(Zval::string)
+                    .unwrap_or_default();
+                for (key, step) in items {
+                    let mut context = copy(&shared);
+                    let name = match key.long() {
+                        Some(index) => index.to_string(),
+                        None => key.string().unwrap_or_default(),
+                    };
+                    put(&mut context, PATH, text(&format!("{path}[{name}]"))?)?;
+                    let value = self.object(step, context)?;
+                    insert(&mut result, &key, value)?;
+                }
+                Ok(result)
             }
-            Step::Nested(value, class) => self.nested(attribute, value, &class),
+            step => {
+                let nested = matches!(step, Step::Nested(..));
+                let context = self.attribute_context(attribute, nested)?;
+                self.object(step, context)
+            }
         }
     }
 
-    fn nested(&mut self, attribute: &Zval, value: Zval, class: &str) -> PhpResult<Zval> {
-        let context = self.attribute_context(attribute, true)?;
+    fn object(&mut self, step: Step, context: Zval) -> PhpResult<Zval> {
+        match step {
+            Step::Builtin(value, class, normalizer) => call(
+                &normalizer,
+                c"denormalize",
+                [value, text(&class)?, copy(&self.base.format), context],
+            ),
+            Step::Nested(value, class) => self.nested(value, &class, context),
+            step => self.run(&Zval::null(), step),
+        }
+    }
+
+    fn nested(&mut self, value: Zval, class: &str, context: Zval) -> PhpResult<Zval> {
         let parent = std::mem::replace(&mut self.context, copy(&context));
         self.depth += 1;
         let result = self.apply(&value, class);
@@ -667,21 +745,31 @@ fn describe(mut kind: Zval) -> PhpResult<Option<(i64, Zval, bool)>> {
             _ => return Ok(None),
         }
     } else if known(&kind, "CollectionType") {
-        let value = call(&kind, c"getcollectionvaluetype", [])?;
-        let value = if known(&value, "BuiltinType") {
-            call(&value, c"__tostring", [])?
-                .string()
-                .unwrap_or_default()
-        } else {
-            String::new()
-        };
-        let list = call(&kind, c"islist", [])?.bool() == Some(true);
-        if Scalar::parse(&value).is_none()
-            || !(label == "array" || label.starts_with("array<") || label.starts_with("list<"))
-        {
+        if !(label == "array" || label.starts_with("array<") || label.starts_with("list<")) {
             return Ok(None);
         }
-        (if list { LIST } else { ARRAY }, text(&value)?)
+        let list = call(&kind, c"islist", [])?.bool() == Some(true);
+        let value = call(&kind, c"getcollectionvaluetype", [])?;
+        if known(&value, "ObjectType") || known(&value, "BackedEnumType") {
+            let keys = call(&kind, c"getcollectionkeytype", [])?;
+            let keys = call(&keys, c"__tostring", [])?.string().unwrap_or_default();
+            let kind = match keys.as_str() {
+                _ if list => IN_ORDER,
+                "int|string" | "string|int" | "mixed" => ANY_KEYS,
+                "int" => INT_KEYS,
+                "string" => TEXT_KEYS,
+                _ => return Ok(None),
+            };
+            (kind, call(&value, c"getclassname", [])?)
+        } else {
+            let value = call(&value, c"__tostring", [])?
+                .string()
+                .unwrap_or_default();
+            if Scalar::parse(&value).is_none() {
+                return Ok(None);
+            }
+            (if list { LIST } else { ARRAY }, text(&value)?)
+        }
     } else if known(&kind, "ObjectType") || known(&kind, "BackedEnumType") {
         (OBJECTS, call(&kind, c"getclassname", [])?)
     } else {

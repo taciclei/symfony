@@ -422,24 +422,42 @@ impl<'a> Run<'a> {
     }
 
     fn selected_in(&self, cache: &'static str, name: &str) -> Option<Option<&Zval>> {
-        let cache = declared_field(&self.serializer, SERIALIZER, cache)?.array()?;
+        if self.cache(cache, name)?.is_empty() {
+            return Some(None);
+        }
+        let (normalizer, supported) = self.first_in(cache, name)?;
+        supported.then_some(Some(normalizer))
+    }
+
+    fn cache(&self, cache: &'static str, name: &str) -> Option<&ZendHashTable> {
         let format = self.format.str().unwrap_or_default();
-        let selected = cache.get(format)?.dereference().array()?.get(name)?;
+        declared_field(&self.serializer, SERIALIZER, cache)?
+            .array()?
+            .get(format)?
+            .dereference()
+            .array()?
+            .get(name)?
+            .dereference()
+            .array()
+    }
+
+    // The first normalizer to ask, and whether its answer is already known.
+    fn first_in(&self, cache: &'static str, name: &str) -> Option<(&Zval, bool)> {
         let normalizers = declared_field(&self.serializer, SERIALIZER, "normalizers")?.array()?;
-        for (key, supported) in selected.dereference().array()?.iter() {
+        for (key, supported) in self.cache(cache, name)?.iter() {
             let normalizer = normalizers.get(key)?.dereference();
-            if supported.dereference().bool() == Some(true) {
-                return Some(Some(normalizer));
-            }
+            let supported = supported.dereference().bool() == Some(true);
             // It only acts on an option that the accepted contexts exclude.
-            if !is(
-                normalizer,
-                &[r"Symfony\Component\Serializer\Normalizer\UnwrappingDenormalizer"],
-            ) {
-                return None;
+            if supported
+                || !is(
+                    normalizer,
+                    &[r"Symfony\Component\Serializer\Normalizer\UnwrappingDenormalizer"],
+                )
+            {
+                return Some((normalizer, supported));
             }
         }
-        Some(None)
+        None
     }
 
     fn php(&self, value: Zval) -> PhpResult<Zval> {

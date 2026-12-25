@@ -10,7 +10,9 @@
  */
 
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
+use Symfony\Component\PropertyInfo\PropertyInfoExtractor;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Serializer\Attribute\SerializedName;
 use Symfony\Component\Serializer\Exception\CircularReferenceException;
@@ -21,6 +23,7 @@ use Symfony\Component\Serializer\Mapping\Factory\SharedClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\NameConverter\CamelCaseToSnakeCaseNameConverter;
 use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
+use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
 use Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer;
 use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
@@ -165,6 +168,27 @@ final class NormalizationPlanTest extends TestCase
         self::assertEquals($expected, $serializer->denormalize(['in' => $data], PlannedLevel::class, null, ['unwrap_path' => '[in]']));
     }
 
+    public function testDenormalizationBuildsCollectionsOfObjects()
+    {
+        $serializer = self::serializer();
+        $data = ['levels' => [['level' => 2], ['level' => 1, 'child' => ['level' => 2]]], 'dates' => ['k' => '2026-03-04']];
+        for ($i = 0; $i < 3; ++$i) {
+            $list = $serializer->denormalize($data, PlannedList::class);
+            self::assertSame([0, 1], array_keys($list->levels));
+            self::assertSame(PlannedPriority::High, $list->levels[1]->child->level);
+            self::assertSame('2026-03-04', $list->dates['k']->format('Y-m-d'));
+        }
+
+        foreach ([['levels' => [[], ['level' => 7]]], ['dates' => ['k' => 'not a date']], ['dates' => [4 => '2026-03-04']]] as $i => $invalid) {
+            try {
+                $serializer->denormalize($invalid, PlannedList::class);
+                self::fail('The value must be rejected.');
+            } catch (NotNormalizableValueException $e) {
+                self::assertSame(['levels[1].level', 'dates[k]', 'dates[4]'][$i], $e->getPath());
+            }
+        }
+    }
+
     private static function item(): PlannedItem
     {
         $item = new PlannedItem();
@@ -178,7 +202,9 @@ final class NormalizationPlanTest extends TestCase
         $metadata = new ClassMetadataFactory(new AttributeLoader());
         $names = new MetadataAwareNameConverter($metadata, new CamelCaseToSnakeCaseNameConverter());
 
-        return new Serializer([...$first, new DateTimeNormalizer(), new ObjectNormalizer($metadata, $names, null, new ReflectionExtractor())]);
+        $types = new PropertyInfoExtractor([], [new PhpDocExtractor(), new ReflectionExtractor()]);
+
+        return new Serializer([...$first, new DateTimeNormalizer(), new BackedEnumNormalizer(), new ArrayDenormalizer(), new ObjectNormalizer($metadata, $names, null, $types)]);
     }
 }
 
@@ -247,4 +273,13 @@ final class PlannedLevel
         public readonly ?self $child = null,
     ) {
     }
+}
+
+final class PlannedList
+{
+    /** @var list<PlannedLevel> */
+    public array $levels = [];
+
+    /** @var array<string, DateTimeImmutable> */
+    public array $dates = [];
 }
