@@ -14,6 +14,7 @@ const VIRTUAL: u32 = 1 << 9;
 const SET_VISIBILITY: u32 = 7 << 10;
 // Unknown keys come from the input. Do not store an unlimited number.
 const KEYS: usize = 256;
+const FIRST: i64 = 1;
 
 const PATH: &str = "deserialization_path";
 const UNION: &str = "_union_member";
@@ -181,9 +182,16 @@ impl Denormalizer<'_> {
     // The rows of a class. Null means that PHP must build its objects.
     fn class_plan(&mut self, class: &str, entry: &ClassEntry) -> PhpResult<(Zval, bool)> {
         let key = text(&format!("d\0{class}\0{}", self.base.options.groups))?;
-        if let Some(plan) = self.cached(&key) {
-            let supported = plan.is_array();
-            return Ok((key, supported));
+        // PHP-FPM builds the plans again for each request, and a plan costs
+        // more than one object. PHP handles the first object of each class.
+        let seen = match self.cached(&key) {
+            Some(plan) if plan.is_long() => plan.long().unwrap_or_default(),
+            Some(plan) => return Ok((key, plan.is_array())),
+            None => 0,
+        };
+        if seen < FIRST {
+            self.base.store(&key, (seen + 1).into_zval(false)?)?;
+            return Ok((key, false));
         }
         let supported = self.supported(class, entry)?;
         let parameters = if supported {
