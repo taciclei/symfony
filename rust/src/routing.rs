@@ -11,10 +11,12 @@ mod entry;
 mod export;
 mod expression;
 mod generation;
+mod generator;
 mod groups;
 mod imports;
 mod localized;
 mod matcher;
+mod pattern;
 mod prefix_order;
 mod requirement;
 mod rules;
@@ -897,6 +899,7 @@ pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = alias::register(module);
     let module = rules::register(module);
     let module = class_name::register(module);
+    let module = generator::register(module);
     matcher::register(module)
         .function(wrap_function!(symfony_rust_route_sort_builtin))
         .function(wrap_function!(symfony_rust_route_relative))

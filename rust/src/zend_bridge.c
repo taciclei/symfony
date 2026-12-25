@@ -27,6 +27,14 @@ bool symfony_zend_has_exception(void)
     return EG(exception) != NULL;
 }
 
+bool symfony_zend_ascii_pcre(void);
+bool symfony_zend_pcre_success(void)
+{
+#ifdef SYMFONY_HAS_PCRE_CACHE
+    return symfony_zend_ascii_pcre() && PCRE_G(backtrack_limit) >= 1000000 && PCRE_G(recursion_limit) >= 100000 && !(PCRE_G(error_code) = 0);
+#endif
+    return false;
+}
 void symfony_zend_reference(zval *value, zval *result)
 {
     ZVAL_MAKE_REF(value);
@@ -1043,8 +1051,10 @@ ZEND_TLS struct {
     zend_function *read, *reset, *alternate, *scoped;
 } limiter_slots;
 
+void symfony_route_generator_reset(void);
 int symfony_zend_reset_read_slots(int type, int module_number)
 {
+    symfony_route_generator_reset();
     (void) type;
     (void) module_number;
     http_slots = (symfony_http_layout) {0};

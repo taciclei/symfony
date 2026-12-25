@@ -1988,3 +1988,27 @@ Minimum times on an Apple silicon machine for a directory of 300 controllers wit
 | of which reading the files | 3.95 | 3.92 |
 
 Symfony caches the routes, so this gain applies when they are built.
+
+## Complete URL generation
+
+[CompiledUrlGenerator::generate()](../src/Symfony/Component/Routing/Generator/CompiledUrlGenerator.php) first asks [Rust](src/routing/generator.rs) for the whole URL. Before, PHP called Rust for up to a dozen small steps, which saved 8 to 29% of the time of the original.
+
+Rust answers when it is certain of the result: the exact Symfony classes, string or integer values, the usual [requirements](src/routing/pattern.rs) such as `\d+`, `[a-z0-9-]+`, `en|fr` or a date, and an absolute path, absolute URL or network path. It also handles localized routes, defaults and simple query parameters. In every other case it returns null before any effect, and the original code runs. This includes each error, arrays and objects, fragments, routes with a host, relative paths, groups in a requirement and functions declared in the namespace. PHP also generates the first URL of each request, so that it binds its functions as before. With PHP-FPM, a request that generates a single URL therefore gains nothing. A worker keeps this state between requests.
+
+Median time of one call on macOS arm64 with PHP 8.5.6 and OPcache, in ns, over 5 alternating runs. "Before" is the extension without this change:
+
+| URL | Original Symfony | Before | Now |
+| --- | ---: | ---: | ---: |
+| Static path | 681 | 533 | 226 |
+| One slug | 1,023 | 929 | 358 |
+| Two parameters | 1,318 | 1,155 | 404 |
+| Localized route | 1,086 | 996 | 363 |
+| Two query parameters | 1,285 | 916 | 331 |
+| Absolute URL | 1,051 | 926 | 325 |
+| Route with a host (stays in PHP) | 1,339 | 1,182 | 1,302 |
+
+A URL left to PHP pays about 120 ns for the attempt.
+
+The effect on a request depends on its number of URLs. With the pages of Symfony Demo in one process, which contain 33 to 75 URLs, requests took 2.5 to 6.8% less time than before. In a JSON API that generates at most one URL per request, the difference was about 2% at most.
+
+Every link in these pages is the same with and without the extension. A comparison of 2.88 million random calls with the original source found the same URLs, exceptions, warnings and PCRE state. Rust answered about 302,000 of them. The [tests](tests/RouteFullGenerationTest.php) run on both backends.
