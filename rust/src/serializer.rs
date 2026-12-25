@@ -181,11 +181,17 @@ fn converter(value: &Zval) -> bool {
 fn factory(value: &Zval) -> bool {
     const PLAIN: &str = r"Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory";
     const CACHED: &str = r"Symfony\Component\Serializer\Mapping\Factory\CacheClassMetadataFactory";
+    const SHARED: &str = r"Symfony\Component\Serializer\Mapping\Factory\SharedClassMetadataFactory";
+    let cached = |value: &Zval| {
+        is(value, &[PLAIN])
+            || is(value, &[CACHED])
+                && declared_field(value, CACHED, "decorated")
+                    .is_some_and(|decorated| is(decorated, &[PLAIN]))
+    };
+    // FrameworkBundle shares the metadata between its serializers.
     value.is_null()
-        || is(value, &[PLAIN])
-        || is(value, &[CACHED])
-            && declared_field(value, CACHED, "decorated")
-                .is_some_and(|decorated| is(decorated, &[PLAIN]))
+        || cached(value)
+        || is(value, &[SHARED]) && declared_field(value, SHARED, "decorated").is_some_and(cached)
 }
 
 struct Run<'a> {
@@ -419,16 +425,21 @@ impl<'a> Run<'a> {
         let cache = declared_field(&self.serializer, SERIALIZER, cache)?.array()?;
         let format = self.format.str().unwrap_or_default();
         let selected = cache.get(format)?.dereference().array()?.get(name)?;
-        let Some((key, supported)) = selected.dereference().array()?.iter().next() else {
-            return Some(None);
-        };
-        if supported.dereference().bool() != Some(true) {
-            return None;
+        let normalizers = declared_field(&self.serializer, SERIALIZER, "normalizers")?.array()?;
+        for (key, supported) in selected.dereference().array()?.iter() {
+            let normalizer = normalizers.get(key)?.dereference();
+            if supported.dereference().bool() == Some(true) {
+                return Some(Some(normalizer));
+            }
+            // It only acts on an option that the accepted contexts exclude.
+            if !is(
+                normalizer,
+                &[r"Symfony\Component\Serializer\Normalizer\UnwrappingDenormalizer"],
+            ) {
+                return None;
+            }
         }
-        declared_field(&self.serializer, SERIALIZER, "normalizers")?
-            .array()?
-            .get(key)
-            .map(|normalizer| Some(normalizer.dereference()))
+        Some(None)
     }
 
     fn php(&self, value: Zval) -> PhpResult<Zval> {

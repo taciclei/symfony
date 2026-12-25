@@ -17,12 +17,15 @@ use Symfony\Component\Serializer\Exception\CircularReferenceException;
 use Symfony\Component\Serializer\Exception\MissingConstructorArgumentsException;
 use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
+use Symfony\Component\Serializer\Mapping\Factory\SharedClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\NameConverter\CamelCaseToSnakeCaseNameConverter;
 use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
+use Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer;
 use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
+use Symfony\Component\Serializer\Normalizer\UnwrappingDenormalizer;
 use Symfony\Component\Serializer\Serializer;
 
 final class NormalizationPlanTest extends TestCase
@@ -145,6 +148,23 @@ final class NormalizationPlanTest extends TestCase
         self::assertNull($serializer->denormalize(['value' => null], PlannedUntyped::class)->value);
     }
 
+    public function testTheServicesOfFrameworkBundleUseTheNativePlan()
+    {
+        $metadata = new SharedClassMetadataFactory(new ClassMetadataFactory(new AttributeLoader()), __METHOD__);
+        $normalizer = new ObjectNormalizer($metadata, new MetadataAwareNameConverter($metadata), null, new ReflectionExtractor());
+        $serializer = new Serializer([new UnwrappingDenormalizer(), new BackedEnumNormalizer(), $normalizer]);
+        $data = ['child' => ['level' => 2]];
+        $expected = $serializer->denormalize($data, PlannedLevel::class);
+        self::assertSame([PlannedPriority::Low, PlannedPriority::High], [$expected->level, $expected->child->level]);
+
+        // Null would mean that the extension leaves these objects to PHP.
+        $rust = \defined('SYMFONY_RUST_ABI_1');
+        $native = $rust ? symfony_rust_denormalize_object($normalizer, $data, PlannedLevel::class, null, []) : $expected;
+        self::assertEquals($expected, $native);
+        self::assertSame(['level' => 1, 'child' => ['level' => 2, 'child' => null]], $rust ? symfony_rust_normalize_object($normalizer, $native, null, []) : $serializer->normalize($native));
+        self::assertEquals($expected, $serializer->denormalize(['in' => $data], PlannedLevel::class, null, ['unwrap_path' => '[in]']));
+    }
+
     private static function item(): PlannedItem
     {
         $item = new PlannedItem();
@@ -211,5 +231,20 @@ final class PlannedUntyped
     public function __construct($value)
     {
         $this->value = $value;
+    }
+}
+
+enum PlannedPriority: int
+{
+    case Low = 1;
+    case High = 2;
+}
+
+final class PlannedLevel
+{
+    public function __construct(
+        public readonly PlannedPriority $level = PlannedPriority::Low,
+        public readonly ?self $child = null,
+    ) {
     }
 }

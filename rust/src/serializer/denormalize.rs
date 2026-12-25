@@ -8,6 +8,7 @@ use ext_php_rs::zend::ClassEntry;
 use super::*;
 
 // Checked against the headers of the PHP used for this build.
+const ENUM: u32 = 1 << 28;
 const READONLY: u32 = 1 << 7;
 const VIRTUAL: u32 = 1 << 9;
 const SET_VISIBILITY: u32 = 7 << 10;
@@ -197,7 +198,7 @@ impl Denormalizer<'_> {
 
     fn supported(&mut self, class: &str, entry: &ClassEntry) -> PhpResult<bool> {
         // Interfaces, traits, enumerations and both kinds of abstract class.
-        const BLOCKED: u32 = 1 | 1 << 1 | 1 << 4 | 1 << 6 | 1 << 28;
+        const BLOCKED: u32 = 1 | 1 << 1 | 1 << 4 | 1 << 6 | ENUM;
         // SAFETY: Zend owns the optional constructor of the linked class.
         let constructor = unsafe { entry.constructor.as_ref() }.is_none_or(|method| {
             // SAFETY: Every function starts with the common fields.
@@ -689,12 +690,15 @@ fn describe(mut kind: Zval) -> PhpResult<Option<(i64, Zval, bool)>> {
     Ok(Some((kind, detail, nullable)))
 }
 
-// A default without objects can be reused for each new instance.
+// These defaults can be reused for each new instance. Enumeration cases are
+// unique and have no destructor.
 fn constant(value: &Zval) -> bool {
-    !value.is_object()
-        && value
-            .array()
-            .is_none_or(|items| visit(items, |item| constant(item.value)))
+    if let Some(object) = value.object() {
+        return object.get_class_entry().ce_flags & ENUM != 0;
+    }
+    value
+        .array()
+        .is_none_or(|items| visit(items, |item| constant(item.value)))
 }
 
 fn row(kind: i64, attribute: &Zval, detail: Zval, nullable: bool, direct: bool) -> PhpResult<Zval> {
