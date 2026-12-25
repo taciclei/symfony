@@ -889,7 +889,7 @@ This optional track belongs to the [application server](server/README.md#routes-
 1. First local trial: path parameters, request bodies, a fallback to PHP and a comparison with Laravel Rust. Done.
 2. Shared database connections and a guide for blocking work.
 3. An optional check of the session or token before a route answers.
-4. A console command that reports Rust routes hiding a Symfony route.
+4. A command that reports Rust routes hiding a Symfony route. Done with `--check-routes`.
 
 ## Initial schedule
 

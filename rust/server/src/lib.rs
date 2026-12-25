@@ -51,13 +51,15 @@ Options:
     --timeout <seconds>     wait for a worker and for its response (default 30)
     --max-requests <count>  replace a worker after this many requests (default 0, never)
     --max-body <bytes>      largest request body (default 8388608)
-    --cache <bytes>         shared cache for public responses (default 0, off)";
+    --cache <bytes>         shared cache for public responses (default 0, off)
+    --check-routes          list the Symfony routes hidden by Rust routes, then stop";
 
 struct Options {
     listen: String,
     workers: usize,
     max_body: usize,
     cache: usize,
+    check_routes: bool,
     pool: Config,
 }
 
@@ -67,6 +69,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         workers: std::thread::available_parallelism().map_or(4, usize::from),
         max_body: 8 << 20,
         cache: 0,
+        check_routes: false,
         pool: Config {
             php: "php".into(),
             php_args: Vec::new(),
@@ -81,6 +84,10 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             if app.replace(name).is_some() {
                 return Err("Pass a single application file.".into());
             }
+            continue;
+        }
+        if name == "--check-routes" {
+            options.check_routes = true;
             continue;
         }
         let value = args.next().ok_or(format!("Missing value for {name}."))?;
@@ -612,6 +619,26 @@ async fn accept(listener: &Listener, app: &Arc<App>, graceful: &GracefulShutdown
     }
 }
 
+/// Only this program knows its routes, and only PHP knows the others.
+fn check_routes(config: &Config, routes: &Routes) -> std::process::ExitCode {
+    let code = include_str!("check-routes.php").trim_start_matches("<?php");
+    let status = std::process::Command::new(&config.php)
+        .args(["-d", "display_errors=stderr"])
+        .args(&config.php_args)
+        .args(["-r", code, "--"])
+        .arg(&config.app)
+        .args(routes.list())
+        .status();
+    match status {
+        Ok(status) if status.success() => std::process::ExitCode::SUCCESS,
+        Ok(_) => std::process::ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("symfony-server: unable to start PHP: {e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
 async fn run(options: Options, routes: Routes) -> io::Result<()> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut terminate = signal(SignalKind::terminate())?;
@@ -713,6 +740,13 @@ impl Server {
                 return std::process::ExitCode::from(2);
             }
         };
+        if options.check_routes {
+            if self.routes.is_empty() {
+                println!("This program has no Rust routes.");
+                return std::process::ExitCode::SUCCESS;
+            }
+            return check_routes(&options.pool, &self.routes);
+        }
         let mut runtime = tokio::runtime::Builder::new_multi_thread();
         if self.routes.is_empty() {
             // PHP needs the other cores.

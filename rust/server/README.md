@@ -74,6 +74,20 @@ A handler that returns `None` passes the request to the PHP application, as do p
 
 These routes skip the whole kernel: no firewall, session, event listener, profiler or URL generation. Use them for public data, or return `None` when a request carries a cookie or an `Authorization` header. The first matching route wins, before any Symfony route. Parameters take a whole path segment. Responses are not stored in the shared cache. Run blocking work, such as a slow query, in `tokio::task::spawn_blocking`.
 
+List the Symfony routes that a program hides before you deploy it. This command starts no server:
+
+```sh
+my-server --check-routes worker.php
+```
+
+```
+GET /stock/{id}
+  hides "stock_show" /stock/{id}, for example /stock/1
+  hides "stock_admin" /stock/admin (GET)
+```
+
+The example is an address that both routes accept. "May hide" means that no example was found, but that the two paths can overlap. The command needs a kernel with a public `router` service, as FrameworkBundle provides. It succeeds even if routes are hidden, because replacing a Symfony route is often the goal. It does not know when a handler returns `None`, nor redirects for a trailing slash.
+
 Both programs below returned the same bodies as the Symfony controllers. They ran on macOS arm64 with 32 connections, for five seconds in each of three rounds. The table shows medians.
 
 | Page | Server | Requests/s | CPU per request |

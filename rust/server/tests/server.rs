@@ -529,3 +529,39 @@ fn a_client_that_leaves_does_not_stop_the_replacement() {
     assert!(all.iter().all(|v| *v == all[0]));
     assert_eq!(site.calls(), 2);
 }
+
+#[test]
+fn hidden_symfony_routes_are_listed() {
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_symfony-server"))
+        .with_file_name("examples")
+        .join("routes");
+    let check = |app: &str| {
+        let php = std::env::var("PHP").unwrap_or_else(|_| "php".into());
+        Command::new(&program)
+            .args(["--check-routes", "--php", &php, "--php-arg", "-n"])
+            .arg(format!("{}/tests/{app}", env!("CARGO_MANIFEST_DIR")))
+            .env("KERNEL_CACHE", KERNEL_CACHE)
+            .output()
+            .unwrap()
+    };
+    let output = check("hidden-routes.php");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success());
+    let expected = r#"GET /native/{id}
+  hides "same" /native/{number}, for example /native/1
+  hides "static" /native/list (GET)
+  hides "optional" /native/{a}/{b}, for example /native/1
+  may hide "part" /native/x-{a}.{_format}
+  hides "slashes" /{path} (host example.org), for example /native/1
+  may hide "unusual" /native/{code}
+POST /native
+  hides "slashes" /{path} (host example.org), for example /native
+  hides "create" /native (POST, with a condition)
+GET /panic
+  hides "slashes" /{path} (host example.org), for example /panic
+"#;
+    assert_eq!(text.split_once("\n\n").unwrap().0, expected.trim_end());
+    // This kernel has no router.
+    let output = check("kernel.php");
+    assert!(!output.status.success() && output.stdout.is_empty());
+}

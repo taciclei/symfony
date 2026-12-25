@@ -76,6 +76,7 @@ enum Segment {
 
 struct Route {
     method: Method,
+    path: &'static str,
     segments: Vec<Segment>,
     handler: Handler,
 }
@@ -119,6 +120,13 @@ impl Routes {
         self.0.is_empty()
     }
 
+    /// Each method and path, for example "GET /stock/{id}".
+    pub(crate) fn list(&self) -> impl Iterator<Item = String> {
+        self.0
+            .iter()
+            .map(|route| format!("{} {}", route.method, route.path))
+    }
+
     pub(crate) fn add<F, A>(&mut self, method: Method, path: &'static str, handler: F)
     where
         F: Fn(Call) -> A + Send + Sync + 'static,
@@ -141,6 +149,7 @@ impl Routes {
             .collect();
         self.0.push(Route {
             method,
+            path,
             segments,
             handler: Box::new(move |call| Box::pin(handler(call))),
         });
