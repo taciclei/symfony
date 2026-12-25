@@ -77,7 +77,7 @@ API Platform's demo ran with eight workers and 16 keep-alive connections on macO
 | 8.5.6, shared OPcache | 9,771 | 986 |
 | 8.5.6 and the extension, shared OPcache | 10,522 | 986 |
 
-The two groups ran one after the other under a different load, so they do not compare PHP versions. The first group kept 612 MB in memory with separate caches, 355 MB with a shared one and 173 MB with FrankenPHP, whose workers are threads.
+The two groups ran one after the other under a different load, so they do not compare PHP versions. These figures precede the empty standard input of the workers and the two OPcache settings above. A later run with PHP 8.5.6 and the extension compared this version with the server before shared OPcache, as medians of nine alternating runs: 10,781 against 6,812 requests per second for one item, and 985 against 727 for the list. The two settings changed these results by about 1% or less. The first group kept 612 MB in memory with separate caches, 355 MB with a shared one and 173 MB with FrankenPHP, whose workers are threads.
 
 ## Routes in Rust
 
