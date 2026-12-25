@@ -11,6 +11,7 @@
 
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 
 require dirname(__DIR__, 2).'/test-runtime/vendor/autoload.php';
@@ -26,6 +27,12 @@ return new class implements HttpKernelInterface {
 
         if ('/stdin' === $request->getPathInfo()) {
             return new Response('read: '.(int) stream_isatty(\STDIN).shell_exec('sleep 1; head -n 1'));
+        }
+        if ('/broken' === $request->getPathInfo()) {
+            return new StreamedResponse(static function (): void {
+                echo str_repeat('a', 20_000);
+                throw new RuntimeException('Expected by the test.');
+            });
         }
         if ('/include' === $request->getPathInfo()) {
             $file = $request->server->get('QUERY_STRING');

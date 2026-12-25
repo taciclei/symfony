@@ -230,9 +230,13 @@ fn a_stuck_worker_is_killed_without_its_parent() {
     }
     let server = Server::start(&["--workers", "1", "--timeout", "1"]);
     let (stuck, parent) = server.worker();
-    let request = server.open("/stuck");
+    let mut request = server.open("/stuck");
+    std::thread::sleep(Duration::from_millis(300));
     kill(&parent);
-    drop(request);
+    // The answer proves that the worker received the request.
+    let mut text = String::new();
+    request.read_to_string(&mut text).unwrap();
+    assert!(text.starts_with("HTTP/1.1 504 "), "{text}");
     wait_for_end(&stuck);
     assert_ne!(server.worker().1, parent);
 }
@@ -336,5 +340,17 @@ fn a_lost_temporary_directory_does_not_stop_the_server() {
     kill(&parent);
     for _ in 0..3 {
         assert_eq!(server.worker().1, server.process.id().to_string());
+    }
+}
+
+#[test]
+fn a_failed_stream_keeps_the_data_already_sent() {
+    let server = Server::start(&["--workers", "1"]);
+    for _ in 0..50 {
+        let mut data = Vec::new();
+        let _ = server.open("/broken").read_to_end(&mut data);
+        assert!(data.starts_with(b"HTTP/1.1 200 "));
+        assert!(data.len() > 20_000, "{} bytes", data.len());
+        assert!(!data.ends_with(b"0\r\n\r\n"));
     }
 }

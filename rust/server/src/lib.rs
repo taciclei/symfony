@@ -328,8 +328,14 @@ async fn exchange(
                 }
             }
             Ok(frame) if frame.kind == b'E' => break,
-            // Break the connection rather than end a partial response.
-            _ => return sender.abort(io::ErrorKind::BrokenPipe.into()),
+            // Break the connection rather than end a partial response. An
+            // error discards the data that is not written yet, so wait a
+            // moment. The next worker does not wait.
+            _ => {
+                drop(lease);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                return sender.abort(io::ErrorKind::BrokenPipe.into());
+            }
         }
     }
     drop(sender);
