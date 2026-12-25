@@ -89,6 +89,7 @@ thread_local! {
     static CONTEXT_LAYOUT: Cell<Layout<6>> = const { Cell::new(Layout::EMPTY) };
     static PATH_TABLE: Cell<*const ZendHashTable> = const { Cell::new(std::ptr::null()) };
     static FUNCTIONS: Cell<u32> = const { Cell::new(0) };
+    static STARTED: Cell<bool> = const { Cell::new(false) };
 }
 
 #[unsafe(no_mangle)]
@@ -97,6 +98,7 @@ extern "C" fn symfony_route_generator_reset() {
     CONTEXT_LAYOUT.set(Layout::EMPTY);
     PATH_TABLE.set(std::ptr::null());
     FUNCTIONS.set(0);
+    STARTED.set(false);
 }
 
 unsafe extern "C" {
@@ -566,6 +568,11 @@ fn generate(generator: &Zval, name: &Zval, given: &Zval, kind: &Zval) -> Option<
     }
     if !given.is_empty() {
         write_query(&mut url, variables, &parameters)?;
+    }
+    // PHP generates the first URL of a request, so it binds the functions that it
+    // calls. A replacement declared later then has the same effect as before.
+    if !STARTED.replace(true) {
+        return None;
     }
     // Do this last, because PHP can stop before its regular expressions.
     // SAFETY: This only reads the limits of PCRE and clears its last error.

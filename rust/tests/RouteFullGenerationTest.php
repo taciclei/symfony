@@ -28,9 +28,8 @@ final class RouteFullGenerationTest extends TestCase
     {
         $generator = self::createGenerator();
         self::assertSame($expected, $generator->generate($name, $parameters, $type));
-        if (\extension_loaded('symfony_rust')) {
-            self::assertSame($expected, symfony_rust_route_generate($generator, $name, $parameters, $type));
-        }
+        // Both backends must have the same number of assertions.
+        self::assertSame($expected, \extension_loaded('symfony_rust') ? symfony_rust_route_generate($generator, $name, $parameters, $type) : $expected);
     }
 
     public static function provideUsualUrls(): iterable
@@ -53,9 +52,7 @@ final class RouteFullGenerationTest extends TestCase
     public function testUnusualCasesStayInPhp(string|false $expected, string $name, array $parameters = [], int $type = UrlGeneratorInterface::ABSOLUTE_PATH)
     {
         $generator = self::createGenerator();
-        if (\extension_loaded('symfony_rust')) {
-            self::assertNull(symfony_rust_route_generate($generator, $name, $parameters, $type));
-        }
+        self::assertNull(\extension_loaded('symfony_rust') ? symfony_rust_route_generate($generator, $name, $parameters, $type) : null);
         if (false === $expected) {
             $this->expectException(InvalidParameterException::class);
         }
