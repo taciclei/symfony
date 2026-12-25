@@ -24,6 +24,6 @@ A Linux binary needs the same glibc version as the build computer, or a newer on
 
 ## Status
 
-The macOS arm64 archives ran [Symfony Demo](DEVELOPMENT_PLAN.md#symfony-demo-check) with the same 60 responses as PHP. The [workflow](../.github/workflows/rust-package.yml) builds and loads the Linux archives for x86_64 and arm64. Nothing is published: there is no release.
+The macOS arm64 archives ran [Symfony Demo](DEVELOPMENT_PLAN.md#symfony-demo-check) with the same 60 responses as PHP. The [workflow](../.github/workflows/rust-package.yml) builds the Linux archives for x86_64 and arm64, and runs the project tests with them. Nothing is published: there is no release.
 
 The extension archive has the name and content that [PIE](https://github.com/php/pie) expects for `pre-packaged-binary`. Installation with PIE is not tested. It also needs a repository with its own `composer.json` of type `php-ext`, which this one cannot have.
