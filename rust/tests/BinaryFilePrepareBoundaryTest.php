@@ -40,7 +40,7 @@ final class BinaryFilePrepareBoundaryTest extends TestCase
         $request->headers->set('Range', $range);
         self::assertSame($response, $response->prepare($request));
         self::assertSame([$status, $offset, $maxlen, $contentRange, $length], [$response->getStatusCode(), ...$response->state(), $response->headers->get('Content-Range'), $response->headers->get('Content-Length')]);
-        self::assertContains(extension_loaded('symfony_rust'), $response->native);
+        self::assertContains(false, $response->native);
     }
 
     public static function provideRanges(): array
@@ -128,7 +128,7 @@ final class BinaryFilePrepareBoundaryTest extends TestCase
         $request->headers->set('If-Range', []);
         $response->prepare($request);
         self::assertSame(206, $response->getStatusCode());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_binary_if_range', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_binary_if_range', $response->frames, true));
     }
 
     #[DataProvider('provideIfRanges')]

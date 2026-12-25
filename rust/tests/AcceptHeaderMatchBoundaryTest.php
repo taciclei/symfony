@@ -82,7 +82,7 @@ final class AcceptHeaderMatchBoundaryTest extends TestCase
         $property->setValue($range, ['A' => $make('range')]);
         $property->setValue($query, ['a' => $make('query')]);
         self::assertTrue((new ReflectionMethod(AcceptHeader::class, 'rangeParametersMatch'))->invoke(new AcceptHeader([]), $range, $query));
-        self::assertSame([['query', extension_loaded('symfony_rust')], ['range', extension_loaded('symfony_rust')]], $calls);
+        self::assertSame([['query', false], ['range', false]], $calls);
     }
 
     public function testCanonicalKeyKeepsNullFlagsBinaryNamesAndSortedAttributes()
@@ -134,7 +134,7 @@ final class AcceptHeaderMatchBoundaryTest extends TestCase
             }
         };
         self::assertSame('Value;a=raw space;z=new', (new ReflectionMethod(AcceptHeader::class, 'getCanonicalKey'))->invoke(new AcceptHeader([]), $item));
-        self::assertSame([['attributes'], ['convert', extension_loaded('symfony_rust')], ['value']], $calls);
+        self::assertSame([['attributes'], ['convert', false], ['value']], $calls);
     }
 
     public function testMediaParamsRetainReferencesAndLastCaseCollision()
@@ -192,7 +192,7 @@ final class AcceptHeaderMatchBoundaryTest extends TestCase
             } catch (RuntimeException $error) {
                 self::assertSame('Quality release failed.', $error->getMessage());
                 self::assertNull($weak->get());
-                self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_accept_header_params', $frames, true));
+                self::assertFalse(in_array('symfony_rust_accept_header_params', $frames, true));
             }
         } finally {
             ini_set('zend.exception_ignore_args', $ignore);

@@ -72,7 +72,7 @@ final class EventStreamResponseBoundaryTest extends TestCase
             }
         };
         $response->setCallback(static fn () => null);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_sse_callback', $frames, true));
+        self::assertFalse(in_array('symfony_rust_http_sse_callback', $frames, true));
     }
 
     public function testFallbackTracksExplicitRetryAndSubsequentResponseChanges()
@@ -110,7 +110,7 @@ final class EventStreamResponseBoundaryTest extends TestCase
                 self::fail('The virtual setter must fail.');
             } catch (RuntimeException $error) {
                 self::assertSame('Rejected retry.', $error->getMessage());
-                self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_sse_send', array_column($error->getTrace(), 'function'), true));
+                self::assertFalse(in_array('symfony_rust_http_sse_send', array_column($error->getTrace(), 'function'), true));
             }
             self::assertSame('', ob_get_contents());
             $next = new ServerEvent('next');
@@ -191,7 +191,7 @@ final class EventStreamResponseBoundaryTest extends TestCase
             } catch (RuntimeException $error) {
                 self::assertSame('Send failed.', $error->getMessage());
                 self::assertNull($weak->get());
-                self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_sse_events', array_column($error->getTrace(), 'function'), true));
+                self::assertFalse(in_array('symfony_rust_http_sse_events', array_column($error->getTrace(), 'function'), true));
             }
             self::assertSame($response, $response->sendContent());
         } finally {

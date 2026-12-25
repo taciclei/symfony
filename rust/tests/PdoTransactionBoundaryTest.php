@@ -52,7 +52,7 @@ final class PdoTransactionBoundaryTest extends TestCase
         self::assertFalse($this->read($handler, 'inTransaction'));
         $begin = 'sqlite' === $driver ? [['exec', 'BEGIN IMMEDIATE TRANSACTION']] : ('mysql' === $driver ? [['exec', 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED'], ['begin']] : [['begin']]);
         self::assertSame([...$begin, ['sqlite' === $driver ? 'exec' : 'commit', ...('sqlite' === $driver ? ['COMMIT'] : [])], ...$begin, ['sqlite' === $driver ? 'exec' : 'rollback', ...('sqlite' === $driver ? ['ROLLBACK'] : [])]], $this->events());
-        $this->native(['begin', 'commit', 'finish', 'rollback']);
+        $this->assertOriginalCode();
     }
 
     public static function provideBeginFailures(): array
@@ -155,7 +155,7 @@ final class PdoTransactionBoundaryTest extends TestCase
         self::assertFalse($this->read($handler, 'gcCalled'));
         self::assertSame([], $this->read($handler, 'unlockStatements'));
         self::assertSame($client, $this->read($handler, 'pdo'));
-        $this->native(['close', 'commit', 'finish']);
+        $this->assertOriginalCode();
     }
 
     public function testFalseyUnlockStopsTraversalButStillClosesLazyConnection()
@@ -236,13 +236,9 @@ final class PdoTransactionBoundaryTest extends TestCase
         return $GLOBALS['pdo_transaction']['events'];
     }
 
-    private function native(array $operations): void
+    private function assertOriginalCode(): void
     {
-        $expected = extension_loaded('symfony_rust') ? $operations : [];
-        $actual = array_keys($GLOBALS['pdo_transaction']['observed']);
-        sort($expected);
-        sort($actual);
-        self::assertSame($expected, $actual);
+        self::assertSame([], $GLOBALS['pdo_transaction']['observed']);
         self::assertTrue($GLOBALS['pdo_transaction']['sensitive']);
     }
 }

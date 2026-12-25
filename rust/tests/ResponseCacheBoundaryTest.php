@@ -39,7 +39,7 @@ final class ResponseCacheBoundaryTest extends TestCase
         self::assertSame($cacheable, $response->isCacheable());
         self::assertSame($cacheable ? ['validateable'] : [], $response->calls);
         if ($cacheable) {
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_cache_test', $response->frames, true));
+            self::assertFalse(in_array('symfony_rust_http_response_cache_test', $response->frames, true));
         }
     }
 
@@ -130,7 +130,7 @@ final class ResponseCacheBoundaryTest extends TestCase
         self::assertSame([['etag', ['123']], ['max', [25]], ['private', []], ['public', []]], $response->calls);
         self::assertTrue($response->headers->hasCacheControlDirective('public'));
         self::assertFalse($response->headers->hasCacheControlDirective('private'));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_cache_options', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_cache_options', $response->frames, true));
     }
 
     public function testCacheOptionsKeepEarlierWritesWhenLaterValueHasWrongType()
@@ -170,7 +170,7 @@ final class ResponseCacheBoundaryTest extends TestCase
         self::assertTrue($headers->has('Expires'));
         self::assertNull($response->headers->get('Age'));
         self::assertFalse($response->headers->has('Expires'));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_cache_change', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_cache_change', $response->frames, true));
     }
 
     #[DataProvider('provideTtl')]

@@ -33,7 +33,7 @@ final class ParameterBagBoundaryTest extends TestCase
         self::assertSame($expected, $bag->$method(...$arguments));
         self::assertCount($reads, $bag->frames);
         foreach ($bag->frames as $frames) {
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_parameter_'.$method, $frames, true));
+            self::assertFalse(in_array('symfony_rust_parameter_'.$method, $frames, true));
         }
     }
 
@@ -153,7 +153,7 @@ final class ParameterBagBoundaryTest extends TestCase
         };
         self::assertSame($expected, $bag->$method(...$arguments));
         if (null !== $native) {
-            self::assertSame(extension_loaded('symfony_rust'), in_array($native, $bag->frames, true));
+            self::assertFalse(in_array($native, $bag->frames, true));
         }
     }
 
@@ -238,7 +238,7 @@ final class ParameterBagBoundaryTest extends TestCase
         self::assertSame($result, $bag->$method(...$arguments));
         self::assertSame($expected, $bag->call);
         $native = 'filterCallback' === $method ? 'symfony_rust_parameter_callback' : 'symfony_rust_parameter_convert';
-        self::assertSame(extension_loaded('symfony_rust'), in_array($native, $bag->frames, true));
+        self::assertSame(extension_loaded('symfony_rust') && 'filterCallback' === $method, in_array($native, $bag->frames, true));
     }
 
     public static function filters(): iterable

@@ -30,7 +30,7 @@ def run(send, root, native, authoritative, worker):
             parameters["HTTP_X_HTTP_METHOD_OVERRIDE"] = header
         status, result, errors = send(parameters, body)
         expected = {
-            "pid": worker, "native": native, "method_native": native, "publication_native": native,
+            "pid": worker, "native": native, "method_native": False, "publication_native": False,
             "authoritative": authoritative, "method": method, "real": "POST",
             "predicates": [False, method == "PUT", False],
             "error": ["Symfony\\Component\\HttpFoundation\\Exception\\SuspiciousOperationException", "Invalid HTTP method override."] if case == 6 else None,

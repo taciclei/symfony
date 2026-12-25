@@ -46,18 +46,6 @@ class MarshallingSessionHandler implements \SessionHandlerInterface, \SessionUpd
 
     public function create_sid(): string
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $calls = [
-                'create' => static fn () => session_create_id(),
-                'error' => static fn () => throw new \RuntimeException('Unable to create a session ID.'),
-            ];
-            try {
-                return symfony_rust_core_handler_id([&$calls]);
-            } finally {
-                $calls = [];
-            }
-        }
-
         return session_create_id() ?: throw new \RuntimeException('Unable to create a session ID.');
     }
 
@@ -73,33 +61,6 @@ class MarshallingSessionHandler implements \SessionHandlerInterface, \SessionUpd
 
     public function read(#[\SensitiveParameter] string $sessionId): string|false
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $data = $e = null;
-            $state = [&$data, &$e];
-            $calls = [
-                'read' => function () use (&$data, &$sessionId) { $data = $this->handler->read($sessionId); },
-                'data' => static function () use (&$data) { return $data; },
-                'decode' => function () use (&$data, &$e) {
-                    try {
-                        return $this->marshaller->unmarshall($data);
-                    } catch (\DomainException $e) {
-                        return '';
-                    }
-                },
-            ];
-            try {
-                return symfony_rust_core_handler_decode([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                try {
-                    unset($data);
-                } finally {
-                    unset($e);
-                }
-            }
-        }
-
         if (false === $data = $this->handler->read($sessionId)) {
             return false;
         }
@@ -114,34 +75,6 @@ class MarshallingSessionHandler implements \SessionHandlerInterface, \SessionUpd
 
     public function write(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $failed = $marshalledData = null;
-            $state = [&$failed, &$marshalledData];
-            $calls = [
-                'data' => static function () use (&$data) { return $data; },
-                'igbinary' => static fn () => \function_exists('igbinary_serialize'),
-                'empty_encoded' => static fn () => igbinary_serialize([]),
-                'write_empty' => function () use (&$sessionId, &$data) { return $this->handler->write($sessionId, $data); },
-                'encode' => function () use (&$failed, &$marshalledData, &$data) {
-                    $failed = [];
-                    $marshalledData = $this->marshaller->marshall(['data' => $data], $failed);
-                },
-                'failed' => static function () use (&$failed) { return isset($failed['data']); },
-                'write' => function () use (&$sessionId, &$marshalledData) { return $this->handler->write($sessionId, $marshalledData['data']); },
-            ];
-            try {
-                return symfony_rust_core_handler_encode([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                try {
-                    unset($failed);
-                } finally {
-                    unset($marshalledData);
-                }
-            }
-        }
-
         // empty data must reach the inner handler unchanged so that it destroys the session
         if ('' === $data || (\function_exists('igbinary_serialize') && igbinary_serialize([]) === $data)) {
             return $this->handler->write($sessionId, $data);
@@ -169,22 +102,6 @@ class MarshallingSessionHandler implements \SessionHandlerInterface, \SessionUpd
 
     public function clear(): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $handler = $this->readHandler();
-            $calls = [
-                'clearable' => static fn () => $handler() instanceof ClearableSessionHandlerInterface,
-                'clear' => static function () use ($handler) { $handler()->clear(); },
-                'error' => fn () => throw new \LogicException(\sprintf('The session handler "%s" does not support clearing all sessions.', get_debug_type($this->handler))),
-            ];
-            try {
-                symfony_rust_core_handler_clear(false, [&$calls]);
-            } finally {
-                $calls = [];
-            }
-
-            return;
-        }
-
         if ($this->handler instanceof ClearableSessionHandlerInterface) {
             $this->handler->clear();
 
@@ -192,10 +109,5 @@ class MarshallingSessionHandler implements \SessionHandlerInterface, \SessionUpd
         }
 
         throw new \LogicException(\sprintf('The session handler "%s" does not support clearing all sessions.', get_debug_type($this->handler)));
-    }
-
-    private function readHandler(): \Closure
-    {
-        return fn () => $this->handler;
     }
 }

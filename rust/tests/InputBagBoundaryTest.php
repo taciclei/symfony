@@ -25,7 +25,7 @@ final class InputBagBoundaryTest extends TestCase
             self::fail('The default must be rejected.');
         } catch (InvalidArgumentException $error) {
             self::assertSame('Expected a scalar value as a 2nd argument to "Symfony\\Component\\HttpFoundation\\InputBag::get()", "array" given.', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_input_get', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_input_get', array_column($error->getTrace(), 'function'), true));
         }
     }
 
@@ -36,7 +36,7 @@ final class InputBagBoundaryTest extends TestCase
             self::fail('The array must be rejected.');
         } catch (BadRequestException $error) {
             self::assertSame('Input value "key" contains a non-scalar value.', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_input_get', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_input_get', array_column($error->getTrace(), 'function'), true));
         }
     }
 
@@ -84,8 +84,8 @@ final class InputBagBoundaryTest extends TestCase
             self::assertSame($expected, $bag->all());
             self::assertSame('Expected a scalar, or an array as a 2nd argument to "Symfony\\Component\\HttpFoundation\\InputBag::set()", "stdClass" given.', $error->getMessage());
             $frames = array_column($error->getTrace(), 'function');
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_input_'.$method, $frames, true));
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_input_set', $frames, true));
+            self::assertFalse(in_array('symfony_rust_input_'.$method, $frames, true));
+            self::assertFalse(in_array('symfony_rust_input_set', $frames, true));
         }
     }
 
@@ -137,7 +137,7 @@ final class InputBagBoundaryTest extends TestCase
         }]);
         $bag->replace(['new' => 'written']);
         self::assertSame(['reentry' => 'visible', 'new' => 'written'], $bag->all());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_input_replace', $frames, true));
+        self::assertFalse(in_array('symfony_rust_input_replace', $frames, true));
     }
 
     public function testBulkIterationReadsSharedValuesAfterDestructorMutation()
@@ -217,7 +217,7 @@ final class InputBagBoundaryTest extends TestCase
             }
         };
         self::assertSame($expected, (new InputBag(['key' => $value]))->$method('key'));
-        self::assertSame(extension_loaded('symfony_rust'), in_array($native, $frames, true));
+        self::assertSame(extension_loaded('symfony_rust') && 'getString' === $method, in_array($native, $frames, true));
     }
 
     public static function conversions(): iterable
@@ -239,7 +239,7 @@ final class InputBagBoundaryTest extends TestCase
         self::assertSame([42 => ['01' => 'A'], "a\0\xff" => 'B'], $result);
         self::assertCount(2, $frames);
         foreach ($frames as $stack) {
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_input_filter', $stack, true));
+            self::assertFalse(in_array('symfony_rust_input_filter', $stack, true));
         }
     }
 
@@ -264,7 +264,7 @@ final class InputBagBoundaryTest extends TestCase
         } catch (InvalidArgumentException $error) {
             self::assertSame('A Closure must be passed to "Symfony\\Component\\HttpFoundation\\InputBag::filter()" when FILTER_CALLBACK is used, "string" given.', $error->getMessage());
             self::assertSame(0, $flags);
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_input_filter', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_input_filter', array_column($error->getTrace(), 'function'), true));
         }
     }
 

@@ -26,8 +26,8 @@ final class SessionBoundaryTest extends TestCase
     {
         $session = new SessionBoundarySession(new SessionBoundaryStorage());
         self::assertSame([
-            ['attributes', AttributeBag::class, false, true, extension_loaded('symfony_rust')],
-            ['flashes', FlashBag::class, true, true, extension_loaded('symfony_rust')],
+            ['attributes', AttributeBag::class, false, true, false],
+            ['flashes', FlashBag::class, true, true, false],
         ], $session->registrations);
         self::assertSame(0, $session->getUsageIndex());
         $default = new SessionBoundarySession();
@@ -82,7 +82,7 @@ final class SessionBoundaryTest extends TestCase
         $usage = $index;
         $result = $session->$method();
         self::assertSame($index + 1, $usage);
-        self::assertSame($index >= -1 ? [[$index + 1, 0, extension_loaded('symfony_rust')]] : [], $calls);
+        self::assertSame($index >= -1 ? [[$index + 1, 0, false]] : [], $calls);
         self::assertSame('isEmpty' === $method ? true : $storage->metadata, $result);
     }
 
@@ -98,7 +98,7 @@ final class SessionBoundaryTest extends TestCase
         (new ReflectionProperty(Session::class, 'data'))->setValue($session, $data);
         self::assertSame($empty, $session->isEmpty());
         self::assertSame(0, $session->getUsageIndex());
-        self::assertSame([extension_loaded('symfony_rust')], $session->startedFrames);
+        self::assertSame([false], $session->startedFrames);
         self::assertSame($data, (new ReflectionProperty(Session::class, 'data'))->getValue($session));
     }
 
@@ -144,7 +144,7 @@ final class SessionBoundaryTest extends TestCase
         $storage->clearHook = static function () use ($session) { $session->migration = false; };
         self::assertFalse($session->invalidate(42));
         self::assertSame(['clear'], $storage->calls);
-        self::assertSame([[true, 42, extension_loaded('symfony_rust')]], $session->migrations);
+        self::assertSame([[true, 42, false]], $session->migrations);
     }
 
     public function testClearFailureSkipsMigration()
@@ -169,7 +169,7 @@ final class SessionBoundaryTest extends TestCase
         $session = new SessionBoundarySession($old, $bag);
         $bag->hook = static function () use ($session, $replacement) { $session->replaceStorage($replacement); };
         $session->save();
-        self::assertSame([extension_loaded('symfony_rust')], $bag->reports);
+        self::assertSame([false], $bag->reports);
         self::assertSame([], $old->calls);
         self::assertSame(['save'], $replacement->calls);
     }
@@ -197,7 +197,7 @@ final class SessionBoundaryTest extends TestCase
         $old->idHook = static function () use ($session, $replacement) { $session->replaceStorage($replacement); };
         $session->setId('00');
         self::assertSame(['id'], $old->calls);
-        self::assertSame([['set-id', '00', extension_loaded('symfony_rust')]], $replacement->calls);
+        self::assertSame([['set-id', '00', false]], $replacement->calls);
         $replacement->calls = [];
         $session->setId('00');
         self::assertSame(['id'], $replacement->calls);
@@ -224,7 +224,7 @@ final class SessionBoundaryTest extends TestCase
         $wrapper->inner = $plain;
         $storage->returned = $wrapper;
         self::assertSame($plain, $session->getBag('wrapped'));
-        self::assertSame([extension_loaded('symfony_rust')], $wrapper->frames);
+        self::assertSame([false], $wrapper->frames);
         self::assertSame([['bag', 'plain'], ['bag', 'wrapped']], $storage->calls);
     }
 

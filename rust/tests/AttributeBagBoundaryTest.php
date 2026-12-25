@@ -70,7 +70,7 @@ final class AttributeBagBoundaryTest extends TestCase
         }];
         $bag->initialize($data);
         $bag->set('item', 3);
-        self::assertSame([[3, extension_loaded('symfony_rust')]], $calls);
+        self::assertSame([[3, false]], $calls);
         self::assertSame(['item' => null], (new ReflectionProperty(AttributeBag::class, 'payloads'))->getValue($bag));
     }
 
@@ -88,7 +88,7 @@ final class AttributeBagBoundaryTest extends TestCase
             self::fail('Serialization must fail.');
         } catch (RuntimeException $error) {
             self::assertSame('Serialize failed.', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_attribute_set', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_attribute_set', array_column($error->getTrace(), 'function'), true));
         }
         self::assertSame($stored, $data['item']);
         self::assertSame($old, $bag->get('item'));
@@ -106,7 +106,7 @@ final class AttributeBagBoundaryTest extends TestCase
         $data['item'] = new AttributeBoundaryValue(2);
         self::assertNotSame($source, $copy);
         self::assertSame($copy, $bag->get('item'));
-        self::assertSame([[1, extension_loaded('symfony_rust')]], $calls);
+        self::assertSame([[1, false]], $calls);
         self::assertSame($copy, $bag->remove('item'));
         self::assertSame([], $data);
     }
@@ -157,7 +157,7 @@ final class AttributeBagBoundaryTest extends TestCase
         self::assertSame(['first', 'later'], array_keys($all));
         self::assertSame(1, $all['first']->number);
         self::assertSame(3, $all['later']->number);
-        self::assertSame([[1, extension_loaded('symfony_rust')], [3, extension_loaded('symfony_rust')]], $calls);
+        self::assertSame([[1, false], [3, false]], $calls);
         self::assertSame(4, $data['added']);
     }
 
@@ -192,7 +192,7 @@ final class AttributeBagBoundaryTest extends TestCase
         } catch (RuntimeException $error) {
             self::assertSame('Set failed.', $error->getMessage());
         }
-        self::assertSame([['7', 'first', [], [], extension_loaded('symfony_rust')], ['later', 'after', [], [], extension_loaded('symfony_rust')]], $bag->calls);
+        self::assertSame([['7', 'first', [], [], false], ['later', 'after', [], [], false]], $bag->calls);
         self::assertSame([7 => 'first', 'later' => 'after'], $data);
     }
 
@@ -258,7 +258,7 @@ final class AttributeBagBoundaryTest extends TestCase
             $calls[] = in_array('symfony_rust_attribute_get', array_column(debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS), 'function'), true);
         };
         self::assertSame('replacement', $bag->get('item'));
-        self::assertSame([extension_loaded('symfony_rust')], $calls);
+        self::assertSame([false], $calls);
         self::assertArrayHasKey('item', (new ReflectionProperty(AttributeBag::class, 'payloads'))->getValue($bag));
     }
 
@@ -348,7 +348,7 @@ final class AttributeBagBoundaryTest extends TestCase
         }
         self::assertCount(1, $calls);
         self::assertSame('Since symfony/http-foundation 8.2: Saving changes made to the value of session attribute "item" without calling "set()" afterwards is deprecated; call "set()" with the changed value instead.', $calls[0][0]);
-        self::assertSame([true, extension_loaded('symfony_rust')], array_slice($calls[0], 1));
+        self::assertSame([true, false], array_slice($calls[0], 1));
     }
 }
 

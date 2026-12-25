@@ -11,7 +11,14 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function addcslashes as escapeValue;
+use function array_change_key_case as normalizeKeys;
+use function array_shift as takeFirst;
+use function implode as joinParts;
+use function ksort as sortKeys;
+use function preg_match as matchValue;
 use function symfony_rust_accept_bound as acceptBound;
+use function uasort as sortItems;
 
 // Help opcache.preload discover always-needed symbols
 class_exists(AcceptHeaderItem::class);
@@ -38,18 +45,6 @@ class AcceptHeader
      */
     public function __construct(array $items)
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            /** @var AcceptHeaderItem|null $item */
-            $item = null;
-            try {
-                symfony_rust_accept_header_init($items, [&$item], function () use (&$item) { return $this->add($item); });
-            } finally {
-                $item = null;
-            }
-
-            return;
-        }
-
         foreach ($items as $item) {
             $this->add($item);
         }
@@ -60,36 +55,10 @@ class AcceptHeader
      */
     public static function fromString(?string $headerValue): self
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $shift;
-            $items = $parts = [];
-            /** @var int|null $i */
-            $i = null;
-            /** @var array|null $part */
-            $part = null;
-            /** @var AcceptHeaderItem|null $item */
-            $item = null;
-            try {
-                return symfony_rust_accept_header_parse([&$items, &$parts, &$i], [
-                    'split' => static fn () => HeaderUtils::split($headerValue ?? '', ',;='),
-                    'shift' => static function () use (&$parts, &$part, &$shift): void {
-                        $shift ??= acceptBound('item') ? \array_shift(...) : array_shift(...);
-                        $part = $shift($parts);
-                    },
-                    'create' => static function () use (&$parts, &$part, &$item): void { $item = new AcceptHeaderItem($part[0], HeaderUtils::combine($parts)); },
-                    'index' => static function () use (&$item, &$i) { return $item->setIndex($i); },
-                    'finish' => static function () use (&$items) { return new self($items); },
-                ]);
-            } finally {
-                $items = [];
-                $parts = [];
-                $i = $part = $item = null;
-            }
-        }
-
         $items = [];
         foreach (HeaderUtils::split($headerValue ?? '', ',;=') as $i => $parts) {
-            $part = array_shift($parts);
+            static $bound = self::isBound('item');
+            $part = $bound ? takeFirst($parts) : array_shift($parts);
             $item = new AcceptHeaderItem($part[0], HeaderUtils::combine($parts));
 
             $items[] = $item->setIndex($i);
@@ -121,32 +90,6 @@ class AcceptHeader
      */
     public function get(string $value): ?AcceptHeaderItem
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $queryItem = $canonicalKey = null;
-            $candidates = [];
-            try {
-                return symfony_rust_accept_header_get([
-                    'query' => static function () use ($value, &$queryItem): void { $queryItem = AcceptHeaderItem::fromString($value.';q=1'); },
-                    'canonical' => function () use (&$queryItem, &$canonicalKey): void { $canonicalKey = $this->getCanonicalKey($queryItem); },
-                    'exact' => function () use (&$canonicalKey) { return $this->items[$canonicalKey] ?? null; },
-                    'filter' => function () use (&$queryItem, &$candidates): void { $candidates = symfony_rust_accept_header_filter($this->items, fn (AcceptHeaderItem $item) => $this->matches($item, $queryItem)); },
-                    'has_candidates' => static function () use (&$candidates): bool { return (bool) $candidates; },
-                    'sort' => function () use (&$candidates, &$queryItem): void {
-                        usort($candidates, fn ($a, $b) => symfony_rust_accept_header_compare([
-                            fn () => $this->getSpecificity($b, $queryItem) <=> $this->getSpecificity($a, $queryItem),
-                            static fn () => $b->getQuality() <=> $a->getQuality(),
-                            static fn () => $a->getIndex() <=> $b->getIndex(),
-                        ]));
-                    },
-                    'first' => static function () use (&$candidates) { return reset($candidates); },
-                ]);
-            } finally {
-                $queryItem = null;
-                $canonicalKey = null;
-                $candidates = [];
-            }
-        }
-
         $queryItem = AcceptHeaderItem::fromString($value.';q=1');
         $canonicalKey = $this->getCanonicalKey($queryItem);
 
@@ -176,15 +119,6 @@ class AcceptHeader
      */
     public function add(AcceptHeaderItem $item): static
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_accept_header_add([
-                'store' => fn () => $this->items[$this->getCanonicalKey($item)] = $item,
-                'dirty' => fn () => $this->sorted = false,
-            ]);
-
-            return $this;
-        }
-
         $this->items[$this->getCanonicalKey($item)] = $item;
         $this->sorted = false;
 
@@ -208,10 +142,6 @@ class AcceptHeader
      */
     public function filter(string $pattern): self
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return new self(symfony_rust_accept_header_filter($this->items, static fn ($item) => preg_match($pattern, $item->getValue())));
-        }
-
         return new self(array_filter($this->items, static fn ($item) => preg_match($pattern, $item->getValue())));
     }
 
@@ -230,28 +160,20 @@ class AcceptHeader
      */
     private function sort(): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $sort;
-            symfony_rust_accept_header_sort([
-                'sorted' => fn () => $this->sorted,
-                'sort' => function () use (&$sort): void {
-                    $sort ??= acceptBound('item') ? \uasort(...) : uasort(...);
-                    $sort($this->items, static fn ($a, $b) => symfony_rust_accept_header_compare([
-                        static fn () => $b->getQuality() <=> $a->getQuality(),
-                        static fn () => $a->getIndex() <=> $b->getIndex(),
-                    ]));
-                },
-                'done' => fn () => $this->sorted = true,
-            ]);
-
-            return;
-        }
-
         if (!$this->sorted) {
-            uasort($this->items, static fn ($a, $b) => $b->getQuality() <=> $a->getQuality() ?: $a->getIndex() <=> $b->getIndex());
+            static $bound = self::isBound('item');
+            $compare = static fn ($a, $b) => $b->getQuality() <=> $a->getQuality() ?: $a->getIndex() <=> $b->getIndex();
+            $bound ? sortItems($this->items, $compare) : uasort($this->items, $compare);
 
             $this->sorted = true;
         }
+    }
+
+    // PHP keeps the function that a call resolves first. A native read can
+    // stand in for that first call.
+    private static function isBound(string $site): bool
+    {
+        return \defined('SYMFONY_RUST_ABI_1') && acceptBound($site);
     }
 
     /**
@@ -259,51 +181,12 @@ class AcceptHeader
      */
     private function getCanonicalKey(AcceptHeaderItem $item): string
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            // Bind each callable on first use, including when a previous
-            // request field was simple enough for the native parser.
-            static $sort, $match, $escape, $join;
-            $attributes = [];
-            $name = null;
-            /** @var string|bool|null $value */
-            $value = null;
-            $quotedValue = null;
-            try {
-                return symfony_rust_accept_header_canonical([&$attributes, &$name, &$value, &$quotedValue], [
-                    'params' => function () use ($item, &$attributes): void { $attributes = $this->getMediaParams($item); },
-                    'sort' => static function () use (&$attributes, &$sort): void {
-                        $sort ??= acceptBound('item') ? \ksort(...) : ksort(...);
-                        $sort($attributes);
-                    },
-                    'match' => static function () use (&$value, &$match) {
-                        $match ??= acceptBound('parameter') ? \preg_match(...) : preg_match(...);
-
-                        return $match('/[\s;,=]/', $value);
-                    },
-                    'escape' => static function () use (&$value, &$escape) {
-                        $escape ??= acceptBound('quoted') ? \addcslashes(...) : addcslashes(...);
-
-                        return $escape($value, '"\\');
-                    },
-                    'join' => static function () use (&$join) {
-                        $join ??= acceptBound('parameter') || !\function_exists(__NAMESPACE__.'\\implode');
-
-                        return $join ? null : static fn (array $parts) => ';'.implode(';', $parts);
-                    },
-                    'part' => static function () use (&$name, &$quotedValue) { return $name.'='.$quotedValue; },
-                    'value' => static fn () => $item->getValue(),
-                ]);
-            } finally {
-                $attributes = [];
-                $name = $value = $quotedValue = null;
-            }
-        }
-
         $parts = [];
 
         // Normalize and sort attributes for consistent key generation
         $attributes = $this->getMediaParams($item);
-        ksort($attributes);
+        static $sorted = self::isBound('item');
+        $sorted ? sortKeys($attributes) : ksort($attributes);
 
         foreach ($attributes as $name => $value) {
             if (null === $value) {
@@ -313,12 +196,24 @@ class AcceptHeader
 
             // Quote values containing spaces, commas, semicolons, or equals per RFC 9110
             // This handles cases like 'format="value with space"' or similar.
-            $quotedValue = \is_string($value) && preg_match('/[\s;,=]/', $value) ? '"'.addcslashes($value, '"\\').'"' : $value;
+            $quotedValue = $value;
+            if (\is_string($value)) {
+                static $match = self::isBound('parameter');
+                if ($match ? matchValue('/[\s;,=]/', $value) : preg_match('/[\s;,=]/', $value)) {
+                    static $escape = self::isBound('quoted');
+                    $quotedValue = '"'.($escape ? escapeValue($value, '"\\') : addcslashes($value, '"\\')).'"';
+                }
+            }
 
             $parts[] = $name.'='.$quotedValue;
         }
 
-        return $item->getValue().($parts ? ';'.implode(';', $parts) : '');
+        if (!$parts) {
+            return $item->getValue();
+        }
+        static $join = self::isBound('parameter');
+
+        return $item->getValue().';'.($join ? joinParts(';', $parts) : implode(';', $parts));
     }
 
     /**
@@ -329,14 +224,6 @@ class AcceptHeader
      */
     private function matches(AcceptHeaderItem $rangeItem, AcceptHeaderItem $queryItem): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_accept_header_matches([
-                'range' => static fn () => strtolower($rangeItem->getValue()),
-                'query' => static fn () => strtolower($queryItem->getValue()),
-                'parameters' => fn () => $this->rangeParametersMatch($rangeItem, $queryItem),
-            ]);
-        }
-
         $rangeValue = strtolower($rangeItem->getValue());
         $queryValue = strtolower($queryItem->getValue());
 
@@ -386,27 +273,6 @@ class AcceptHeader
      */
     private function rangeParametersMatch(AcceptHeaderItem $rangeItem, AcceptHeaderItem $queryItem): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $queryAttributes = $rangeAttributes = [];
-            $name = null;
-            /** @var string|bool|null $rangeValue */
-            $rangeValue = null;
-            /** @var string|bool|null $queryValue */
-            $queryValue = null;
-            try {
-                return symfony_rust_accept_header_parameters([&$queryAttributes, &$rangeAttributes, &$name, &$rangeValue, &$queryValue], [
-                    'query' => function () use ($queryItem, &$queryAttributes): void { $queryAttributes = $this->getMediaParams($queryItem); },
-                    'range' => function () use ($rangeItem, &$rangeAttributes): void { $rangeAttributes = $this->getMediaParams($rangeItem); },
-                    'query_lower' => static function () use (&$queryValue) { return strtolower($queryValue); },
-                    'range_lower' => static function () use (&$rangeValue) { return strtolower($rangeValue); },
-                ]);
-            } finally {
-                $queryAttributes = [];
-                $rangeAttributes = [];
-                $name = $rangeValue = $queryValue = null;
-            }
-        }
-
         $queryAttributes = $this->getMediaParams($queryItem);
         $rangeAttributes = $this->getMediaParams($rangeItem);
 
@@ -434,14 +300,6 @@ class AcceptHeader
      */
     private function getSpecificity(AcceptHeaderItem $item, AcceptHeaderItem $queryItem): int
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_accept_header_specificity([
-                'range' => static fn () => strtolower($item->getValue()),
-                'query' => static fn () => strtolower($queryItem->getValue()),
-                'count' => fn () => \count($this->getMediaParams($item)),
-            ]);
-        }
-
         $rangeValue = strtolower($item->getValue());
         $queryValue = strtolower($queryItem->getValue());
 
@@ -470,17 +328,8 @@ class AcceptHeader
      */
     private function getMediaParams(AcceptHeaderItem $item): array
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $normalize = acceptBound('item') ? \array_change_key_case(...) : array_change_key_case(...);
-            $attributes = [];
-            try {
-                return symfony_rust_accept_header_params([&$attributes], static function () use ($item, &$attributes, $normalize): void { $attributes = $normalize($item->getAttributes(), \CASE_LOWER); });
-            } finally {
-                $attributes = [];
-            }
-        }
-
-        $attributes = array_change_key_case($item->getAttributes(), \CASE_LOWER);
+        static $bound = self::isBound('item');
+        $attributes = $bound ? normalizeKeys($item->getAttributes(), \CASE_LOWER) : array_change_key_case($item->getAttributes(), \CASE_LOWER);
         unset($attributes['q']);
 
         return $attributes;

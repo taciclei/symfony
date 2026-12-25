@@ -50,7 +50,7 @@ final class ResponseFreshnessBoundaryTest extends TestCase
         $response = new Response('', 200, $headers);
         $headers->response = $response;
         self::assertSame(3, $response->getMaxAge());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_max_age', $headers->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_max_age', $headers->frames, true));
     }
 
     public function testDateAgeClampsFutureTimestampAndUsesVirtualDate()
@@ -71,7 +71,7 @@ final class ResponseFreshnessBoundaryTest extends TestCase
             }
         };
         self::assertSame(0, $response->getAge());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_age', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_age', $response->frames, true));
     }
 
     public function testTemporaryDateIsReleasedBeforeExceptionReachesCaller()
@@ -188,7 +188,7 @@ final class ResponseFreshnessBoundaryTest extends TestCase
         $response = new Response('', 200, $headers);
         $response->setVary('Accept');
         self::assertSame(['Accept'], $response->getVary());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_vary', $headers->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_vary', $headers->frames, true));
     }
 
     public function testNullableDateSelectionRunsThroughNativeBoundary()
@@ -205,7 +205,7 @@ final class ResponseFreshnessBoundaryTest extends TestCase
         $response = new Response('', 200, $headers);
         foreach (['setExpires', 'setLastModified'] as $method) {
             $response->$method(null);
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_date', $headers->frames, true));
+            self::assertFalse(in_array('symfony_rust_http_response_date', $headers->frames, true));
         }
     }
 

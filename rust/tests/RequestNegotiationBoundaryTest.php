@@ -34,7 +34,7 @@ final class RequestNegotiationBoundaryTest extends TestCase
         };
         (new ReflectionProperty(Request::class, 'headers'))->setRawValue($request, $headers);
         self::assertSame(['0', 'utf-8', 'gzip', '01'], $request->$method());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_accept_values', $headers->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_accept_values', $headers->frames, true));
         $headers->set($header, 'changed');
         self::assertSame(['0', 'utf-8', 'gzip', '01'], $request->$method());
         self::assertSame(1, $headers->reads);
@@ -65,7 +65,7 @@ final class RequestNegotiationBoundaryTest extends TestCase
         };
         $request->secure = $secure;
         self::assertSame($expected, $request->preferSafeContent());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_safe_content', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_safe_content', $request->frames, true));
         $request->secure = !$secure;
         $request->headers->set('Prefer', $expected ? '' : 'safe');
         self::assertSame($expected, $request->preferSafeContent());
@@ -152,7 +152,7 @@ final class RequestNegotiationBoundaryTest extends TestCase
         (new ReflectionProperty(Request::class, 'headers'))->setRawValue($request, $headers);
         self::assertTrue($request->isNoCache());
         self::assertSame($expectedCalls, $headers->calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_no_cache', $headers->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_no_cache', $headers->frames, true));
     }
 
     public static function provideNoCache(): array

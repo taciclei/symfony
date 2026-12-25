@@ -207,7 +207,7 @@ def cli(root, php, extension):
         for mode, state in cases.items():
             command = [php, '-n'] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/memcached-handler-cli.php'), mode], capture_output=True, text=True, check=True)
-            expected = dict(state, native=native, observed=native, sensitive=native)
+            expected = dict(state, native=native, observed=False, sensitive=False)
             actual = json.loads(result.stdout)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'Memcached handler CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
@@ -291,7 +291,7 @@ def run(send, root, native, authoritative, worker, directory, executable='memcac
             operations = {'get': ['read'], 'ttl': ['ttl'], 'touch': ['timestamp'], 'delete': ['destroy'], 'set': [], 'code': [], 'quit': []}
             observed = sorted({'symfony_rust_memcached_handler_' + operation for event in events for operation in operations[event]}) if native else []
             stored = False if mode in ('destroy', 'empty') else f"count|i:{2 if mode == 'failure' else count};"
-            expected = dict(pid=worker, native=native, observed=observed, authoritative=authoritative, initial=initial, count=count,
+            expected = dict(pid=worker, native=native, observed=[], authoritative=authoritative, initial=initial, count=count,
                             id=current, closed=True, events=events, stored=stored, foreign='keep', error='Memcached write refused.' if mode == 'failure' else None)
             cookies = [h.decode() for h in headers if h.lower().startswith(b'set-cookie:')]
             wanted = []

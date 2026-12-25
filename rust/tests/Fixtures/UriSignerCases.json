@@ -1161,9 +1161,7 @@
         false
       ]
     },
-    "routes": [
-      "symfony_rust_uri_secrets"
-    ]
+    "routes": []
   },
   "empty": {
     "expected": {
@@ -1187,9 +1185,7 @@
         false
       ]
     },
-    "routes": [
-      "symfony_rust_uri_secrets"
-    ]
+    "routes": []
   },
   "read-error": {
     "expected": {
@@ -1213,9 +1209,7 @@
         true
       ]
     },
-    "routes": [
-      "symfony_rust_uri_secrets"
-    ]
+    "routes": []
   },
   "recovery": {
     "expected": {

@@ -18,7 +18,7 @@ def cli(root, php, extension):
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             process = subprocess.run(command + [str(root / 'rust/integration/accept-item-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             actual = json.loads(process.stdout)
-            expected = {'native': native, 'observed': native, 'result': result, 'error': error, 'calls': calls}
+            expected = {'native': native, 'observed': False, 'result': result, 'error': error, 'calls': calls}
             if error and error[0] == 'TypeError':
                 if actual['error'] and actual['error'][1].startswith(error[1]): actual['error'][1] = error[1]
             if actual != expected or process.stderr:
@@ -45,7 +45,7 @@ def run(send, root, native, authoritative, worker, directory):
         }, b'')
         if not file.exists(): raise RuntimeError(f'AcceptHeaderItem FPM {mode} did not finish: {status}, {body!r}, {errors!r}')
         actual = json.loads(file.read_text())
-        expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'observed': native, 'error': 'TypeError' if mode == 'failure' else None}
+        expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'observed': False, 'error': 'TypeError' if mode == 'failure' else None}
         actual_headers = [header.decode() for header in headers if not header.lower().startswith(b'x-powered-by:')]
         expected_headers = ['Cache-Control: max-age=0, private', 'Date: Wed, 21 Oct 2015 07:28:00 GMT', 'Content-Type: text/plain; charset=UTF-8']
         if mode == 'failure': expected_headers.append('X-Recovered: yes')

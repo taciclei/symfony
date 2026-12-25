@@ -40,7 +40,7 @@ final class RequestMethodBoundaryTest extends TestCase
         $request->writes = [];
         self::assertSame('PATCH', $request->getMethod());
         self::assertSame(['POST', 'PATCH'], $request->writes);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_method', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_method', $request->frames, true));
         $request->headers->set('X-HTTP-METHOD-OVERRIDE', 'delete');
         self::assertSame('PATCH', $request->getMethod());
         $request->setMethod('post');
@@ -80,7 +80,7 @@ final class RequestMethodBoundaryTest extends TestCase
         self::assertSame('PATCH', $request->getRealMethod());
         self::assertSame(['REQUEST_METHOD', 'GET'], $server->arguments);
         self::assertSame('pAtCh', $server->value);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_real_method', $server->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_real_method', $server->frames, true));
     }
 
     public function testOverrideReadsPolicyAgainAfterTheHeaderCallback()

@@ -26,7 +26,7 @@ def cli(root, php, extension):
             elif mode in ('failed', 'zero-length'): calls, wire = deletion, ''
             elif mode == 'temporary': calls, source = start + writes + [['close']], True
             elif mode == 'replace': calls, source, replacement = start + writes + [['close'], ['exists', 'source'], ['unlink', 'replacement']], True, False
-            expected = {'native': native, 'paths': {'send': native and mode not in ('failed', 'zero-length'), 'delete': native and mode != 'temporary'}, 'calls': calls, 'wire': wire, 'error': error, 'open': opened, 'source': source, 'replacement': replacement}
+            expected = {'native': native, 'paths': {'send': False, 'delete': False}, 'calls': calls, 'wire': wire, 'error': error, 'open': opened, 'source': source, 'replacement': replacement}
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             process = subprocess.run(command + [str(root / 'rust/integration/binary-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             if process.stderr or json.dumps(json.loads(process.stdout), sort_keys=True) != json.dumps(expected, sort_keys=True):
@@ -53,8 +53,8 @@ def run(send, root, native, authoritative, worker, directory):
         state = [1, 3] if mode == 'range' else [4, 2] if mode == 'suffix' else [0, 0] if mode in ('head', 'empty', 'sendfile', 'accel', 'failed') else [0, -1]
         expected = {
             'pid': worker, 'native': native, 'authoritative': authoritative,
-            'paths': {operation: native and enabled for operation, enabled in (
-                ('initialize', True), ('file', True), ('modified', mode == 'full'), ('disposition', True), ('prepare', True), ('if_range', mode == 'range'), ('send', True), ('delete', mode != 'temporary'),
+            'paths': {operation: native and operation == 'initialize' for operation in (
+                'initialize', 'file', 'modified', 'disposition', 'prepare', 'if_range', 'send', 'delete',
             )},
             'state': state, 'exists': mode not in ('delete', 'missing'), 'error': ['RuntimeException', 'open'] if mode == 'missing' else None,
             'position': 6 if mode == 'temporary' else None, 'trust': mode in ('sendfile', 'accel', 'unmapped'),

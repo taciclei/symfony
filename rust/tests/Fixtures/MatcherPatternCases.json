@@ -36,9 +36,7 @@
       "alias": "changed",
       "decoded": null
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "get-error": {
     "expected": {
@@ -57,9 +55,7 @@
       "alias": null,
       "decoded": null
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "cast-error": {
     "expected": {
@@ -82,9 +78,7 @@
       "alias": null,
       "decoded": null
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "preg-error": {
     "expected": {
@@ -114,9 +108,7 @@
       "alias": null,
       "decoded": null
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "declare-get": {
     "expected": {
@@ -156,9 +148,7 @@
       "alias": "changed",
       "decoded": null
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "declare-cast": {
     "expected": {
@@ -184,9 +174,7 @@
       "alias": null,
       "decoded": null
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "warm": {
     "expected": {
@@ -227,9 +215,7 @@
       "alias": "changed",
       "decoded": "later"
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "cold": {
     "expected": {
@@ -277,9 +263,7 @@
       "alias": "changed",
       "decoded": "later"
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "attribute-invalid": {
     "expected": {
@@ -304,9 +288,7 @@
       "alias": null,
       "decoded": null
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "warning-error": {
     "expected": {
@@ -332,9 +314,7 @@
       "alias": null,
       "decoded": null
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "non-string": {
     "expected": {
@@ -351,9 +331,7 @@
       "alias": null,
       "decoded": null
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "early-exit": {
     "expected": {
@@ -370,9 +348,7 @@
       "alias": null,
       "decoded": null
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "attribute-array": {
     "expected": {
@@ -396,9 +372,7 @@
       "alias": null,
       "decoded": null
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "host": {
     "expected": {
@@ -568,9 +542,7 @@
       "alias": null,
       "decoded": null
     },
-    "routes": [
-      "symfony_rust_matcher_attributes"
-    ]
+    "routes": []
   },
   "invalid": {
     "expected": {
@@ -1239,7 +1211,6 @@
       "decoded": "later"
     },
     "routes": [
-      "symfony_rust_matcher_attributes",
       "symfony_rust_matcher_context"
     ]
   }

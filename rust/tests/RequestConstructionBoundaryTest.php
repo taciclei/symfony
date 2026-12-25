@@ -35,7 +35,7 @@ final class RequestConstructionBoundaryTest extends TestCase
         };
         self::assertSame(['body' => 'value'], $request->seen);
         self::assertSame(['q' => 'v'], $request->query->all());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_initialize', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_initialize', $request->frames, true));
     }
 
     public function testFailedInitializationKeepsPartialWritesAndRestoresTheGuard()
@@ -142,7 +142,7 @@ final class RequestConstructionBoundaryTest extends TestCase
         self::assertCount(7, $arguments);
         self::assertSame([['query' => 'value'], ['body' => 'value'], [], ['cookie' => 'value'], []], array_slice($arguments, 0, 5));
         self::assertSame('content', $arguments[6]);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_factory', $frames, true));
+        self::assertFalse(in_array('symfony_rust_request_factory', $frames, true));
     }
 
     public function testFactoryRejectsWrongObjectsAndPreservesExceptions()

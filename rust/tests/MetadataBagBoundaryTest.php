@@ -39,7 +39,7 @@ final class MetadataBagBoundaryTest extends TestCase
         $bag->initialize($data);
         self::assertSame(['c' => 12, 'u' => $updated ? $now : $previous, 'l' => 42, 'extra' => true], $data);
         self::assertSame((int) $previous, $bag->getLastUsed());
-        self::assertSame([extension_loaded('symfony_rust')], $clock->frames);
+        self::assertSame([false], $clock->frames);
     }
 
     public static function provideCreated(): array
@@ -56,7 +56,7 @@ final class MetadataBagBoundaryTest extends TestCase
         $bag->initialize($data);
         self::assertSame($fresh ? ['c' => 200, 'u' => 200, 'l' => 60] : ['c' => $created, 'u' => 100, 'l' => 42], $data);
         self::assertSame($fresh ? 200 : 100, $bag->getLastUsed());
-        self::assertSame([extension_loaded('symfony_rust')], $clock->frames);
+        self::assertSame([false], $clock->frames);
     }
 
     public function testInitializationPublishesTheReferenceAndLastUsedBeforeReadingTheClock()
@@ -116,7 +116,7 @@ final class MetadataBagBoundaryTest extends TestCase
             $bag->stampNew($lifetime);
             self::assertSame(['c' => 200, 'u' => 200, 'l' => $expected, 'extra' => true], $data);
             self::assertSame(200, $bag->getLastUsed());
-            self::assertSame([extension_loaded('symfony_rust')], $clock->frames);
+            self::assertSame([false], $clock->frames);
         } finally {
             ini_set('session.cookie_lifetime', $old);
         }

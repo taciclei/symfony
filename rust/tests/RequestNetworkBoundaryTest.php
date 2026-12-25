@@ -37,7 +37,7 @@ final class RequestNetworkBoundaryTest extends TestCase
             }
         };
         self::assertSame($expected, $request->isSecure());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_secure', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_secure', $request->frames, true));
     }
 
     public static function provideSecureValues(): array
@@ -123,7 +123,7 @@ final class RequestNetworkBoundaryTest extends TestCase
         Request::setTrustedProxies([], Request::HEADER_X_FORWARDED_HOST);
         self::assertSame(8443, $request->getPort());
         self::assertSame(2, $request->calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_port', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_port', $request->frames, true));
     }
 
     #[DataProvider('providePorts')]
@@ -180,7 +180,7 @@ final class RequestNetworkBoundaryTest extends TestCase
         (new ReflectionProperty(Request::class, 'server'))->setRawValue($request, $server);
         self::assertSame('example.com', $request->getHost());
         self::assertSame([['SERVER_NAME'], ['SERVER_ADDR', '']], $calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_host', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_host', $request->frames, true));
     }
 
     #[DataProvider('provideInvalidHosts')]
@@ -193,7 +193,7 @@ final class RequestNetworkBoundaryTest extends TestCase
             self::fail('Invalid host must fail.');
         } catch (SuspiciousOperationException $error) {
             self::assertSame($message, $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_host', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_request_host', array_column($error->getTrace(), 'function'), true));
         }
         self::assertSame('', $request->getHost());
         $request->headers->set('Host', 'good.test');
@@ -235,7 +235,7 @@ final class RequestNetworkBoundaryTest extends TestCase
         };
         self::assertSame('example.test', $request->getHttpHost());
         self::assertSame([['scheme', 0], ['port', 0], ['host', 0]], $request->calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_http_host', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_http_host', $request->frames, true));
     }
 
     public function testProtocolVersionKeepsViaGrammarAndNativeSelection()
@@ -251,7 +251,7 @@ final class RequestNetworkBoundaryTest extends TestCase
             }
         };
         self::assertSame('HTTP/2.0', $request->getProtocolVersion());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_protocol', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_protocol', $request->frames, true));
         $request->headers->set('Via', '2.0x');
         self::assertSame('HTTP/1.1', $request->getProtocolVersion());
     }

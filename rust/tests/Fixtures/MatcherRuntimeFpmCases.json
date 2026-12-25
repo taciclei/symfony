@@ -28,14 +28,7 @@
         "query",
         "ip"
       ],
-      "routes": [
-        "chain",
-        "headers",
-        "ips",
-        "member",
-        "port",
-        "query"
-      ],
+      "routes": [],
       "released": true,
       "status": 200
     }
@@ -69,14 +62,7 @@
         "query",
         "ip"
       ],
-      "routes": [
-        "chain",
-        "headers",
-        "ips",
-        "member",
-        "port",
-        "query"
-      ],
+      "routes": [],
       "released": true,
       "status": 200
     }
@@ -98,10 +84,7 @@
       "events": [
         "method"
       ],
-      "routes": [
-        "chain",
-        "member"
-      ],
+      "routes": [],
       "released": true,
       "status": 403
     }
@@ -125,10 +108,7 @@
         "method",
         "scheme"
       ],
-      "routes": [
-        "chain",
-        "member"
-      ],
+      "routes": [],
       "released": true,
       "status": 403
     }
@@ -154,11 +134,7 @@
         "scheme",
         "port"
       ],
-      "routes": [
-        "chain",
-        "member",
-        "port"
-      ],
+      "routes": [],
       "released": true,
       "status": 403
     }
@@ -188,12 +164,7 @@
         "scheme",
         "header"
       ],
-      "routes": [
-        "chain",
-        "headers",
-        "member",
-        "port"
-      ],
+      "routes": [],
       "released": true,
       "status": 403
     }
@@ -225,13 +196,7 @@
         "header",
         "query"
       ],
-      "routes": [
-        "chain",
-        "headers",
-        "member",
-        "port",
-        "query"
-      ],
+      "routes": [],
       "released": true,
       "status": 403
     }
@@ -267,14 +232,7 @@
         "ip",
         "header"
       ],
-      "routes": [
-        "chain",
-        "headers",
-        "ips",
-        "member",
-        "port",
-        "query"
-      ],
+      "routes": [],
       "released": true,
       "status": 200
     }
@@ -312,13 +270,7 @@
         "header",
         "query"
       ],
-      "routes": [
-        "chain",
-        "headers",
-        "member",
-        "port",
-        "query"
-      ],
+      "routes": [],
       "released": true,
       "status": 500
     }
@@ -352,14 +304,7 @@
         "query",
         "ip"
       ],
-      "routes": [
-        "chain",
-        "headers",
-        "ips",
-        "member",
-        "port",
-        "query"
-      ],
+      "routes": [],
       "released": true,
       "status": 200
     }

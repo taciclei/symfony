@@ -38,9 +38,7 @@
         ]
       }
     },
-    "routes": [
-      "query"
-    ]
+    "routes": []
   },
   "query-hook-reference": {
     "expected": {
@@ -94,9 +92,7 @@
         ]
       }
     },
-    "routes": [
-      "query"
-    ]
+    "routes": []
   },
   "query-hook-error": {
     "expected": {
@@ -138,9 +134,7 @@
       "warnings": [],
       "observations": []
     },
-    "routes": [
-      "query"
-    ]
+    "routes": []
   },
   "query-hook-object": {
     "expected": {
@@ -187,9 +181,7 @@
         ]
       }
     },
-    "routes": [
-      "query"
-    ]
+    "routes": []
   },
   "query-late": {
     "expected": {
@@ -220,9 +212,7 @@
         ]
       }
     },
-    "routes": [
-      "query"
-    ]
+    "routes": []
   },
   "query-value-object": {
     "expected": {
@@ -252,9 +242,7 @@
         ]
       }
     },
-    "routes": [
-      "query"
-    ]
+    "routes": []
   },
   "query-value-array": {
     "expected": {
@@ -283,9 +271,7 @@
         ]
       }
     },
-    "routes": [
-      "query"
-    ]
+    "routes": []
   },
   "query-ref-orphan": {
     "expected": {
@@ -309,9 +295,7 @@
         ]
       }
     },
-    "routes": [
-      "query"
-    ]
+    "routes": []
   },
   "member-reference": {
     "expected": {
@@ -344,9 +328,7 @@
         }
       }
     },
-    "routes": [
-      "member"
-    ]
+    "routes": []
   },
   "member-invalid": {
     "expected": {
@@ -383,9 +365,7 @@
       "warnings": [],
       "observations": []
     },
-    "routes": [
-      "member"
-    ]
+    "routes": []
   },
   "scheme-reference": {
     "expected": {
@@ -418,9 +398,7 @@
         }
       }
     },
-    "routes": [
-      "member"
-    ]
+    "routes": []
   },
   "ips-reference": {
     "expected": {
@@ -453,9 +431,7 @@
         }
       }
     },
-    "routes": [
-      "ips"
-    ]
+    "routes": []
   },
   "chain-invalid": {
     "expected": {
@@ -480,9 +456,7 @@
       "warnings": [],
       "observations": []
     },
-    "routes": [
-      "chain"
-    ]
+    "routes": []
   },
   "chain-object": {
     "expected": {
@@ -507,9 +481,7 @@
       "warnings": [],
       "observations": []
     },
-    "routes": [
-      "chain"
-    ]
+    "routes": []
   },
   "chain-warning": {
     "expected": {
@@ -534,9 +506,7 @@
       "warnings": [],
       "observations": []
     },
-    "routes": [
-      "chain"
-    ]
+    "routes": []
   },
   "chain-result-destruction": {
     "expected": {
@@ -565,9 +535,7 @@
       "warnings": [],
       "observations": []
     },
-    "routes": [
-      "chain"
-    ]
+    "routes": []
   },
   "chain-result-error": {
     "expected": {
@@ -604,9 +572,7 @@
       "warnings": [],
       "observations": []
     },
-    "routes": [
-      "chain"
-    ]
+    "routes": []
   },
   "chain-next-error": {
     "expected": {
@@ -643,8 +609,6 @@
       "warnings": [],
       "observations": []
     },
-    "routes": [
-      "chain"
-    ]
+    "routes": []
   }
 }

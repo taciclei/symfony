@@ -82,7 +82,7 @@ final class RequestMatcherListBoundaryTest extends TestCase
         $weak = WeakReference::create($value);
         $matcher = new $class([$value, &$next]);
         unset($value);
-        self::assertSame([extension_loaded('symfony_rust')], $routes);
+        self::assertSame([extension_loaded('symfony_rust') && 'methods' !== $field], $routes);
         self::assertSame($expected, (new ReflectionProperty($class, $field))->getValue($matcher));
         self::assertNull($weak->get());
     }

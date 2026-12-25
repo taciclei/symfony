@@ -45,7 +45,7 @@ final class HeaderQueryBoundaryTest extends TestCase
             self::fail('The separator must fail.');
         } catch (ValueError $error) {
             self::assertSame('explode(): Argument #1 ($separator) must not be empty', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_header_utils_query', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_header_utils_query', array_column($error->getTrace(), 'function'), true));
         }
     }
 
@@ -67,6 +67,6 @@ final class HeaderQueryBoundaryTest extends TestCase
             error_reporting($reporting);
             ini_set('display_errors', $display);
         }
-        self::assertSame([[\E_WARNING, false, extension_loaded('symfony_rust')]], $seen);
+        self::assertSame([[\E_WARNING, false, false]], $seen);
     }
 }

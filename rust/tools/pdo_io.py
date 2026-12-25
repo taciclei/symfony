@@ -398,33 +398,11 @@ def cli(root, php, extension):
                        'expired': False,
                        'released': True,
                        'escaped': None}}
-    observations = {'read-equal': ['read'],
- 'read-expired': ['read'],
- 'read-integer': ['read'],
- 'read-null': ['read'],
- 'read-stream': ['read'],
- 'read-stream-alias': ['read'],
- 'read-closed': ['read'],
- 'read-mixed-clock': ['read'],
- 'read-text-row': ['read'],
- 'read-changing-row': ['read'],
- 'read-collision': ['read', 'retry'],
- 'read-missing': ['read', 'retry'],
- 'read-failure': ['read'],
- 'read-strict-hook': ['read'],
- 'write-hook': ['retry', 'ttl', 'write'],
- 'write-prefix-error': ['retry', 'ttl', 'write'],
- 'write-float-code': ['retry', 'ttl', 'write'],
- 'write-array-code': ['ttl', 'write'],
- 'write-text-code': ['retry', 'ttl', 'write'],
- 'write-ttl-error': ['ttl'],
- 'write-ttl-object': ['retry', 'ttl', 'write'],
- 'write-late-prefix': ['read', 'retry', 'ttl', 'write']}
     for native in (False, True):
         for mode, state in cases.items():
             command = [php, '-n'] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/pdo-io-cli.php'), mode], capture_output=True, text=True, check=True)
-            expected = dict(state, native=native, observed=observations[mode] if native else [], sensitive=True)
+            expected = dict(state, native=native, observed=[], sensitive=True)
             actual = json.loads(result.stdout)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'PDO IO CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
@@ -468,7 +446,7 @@ def run(send, root, native, authoritative, worker, directory):
             data = mode.encode() + b'\0\xff'
             expired = False
             written = True
-        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=observed if native else [], events=events,
+        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=[], events=events,
                         error=error, initial=initial, written=written, row=[data.hex(), expired], active=False,
                         activeAtError=None if error is None else mode == 'ttl-error', expired=session_expired, released=True)
         if status != 200 or errors or actual != expected or any(h.lower().startswith(b'set-cookie:') for h in headers):

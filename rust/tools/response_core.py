@@ -12,7 +12,7 @@ def run(send, root, native, authoritative, worker):
         status, result, errors = send(parameters, b'')
         expected = {
             'pid': worker, 'native': native, 'authoritative': authoritative,
-            'paths': {operation: native for operation in ('initialize', 'status', 'matches', 'prepare', 'ie', 'render', 'safe')},
+            'paths': {operation: native and operation == 'initialize' for operation in ('initialize', 'status', 'matches', 'prepare', 'ie', 'render', 'safe')},
             'initial_mime': 'text/html', 'mime': '' if code == 204 else 'text/html',
             'invalid': ['The HTTP status code "99" is not valid.', 99, 'OK'],
             'status': code, 'version': '1.0' if index == 7 else '1.1', 'content': '' if index in (1, 2) else 'body',

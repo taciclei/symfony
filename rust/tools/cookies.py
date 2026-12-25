@@ -32,7 +32,7 @@ def cli(root, php, extension):
                     date = datetime.datetime.fromtimestamp(now - 31536001, datetime.timezone.utc).strftime('%a, %d %b %Y %H:%M:%S GMT')
                     result, calls = 'x=deleted; expires=' + date + '; Max-Age=0; path=/; httponly; samesite=lax', [['time', now]]
                 else: result, calls = 'x=0; path=/; httponly; samesite=lax', [['expire', 0]]
-            expected = {'native': native, 'paths': {name: native and name == operation for name in ('parse', 'expires', 'age', 'cleared', 'render')}, 'result': result, 'error': error, 'expire': expire, 'calls': calls}
+            expected = {'native': native, 'paths': {name: False for name in ('parse', 'expires', 'age', 'cleared', 'render')}, 'result': result, 'error': error, 'expire': expire, 'calls': calls}
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             process = subprocess.run(command + [str(root / 'rust/integration/cookie-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             if process.stderr or json.dumps(json.loads(process.stdout), sort_keys=True) != json.dumps(expected, sort_keys=True):
@@ -62,7 +62,7 @@ def run(send, root, native, authoritative, worker, directory):
         }, b'')
         if not file.exists(): raise RuntimeError(f'Cookie FPM {mode} did not finish: status={status}, errors={errors!r}, body={body!r}')
         actual = json.loads(file.read_text())
-        expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'observed': native, 'error': 'The cookie name "__Host-x" uses the "__Host-" prefix, which requires the cookie path to be "/".' if mode == 'invalid' else None}
+        expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'observed': False, 'error': 'The cookie name "__Host-x" uses the "__Host-" prefix, which requires the cookie path to be "/".' if mode == 'invalid' else None}
         expected_headers = ['Date: Sat, 01 Jan 2000 00:00:00 GMT', 'Cache-Control: max-age=0, private', 'Content-Type: text/plain; charset=utf-8'] + ['Set-Cookie: ' + value for value in cookies]
         actual_headers = [header.decode() for header in headers if not header.lower().startswith(b'x-powered-by:')]
         expected_body = b'' if mode == 'head' else b'cookies'

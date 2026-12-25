@@ -109,8 +109,8 @@ final class RequestProxyBoundaryTest extends TestCase
         (new ReflectionProperty(Request::class, 'server'))->setRawValue($request, $server);
         self::assertTrue($request->isFromTrustedProxy());
         self::assertSame([['REMOTE_ADDR'], [Request::SUB_REQUEST_TRUSTED_HEADER_SET]], $server->calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_from_proxy', $server->frames, true));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_subrequest_mask', $server->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_from_proxy', $server->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_subrequest_mask', $server->frames, true));
     }
 
     public function testClientAddressSnapshotPrecedesVirtualTrustCheck()
@@ -127,7 +127,7 @@ final class RequestProxyBoundaryTest extends TestCase
             }
         };
         self::assertSame(['192.0.2.1'], $request->getClientIps());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_client_ips', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_client_ips', $request->frames, true));
     }
 
     public function testConflictingHeadersThrowOnceThenCacheSafeFallback()
@@ -140,7 +140,7 @@ final class RequestProxyBoundaryTest extends TestCase
         } catch (ConflictingHeadersException $error) {
             self::assertSame('The request has both a trusted "FORWARDED" header and a trusted "X_FORWARDED_FOR" header, conflicting with each other. You should either configure your proxy to remove one of them, or configure your project to distrust the offending one.', $error->getMessage());
             self::assertNull($error->getPrevious());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_trusted_values', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_request_trusted_values', array_column($error->getTrace(), 'function'), true));
         }
         self::assertSame(['0.0.0.0', '192.0.2.1'], $request->getClientIps());
         self::assertSame(['0.0.0.0', '192.0.2.1'], $request->getClientIps());
@@ -172,7 +172,7 @@ final class RequestProxyBoundaryTest extends TestCase
         (new ReflectionProperty(Request::class, 'headers'))->setRawValue($request, $headers);
         self::assertTrue($request->isSecure());
         self::assertSame([['get', 'X_FORWARDED_PROTO'], ['get', 'FORWARDED'], ['has', 'X_FORWARDED_PROTO'], ['get', 'X_FORWARDED_PROTO']], $headers->calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_trusted_values', $headers->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_trusted_values', $headers->frames, true));
         $headers->calls = [];
         self::assertTrue($request->isSecure());
         self::assertSame([['get', 'X_FORWARDED_PROTO'], ['get', 'FORWARDED']], $headers->calls);
@@ -214,7 +214,7 @@ final class RequestProxyBoundaryTest extends TestCase
             }
         };
         self::assertSame(443, $request->getPort());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_trusted_values', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_trusted_values', $request->frames, true));
     }
 
     public function testSubrequestMaskOverridesGlobalPolicy()

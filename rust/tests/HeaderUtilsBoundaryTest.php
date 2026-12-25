@@ -59,7 +59,7 @@ final class HeaderUtilsBoundaryTest extends TestCase
             }
         };
         self::assertSame(["a\0\xff" => true, '0' => 'last'], HeaderUtils::combine([$part, ['0', 'first'], ['0', 'last']]));
-        self::assertSame([['get', 0, extension_loaded('symfony_rust')], ['string'], ['exists', 1], ['get', 1, extension_loaded('symfony_rust')]], $calls);
+        self::assertSame([['get', 0, false], ['string'], ['exists', 1], ['get', 1, false]], $calls);
     }
 
     public function testCombineReleasesFreshValuesAfterALaterConversionFails()
@@ -128,7 +128,7 @@ final class HeaderUtilsBoundaryTest extends TestCase
         $input = ['a' => $first, 'b' => &$later, 2 => true, "x\0\xff" => false, 'zero' => 0];
         self::assertSame("a=first|| b=\"new value\"|| 2|| x\0\xff=\"\"|| zero=0", HeaderUtils::toString($input, '||'));
         self::assertSame('new value', $later);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_header_utils_render', $frames, true));
+        self::assertFalse(in_array('symfony_rust_header_utils_render', $frames, true));
     }
 
     public function testRenderingDropsThePreviousItemBeforeConvertingTheNext()
@@ -209,7 +209,7 @@ final class HeaderUtilsBoundaryTest extends TestCase
         } finally {
             restore_error_handler();
         }
-        self::assertSame([[\E_WARNING, 'Uninitialized string offset 0', extension_loaded('symfony_rust')]], $warnings);
+        self::assertSame([[\E_WARNING, 'Uninitialized string offset 0', false]], $warnings);
     }
 
     public function testEmptySeparatorFailsBeforeMatching()
@@ -219,7 +219,7 @@ final class HeaderUtilsBoundaryTest extends TestCase
             self::fail('A separator is required.');
         } catch (InvalidArgumentException $error) {
             self::assertSame('At least one separator must be specified.', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_header_utils_split', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_header_utils_split', array_column($error->getTrace(), 'function'), true));
         }
     }
 
@@ -259,7 +259,7 @@ final class HeaderUtilsBoundaryTest extends TestCase
             self::fail('Disposition must fail.');
         } catch (InvalidArgumentException $error) {
             self::assertSame($message, $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_header_utils_disposition', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_header_utils_disposition', array_column($error->getTrace(), 'function'), true));
         }
     }
 

@@ -165,8 +165,21 @@ pub fn symfony_rust_request_payload(payload: bool, calls: &ZendHashTable) -> Php
     }
 }
 
+// PHP decodes the bodies that the direct reader leaves to it. It must keep the
+// functions that an earlier native call of the same method resolved.
+#[php_function]
+pub fn symfony_rust_body_bound(payload: bool, diagnostic: bool) -> bool {
+    let site = if diagnostic {
+        type_site(payload)
+    } else {
+        json_site(payload)
+    };
+    resolve(site, payload)
+}
+
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
+        .function(wrap_function!(symfony_rust_body_bound))
         .function(wrap_function!(symfony_rust_request_globals))
         .function(wrap_function!(symfony_rust_request_content))
         .function(wrap_function!(symfony_rust_request_payload))

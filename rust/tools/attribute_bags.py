@@ -28,7 +28,7 @@ def cli(root, php, extension):
     }
     for native in (False, True):
         for mode, state in cases.items():
-            expected = dict(state, native=native, observed=native and mode not in ('payload-scalar', 'report-null-missing'))
+            expected = dict(state, native=native, observed=False)
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/attribute-bag-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             actual = json.loads(result.stdout)
@@ -66,7 +66,7 @@ def run(send, root, native, authoritative, worker, directory):
         if identifier is not None and (identifier != current) != (mode in ('clear', 'recovery')):
             raise RuntimeError(f'AttributeBag FPM {mode} changed session identifier rotation: {actual!r}')
         identifier = current
-        expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'observed': native, 'id': identifier, 'initial': initial, 'result': result, 'stored': stored, 'notices': [notice] if mode == 'debug' else [], 'error': 'Encode failed.' if mode == 'failure' else None, 'closed': True}
+        expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'observed': False, 'id': identifier, 'initial': initial, 'result': result, 'stored': stored, 'notices': [notice] if mode == 'debug' else [], 'error': 'Encode failed.' if mode == 'failure' else None, 'closed': True}
         if status != 200 or errors or actual != expected:
             raise RuntimeError(f'AttributeBag FPM {mode}: {status}, {errors!r}, {actual!r}; expected={expected!r}')
     print(f"FPM {'rust' if native else 'php'} AttributeBag: {len(cases)} requests; real session persistence, isolated/shared values, implicit-change reports, partial replacement, remove/clear and recovery passed", flush=True)

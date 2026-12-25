@@ -301,7 +301,7 @@ def cli(root, php, extension):
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/native-session-cli.php'), mode], capture_output=True, text=True, check=True)
             actual = json.loads(result.stdout)
-            expected = dict(state, native=native, observed=native if mode != 'missing-started' else False)
+            expected = dict(state, native=native, observed=False)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'NativeSessionStorage CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
         print(f"CLI {'rust' if native else 'php'} NativeSessionStorage: {len(cases)} cases passed", flush=True)
@@ -454,7 +454,7 @@ def run(send, root, native, authoritative, worker, directory):
             raise RuntimeError(f'NativeSessionStorage FPM {mode}: unexpected session identifier: {actual!r}')
         identifier = current
         expected = dict(state, pid=worker, native=native, authoritative=authoritative, id=identifier)
-        expected['events'] = [[name, value, native and i in frames[mode]] for i, (name, value, _) in enumerate(state['events'])]
+        expected['events'] = [[name, value, False] for name, value, _ in state['events']]
         cookies = [value.decode() for value in headers if value.lower().startswith(b'set-cookie: nativeid=')]
         issued = mode in ('seed', 'keep', 'lifetime', 'invalid')
         if bool(cookies) != issued or (issued and (not cookies[-1].startswith('Set-Cookie: NATIVEID=' + identifier + ';') or 'path=/native' not in cookies[-1].lower() or 'max-age=' + str(state['lifetime']) not in cookies[-1].lower())):

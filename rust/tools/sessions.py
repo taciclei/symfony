@@ -135,7 +135,7 @@ def cli(root, php, extension):
                        'released': True}}
     for native in (False, True):
         for mode, state in cases.items():
-            expected = dict(state, native=native, observed=native)
+            expected = dict(state, native=native, observed=False)
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/session-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             actual = json.loads(result.stdout)
@@ -156,8 +156,7 @@ def run(send, root, native, authoritative, worker, directory):
               'result': True,
               'active': {'value': 1},
               'error': None,
-              'closed': True,
-              'direct': [3]},
+              'closed': True},
      'read': {'changed': False,
               'initial': {'value': 1},
               'before': True,
@@ -166,8 +165,7 @@ def run(send, root, native, authoritative, worker, directory):
               'result': [1, False, True, 1, {'value': 1}],
               'active': {'value': 1},
               'error': None,
-              'closed': True,
-              'direct': [4, 5]},
+              'closed': True},
      'suspended': {'changed': False,
                    'initial': {'value': 1},
                    'before': True,
@@ -176,8 +174,7 @@ def run(send, root, native, authoritative, worker, directory):
                    'result': [False, -1, True, 0],
                    'active': {'value': 1},
                    'error': None,
-                   'closed': True,
-                   'direct': [0]},
+                   'closed': True},
      'nested': {'changed': False,
                 'initial': {'value': 1},
                 'before': True,
@@ -186,8 +183,7 @@ def run(send, root, native, authoritative, worker, directory):
                 'result': False,
                 'active': {'value': 1},
                 'error': None,
-                'closed': True,
-                'direct': [3, 4]},
+                'closed': True},
      'throw': {'changed': False,
                'initial': {'value': 1},
                'before': True,
@@ -196,8 +192,7 @@ def run(send, root, native, authoritative, worker, directory):
                'result': False,
                'active': {'value': 1, 'after': True},
                'error': 'Session report failed.',
-               'closed': True,
-               'direct': [3, 5]},
+               'closed': True},
      'invalidate': {'changed': True,
                     'initial': {'value': 1, 'after': True},
                     'before': True,
@@ -206,8 +201,7 @@ def run(send, root, native, authoritative, worker, directory):
                     'result': [True, True],
                     'active': {'value': 2},
                     'error': None,
-                    'closed': True,
-                    'direct': [7]},
+                    'closed': True},
      'clear': {'changed': False,
                'initial': {'value': 2},
                'before': True,
@@ -216,8 +210,7 @@ def run(send, root, native, authoritative, worker, directory):
                'result': True,
                'active': {'keep': True},
                'error': None,
-               'closed': True,
-               'direct': [5]},
+               'closed': True},
      'recovery': {'changed': False,
                   'initial': {'keep': True},
                   'before': True,
@@ -226,8 +219,7 @@ def run(send, root, native, authoritative, worker, directory):
                   'result': [{'keep': True}, [], False],
                   'active': {'keep': True},
                   'error': None,
-                  'closed': True,
-                  'direct': [5]}}
+                  'closed': True}}
     for mode, state in cases.items():
         status, actual, errors = send({
             'SCRIPT_FILENAME': root / 'rust/integration/session-fpm.php', 'SCRIPT_NAME': '/session-fpm.php',
@@ -241,8 +233,7 @@ def run(send, root, native, authoritative, worker, directory):
             raise RuntimeError(f'Session FPM {mode} has an unexpected session identifier: {actual!r}')
         identifier = current
         expected = dict(state, pid=worker, native=native, authoritative=authoritative, id=identifier)
-        direct = expected.pop('direct')
-        expected['reports'] = [[value, 0, native and value in direct] for value in state['reports']]
+        expected['reports'] = [[value, 0, False] for value in state['reports']]
         if status != 200 or errors or actual != expected:
             raise RuntimeError(f'Session FPM {mode}: {status}, {errors!r}, {actual!r}; expected={expected!r}')
     print(f"FPM {'rust' if native else 'php'} Session: {len(cases)} requests; lazy start, usage references, nested/throwing reports, invalidation, persistence and recovery passed", flush=True)

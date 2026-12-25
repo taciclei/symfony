@@ -418,6 +418,6 @@ final class RequestMatcherRuntimeBoundaryTest extends TestCase
 
     private function native(string $name): void
     {
-        self::assertSame(extension_loaded('symfony_rust'), isset($GLOBALS['matcher_runtime_routes'][$name]));
+        self::assertFalse(isset($GLOBALS['matcher_runtime_routes'][$name]));
     }
 }

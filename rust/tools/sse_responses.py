@@ -23,7 +23,7 @@ def cli(root, php, extension):
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             process = subprocess.run(command + [str(root / 'rust/integration/sse-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             sent = mode not in ('send-error', 'noniterable', 'invalid-event', 'current-error')
-            expected = {'native': native, 'paths': {'events': native, 'send': native and sent, 'head': native and sent, 'data': native and sent}, 'steps': steps, 'error': error, 'output': base64.b64encode(output).decode()}
+            expected = {'native': native, 'paths': {'events': False, 'send': False, 'head': False, 'data': False}, 'steps': steps, 'error': error, 'output': base64.b64encode(output).decode()}
             if process.stderr or json.dumps(json.loads(process.stdout), sort_keys=True) != json.dumps(expected, sort_keys=True):
                 raise RuntimeError(f'SSE CLI {mode}: output={process.stdout!r}, errors={process.stderr!r}, expected={expected!r}')
         print(f"CLI {'rust' if native else 'php'} SSE: {len(cases)} cases; connection abort, no iterator advance, partial failure, namespace hooks and console flush suppression passed", flush=True)
@@ -58,7 +58,7 @@ def run(send, root, native, authoritative, worker, directory):
         pieces = 0 if suppressed else 9 if mode == 'retry' else 6 if mode == 'events' else 4 if mode == 'data' else 3
         expected = {
             'pid': worker, 'native': native, 'authoritative': authoritative,
-            'paths': {name: native and (name == 'callback' or not suppressed and not (name == 'head' and mode == 'recovery')) for name in ('callback', 'events', 'send', 'head', 'data')},
+            'paths': {name: False for name in ('callback', 'events', 'send', 'head', 'data')},
             'steps': [] if suppressed else ['recovery', 'done'] if mode == 'recovery' else ['first', 'ack', 'second'] + ([] if mode in ('error', 'invalid') else ['third', 'done'] if mode == 'retry' else ['done']),
             'operations': ['close', 'flush'] * pieces, 'ack': not suppressed and mode != 'recovery',
             'error': ['RuntimeException', 'Event production failed.'] if mode == 'error' else ['TypeError', 'type'] if mode == 'invalid' else None,

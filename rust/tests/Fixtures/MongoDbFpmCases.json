@@ -49,13 +49,7 @@
       "cookies": []
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read",
-        "timestamp",
-        "ttl"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -153,13 +147,7 @@
       "cookies": []
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read",
-        "timestamp",
-        "ttl"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -245,11 +233,7 @@
       ]
     },
     "rust": {
-      "routes": [
-        "document",
-        "read",
-        "timestamp"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -331,13 +315,7 @@
       "cookies": []
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read",
-        "timestamp",
-        "ttl"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -431,13 +409,7 @@
       "cookies": []
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read",
-        "timestamp",
-        "ttl"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -526,11 +498,7 @@
       ]
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -601,11 +569,7 @@
       "cookies": []
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -685,13 +649,7 @@
       "cookies": []
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read",
-        "timestamp",
-        "ttl"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -780,11 +738,7 @@
       "cookies": []
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -858,12 +812,7 @@
       "cookies": []
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read",
-        "ttl"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -933,11 +882,7 @@
       ]
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -1007,10 +952,7 @@
       "cookies": []
     },
     "rust": {
-      "routes": [
-        "document",
-        "read"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -1092,12 +1034,7 @@
       "cookies": []
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read",
-        "ttl"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -1213,12 +1150,7 @@
       ]
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read",
-        "ttl"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -1351,13 +1283,7 @@
       ]
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read",
-        "timestamp",
-        "ttl"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -1476,11 +1402,7 @@
       ]
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",
@@ -1602,12 +1524,7 @@
       ]
     },
     "rust": {
-      "routes": [
-        "document",
-        "execute",
-        "read",
-        "ttl"
-      ],
+      "routes": [],
       "commands": [
         [
           "find",

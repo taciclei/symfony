@@ -75,7 +75,7 @@ final class MongoDbPolicyBoundaryTest extends TestCase
         };
         $handler->__construct($client, ['database' => 'db', 'collection' => 'sessions', 'ttl' => '19']);
         self::assertSame(19, $this->property($handler, 'ttl'));
-        self::assertSame(extension_loaded('symfony_rust'), $client->observed);
+        self::assertFalse($client->observed);
     }
 
     public function testNumericOptionsAndEscapedReferencesSurviveMerging()
@@ -126,7 +126,7 @@ final class MongoDbPolicyBoundaryTest extends TestCase
         $handler = new MongoDbSessionHandler(new Manager('mongodb://127.0.0.1:1'), ['database' => 'db', 'collection' => 'sessions']);
         self::assertSame($expected, (string) (new ReflectionMethod(MongoDbSessionHandler::class, 'getUTCDateTime'))->invoke($handler, $seconds));
         self::assertSame([['clock', []]], $GLOBALS['memcached_policy']['events']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['memcached_policy']['observed']);
+        self::assertFalse($GLOBALS['memcached_policy']['observed']);
     }
 
     public function testFloatingClockIsRejectedByTheBsonConstructor()
@@ -171,7 +171,7 @@ final class MongoDbPolicyBoundaryTest extends TestCase
         };
         self::assertFalse($handler->updateTimestamp("id\0\xff", ''));
         self::assertSame(["id\0\xff"], $handler->calls);
-        self::assertSame(extension_loaded('symfony_rust'), $handler->observed);
+        self::assertFalse($handler->observed);
     }
 
     public static function provideTtlValues(): array
@@ -207,7 +207,7 @@ final class MongoDbPolicyBoundaryTest extends TestCase
                 self::assertSame($error, $actual);
             }
             self::assertSame(['ttl', 'clock'], $events);
-            self::assertSame(extension_loaded('symfony_rust'), $native);
+            self::assertFalse($native);
         }
     }
 

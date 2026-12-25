@@ -65,8 +65,8 @@ final class SessionUtilsBoundaryTest extends TestCase
             }
         }
         self::assertSame($calls, $state['calls']);
-        self::assertSame(extension_loaded('symfony_rust'), $state['native']);
-        self::assertSame(extension_loaded('symfony_rust'), $state['masked']);
+        self::assertFalse($state['native']);
+        self::assertFalse($state['masked']);
         self::assertTrue($state['public_masked']);
     }
 
@@ -128,7 +128,7 @@ final class SessionUtilsBoundaryTest extends TestCase
                 self::assertSame('remove failed', $error->getMessage());
                 self::assertStringNotContainsString('private-token', $error->getTraceAsString());
                 $frames = array_values(array_filter($error->getTrace(), static fn ($frame) => 'symfony_rust_session_cookie' === $frame['function']));
-                self::assertSame(extension_loaded('symfony_rust') ? 1 : 0, count($frames));
+                self::assertSame(0, count($frames));
                 self::assertTrue(!$frames || $frames[0]['args'][0] instanceof SensitiveParameterValue);
             }
             self::assertSame([['list', []], ['remove', ['Set-Cookie']]], $state['calls']);

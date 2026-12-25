@@ -216,26 +216,11 @@ def cli(root, php, extension):
                           'active': False,
                           'released': False,
                           'alias': False}}
-    observations = {'create-bytes': ['create'],
- 'create-read-order': ['create', 'index'],
- 'create-field-error': ['create'],
- 'create-index-error': ['create', 'index'],
- 'create-driver-reread': ['create'],
- 'create-client-replacement': ['create', 'index'],
- 'create-temporary-connection': ['create'],
- 'create-index-failure-args': ['create'],
- 'configure-schema-alias': ['configure'],
- 'configure-late-method': ['configure'],
- 'configure-callback-throw': ['configure'],
- 'configure-edit-order': ['configure'],
- 'build-invalid-name': ['build'],
- 'legacy-reentry': ['legacy'],
- 'legacy-partial-throw': ['legacy']}
     for native in (False, True):
         for mode, state in cases.items():
             command = [php, '-n'] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/pdo-schema-cli.php'), mode], capture_output=True, text=True, check=True)
-            expected = dict(state, native=native, observed=observations[mode] if native else [], sensitive=True)
+            expected = dict(state, native=native, observed=[], sensitive=True)
             actual = json.loads(result.stdout)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'PDO schema CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
@@ -271,7 +256,7 @@ def run(send, root, native, authoritative, worker, directory):
             error = 'SQLSTATE[HY000]: General error: 1 index schema_partial_expires_idx already exists'
             indexes = ['sqlite_autoindex_schema_partial_1']
         rows = {} if mode in ('different', 'index-failure') else {'id': 'payload-' + ('direct' if mode == 'duplicate' else mode)}
-        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=operations if native else [], same=same,
+        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=[], same=same,
                         probe=0 if mode == 'different' else None, error=error, exists=exists, rows=rows, columns=columns, indexes=indexes)
         if status != 200 or errors or actual != expected or any(h.lower().startswith(b'set-cookie:') for h in headers):
             raise RuntimeError(f'PDO schema FPM {mode}: {status}, {errors!r}, {actual!r}; expected={expected!r}')

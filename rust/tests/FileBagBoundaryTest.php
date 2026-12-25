@@ -31,8 +31,8 @@ final class FileBagBoundaryTest extends TestCase
         $bag->set('nested', ['first' => ['second' => $file]]);
         self::assertSame($file, $bag->get('nested')['first']['second']);
         self::assertCount(3, $bag->frames);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_file_set', $bag->frames[0], true));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_file_convert', $bag->frames[1], true));
+        self::assertFalse(in_array('symfony_rust_file_set', $bag->frames[0], true));
+        self::assertFalse(in_array('symfony_rust_file_convert', $bag->frames[1], true));
     }
 
     public function testNormalizationRetainsProtectedRecursionAndDirectoryPaths()
@@ -49,7 +49,7 @@ final class FileBagBoundaryTest extends TestCase
         };
         $bag->set('upload', ['name' => ['child' => 'file.php'], 'full_path' => ['child' => 'directory/file.php'], 'tmp_name' => ['child' => __FILE__], 'type' => ['child' => 'text/plain'], 'size' => ['child' => 0], 'error' => ['child' => 0]]);
         self::assertSame('directory/file.php', $bag->get('upload')['child']->getClientOriginalPath());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_file_fix', $bag->frames[1], true));
+        self::assertFalse(in_array('symfony_rust_file_fix', $bag->frames[1], true));
     }
 
     public function testListFilteringKeepsGapsAndAssociativeEmptyEntries()
@@ -79,7 +79,7 @@ final class FileBagBoundaryTest extends TestCase
         } catch (InvalidArgumentException $error) {
             self::assertSame('An uploaded file must be an array or an instance of UploadedFile.', $error->getMessage());
             self::assertSame(['first' => ['value']], $bag->all());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_file_set', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_file_set', array_column($error->getTrace(), 'function'), true));
         }
     }
 
@@ -112,7 +112,7 @@ final class FileBagBoundaryTest extends TestCase
         };
         $bag = new FileBag(['files' => ['name' => ['child' => ''], 'type' => ['child' => ''], 'tmp_name' => ['child' => ''], 'size' => ['child' => 0], 'error' => $errors]]);
         self::assertSame(['child' => null], $bag->get('files'));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_file_fix', $errors->frames, true));
+        self::assertFalse(in_array('symfony_rust_file_fix', $errors->frames, true));
     }
 
     public function testConversionFailurePreservesPreviouslyStoredFile()

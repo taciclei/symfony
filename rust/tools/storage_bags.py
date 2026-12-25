@@ -335,7 +335,7 @@ def cli(root, php, extension):
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/storage-bags-cli.php'), mode], capture_output=True, text=True, check=True)
             actual = json.loads(result.stdout)
-            expected = dict(state, native=native, observed=native if mode not in ('missing-bags', 'lookup-missing-started', 'lookup-invalid-result') else False)
+            expected = dict(state, native=native, observed=False)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'Session storage bags CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
         print(f"CLI {'rust' if native else 'php'} session storage bags: {len(cases)} cases passed", flush=True)
@@ -365,7 +365,7 @@ def run(send, root, native, authoritative, worker, directory):
         if mode == 'clear':
             events += [['clear', None], ['initialize', None]]
         events += [['write', [] if mode == 'clear' else ['_sf2_attributes', '_sf2_meta']]]
-        expected = dict(pid=worker, native=native, observed=native, authoritative=authoritative, id=identifier,
+        expected = dict(pid=worker, native=native, observed=False, authoritative=authoritative, id=identifier,
                         attached=True, initial=initial, final=final, events=events,
                         warnings=[[2, 'session_write_close(): Failed to write session data with "StorageBagsFpmHandler" handler']] if mode == 'write-failure' else [],
                         memory=[] if mode == 'clear' else (['_sf2_attributes', 'empty', '_sf2_meta'] if mode in ('seed', 'external') else ['_sf2_attributes', '_sf2_meta', 'empty']),

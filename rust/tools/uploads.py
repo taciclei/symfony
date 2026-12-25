@@ -30,7 +30,7 @@ def cli(root, php, extension):
     common = ['-d', 'post_max_size=8M', '-d', 'upload_max_filesize=2M', '-d', 'display_errors=stderr', '-d', 'log_errors=0']
     for native in (False, True):
         for mode, case in cases.items():
-            expected = dict(case['state'], native=native, observed=native)
+            expected = dict(case['state'], native=native, observed=False)
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             process = subprocess.run(command + common + case['options'] + [str(root / 'rust/integration/uploaded-file-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             actual = json.loads(process.stdout)
@@ -74,7 +74,7 @@ def run(send, root, native, authoritative, worker, directory):
         status, headers, body, errors = send(parameters, payload)
         if not output.exists(): raise RuntimeError(f'UploadedFile FPM {mode} did not finish: {status}, {body!r}, {errors!r}')
         actual = json.loads(output.read_text())
-        expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'observed': {key: native and key in observed for key in ('init', 'valid', 'move', 'extension')}, 'error': error}
+        expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'observed': {key: False for key in ('init', 'valid', 'move', 'extension')}, 'error': error}
         actual_headers = [header.decode() for header in headers if not header.lower().startswith(b'x-powered-by:')]
         expected_headers = ['Date: Wed, 21 Oct 2015 07:28:00 GMT', 'Cache-Control: max-age=0, private', 'Content-Type: application/json']
         expected_body = json.dumps(result, separators=(',', ':')).encode()

@@ -45,7 +45,7 @@ final class AcceptHeaderItemBoundaryTest extends TestCase
                 return parent::setAttribute($name, $value);
             }
         };
-        self::assertSame([['convert', extension_loaded('symfony_rust')], ['first', 'one'], ['later', 'new'], ['flag', '1'], ['0', '12']], $calls);
+        self::assertSame([['convert', false], ['first', 'one'], ['later', 'new'], ['flag', '1'], ['0', '12']], $calls);
         self::assertSame(['first' => 'one', 'later' => 'new', 'flag' => '1', 0 => '12'], $item->getAttributes());
     }
 
@@ -57,7 +57,7 @@ final class AcceptHeaderItemBoundaryTest extends TestCase
             self::fail('The value must fail string conversion.');
         } catch (TypeError $error) {
             self::assertStringContainsString('AcceptHeaderItem::setAttribute(): Argument #2 ($value) must be of type string, array given', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_accept_item_init', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_accept_item_init', array_column($error->getTrace(), 'function'), true));
         }
         self::assertSame('new', $item->getValue());
         self::assertSame(0.25, $item->getQuality());
@@ -169,7 +169,7 @@ final class AcceptHeaderItemBoundaryTest extends TestCase
         };
         (new ReflectionProperty(AcceptHeaderItem::class, 'attributes'))->setValue($item, ['name' => $value]);
         self::assertSame('old;q=0.5; name="a b"', (string) $item);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_accept_item_render', $frames, true));
+        self::assertFalse(in_array('symfony_rust_accept_item_render', $frames, true));
     }
 
     public function testFactoryKeepsEmptyInputDuplicatesFlagsAndSelfConstruction()

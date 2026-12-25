@@ -29,7 +29,7 @@ final class ServerBagBoundaryTest extends TestCase
         $bag = new ServerBag(['REDIRECT_HTTP_AUTHORIZATION' => $value]);
         self::assertSame(['AUTHORIZATION' => $value], $bag->getHeaders());
         self::assertCount(3, $value->frames);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_server_headers', $value->frames[0], true));
+        self::assertFalse(in_array('symfony_rust_server_headers', $value->frames[0], true));
     }
 
     public function testHeadersKeepBinaryKeysAndNullContentValues()

@@ -343,8 +343,7 @@ def cli(root, php, extension):
         for mode, state in cases.items():
             command = [php, '-n'] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/redis-handler-cli.php'), mode], capture_output=True, text=True, check=True)
-            observed = native and mode != 'construct-late-functions'
-            expected = dict(state, native=native, observed=observed, sensitive=observed)
+            expected = dict(state, native=native, observed=False, sensitive=False)
             actual = json.loads(result.stdout)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'Redis handler CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
@@ -397,7 +396,7 @@ def run(send, root, native, authoritative, worker, directory):
             ttl = actual.get('ttl')
             if (ttl != -2 if mode in ('clear', 'destroy') else not isinstance(ttl, int) or not 120 < ttl <= 180):
                 raise RuntimeError(f'Redis handler FPM {mode}: TTL was not refreshed or removed: {ttl!r}')
-            expected = dict(pid=worker, native=native, observed=observed, authoritative=authoritative, initial=initial, count=count,
+            expected = dict(pid=worker, native=native, observed=[], authoritative=authoritative, initial=initial, count=count,
                             id=current, closed=True, events=events, rows=rows, ttl=ttl, error='Redis write refused.' if mode == 'failure' else None)
             cookies = [h.decode() for h in headers if h.lower().startswith(b'set-cookie:')]
             wanted = []

@@ -65,7 +65,7 @@ final class PdoStatementBoundaryTest extends TestCase
         self::assertGreaterThanOrEqual($before, $statement->bindings[':time']);
         self::assertLessThanOrEqual($after, $statement->bindings[':time']);
         self::assertSame([['prepare', $sql], ['reference', ':id', PDO::PARAM_STR], ['reference', ':data', PDO::PARAM_LOB], ['value', ':expiry', PDO::PARAM_INT], ['value', ':time', PDO::PARAM_INT]], $GLOBALS['pdo_statement']['events']);
-        $this->native([$operation]);
+        $this->assertOriginalCode();
     }
 
     public static function provideMerges(): array
@@ -86,7 +86,7 @@ final class PdoStatementBoundaryTest extends TestCase
             self::assertNull($statement);
             self::assertSame([], $client->statements);
             self::assertSame(in_array($driver, ['sqlsrv', 'pgsql'], true), in_array(['version'], $GLOBALS['pdo_statement']['events'], true));
-            $this->native(['merge']);
+            $this->assertOriginalCode();
 
             return;
         }
@@ -119,7 +119,7 @@ final class PdoStatementBoundaryTest extends TestCase
             self::assertGreaterThanOrEqual($before, $statement->bindings[$parameter]);
             self::assertLessThanOrEqual($after, $statement->bindings[$parameter]);
         }
-        $this->native(['merge']);
+        $this->assertOriginalCode();
     }
 
     public static function provideDriverChanges(): array
@@ -137,7 +137,7 @@ final class PdoStatementBoundaryTest extends TestCase
         self::assertStringStartsWith('mysql' === $initial ? 'INSERT INTO' : 'MERGE INTO', $statement->query);
         self::assertSame('sqlsrv' === $replacement ? [1, 2, 3, 4, 5, 6, 7, 8] : [':id', ':data', ':expiry', ':time'], array_keys($statement->bindings));
         self::assertSame('sqlsrv' === $replacement, is_resource($statement->bindings['sqlsrv' === $replacement ? 3 : ':data']));
-        $this->native(['merge']);
+        $this->assertOriginalCode();
     }
 
     public static function provideFailures(): array
@@ -160,7 +160,7 @@ final class PdoStatementBoundaryTest extends TestCase
         }
         $statement = $client->statements[0] ?? null;
         self::assertSame('value' === $stage ? [':id' => 'id', ':data' => 'data'] : [], $statement?->bindings ?? []);
-        $this->native([$operation]);
+        $this->assertOriginalCode();
     }
 
     public function testSqliteStatementsRetainBindingsAndPersistBinaryData()
@@ -202,13 +202,9 @@ final class PdoStatementBoundaryTest extends TestCase
         $handler->values[$name] = $value;
     }
 
-    private function native(array $operations): void
+    private function assertOriginalCode(): void
     {
-        $expected = extension_loaded('symfony_rust') ? $operations : [];
-        $actual = array_keys($GLOBALS['pdo_statement']['observed']);
-        sort($expected);
-        sort($actual);
-        self::assertSame($expected, $actual);
+        self::assertSame([], $GLOBALS['pdo_statement']['observed']);
         self::assertTrue($GLOBALS['pdo_statement']['sensitive']);
     }
 }

@@ -50,10 +50,7 @@ class UriSigner
     ) {
         $this->secrets = \is_array($secret) ? array_values($secret) : [$secret];
 
-        $valid = \defined('SYMFONY_RUST_ABI_1')
-            ? symfony_rust_uri_secrets(self::class === $this::class ? $this->secrets : fn () => $this->secrets)
-            : $this->secrets && !\in_array('', $this->secrets, true);
-        if (!$valid) {
+        if (!$this->secrets || \in_array('', $this->secrets, true)) {
             throw new \InvalidArgumentException('A non-empty secret is required.');
         }
 

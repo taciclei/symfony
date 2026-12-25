@@ -34,16 +34,6 @@ class ServerBag extends ParameterBag
                     return $headers;
                 }
             }
-
-            return symfony_rust_server_headers([
-                'all' => fn () => $this->parameters,
-                'isset' => fn ($key) => isset($this->parameters[$key]),
-                'read' => fn ($key) => $this->parameters[$key],
-                'password' => fn () => $this->parameters['PHP_AUTH_PW'] ?? '',
-                'empty_digest' => fn () => empty($this->parameters['PHP_AUTH_DIGEST']),
-                'digest' => fn ($value) => $this->parameters['PHP_AUTH_DIGEST'] = $value,
-                'credentials' => static fn ($user, $password) => $user.':'.$password,
-            ]);
         }
 
         $headers = [];

@@ -42,7 +42,7 @@ final class StorageBagBoundaryTest extends TestCase
         $bag = new StorageBagValue('one', 'data');
         $storage->registerBag($bag);
         self::assertSame(['one' => $bag], $storage->registered());
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_bag_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_bag_boundary']['native']);
         $storage->flags(true, false);
         $GLOBALS['storage_bag_boundary']['calls'] = [];
         try {
@@ -85,7 +85,7 @@ final class StorageBagBoundaryTest extends TestCase
         self::assertSame($started ? $bag : $replacement, $storage->getBag('one'));
         self::assertSame($calls, array_column($GLOBALS['storage_bag_boundary']['calls'], 0));
         if (!$started) {
-            self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_bag_boundary']['native']);
+            self::assertFalse($GLOBALS['storage_bag_boundary']['native']);
         }
     }
 
@@ -157,7 +157,7 @@ final class StorageBagBoundaryTest extends TestCase
         self::assertSame($expected + ['later' => true], $data[$key]);
         self::assertSame([true, false], $storage->state());
         self::assertSame(['merge', 'key:one', 'initialize:one', 'meta_key', 'meta_initialize'], array_column($GLOBALS['storage_bag_boundary']['calls'], 0));
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_bag_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_bag_boundary']['native']);
     }
 
     public function testDefaultLoadingBindsTheSessionGlobal()
@@ -248,7 +248,7 @@ final class StorageBagBoundaryTest extends TestCase
         $GLOBALS['storage_bag_boundary']['hooks']['load'] = static function () { self::assertSame([], $_SESSION); };
         $storage->clear();
         self::assertSame(['clear:first', 'clear:second', 'load'], array_column($GLOBALS['storage_bag_boundary']['calls'], 0));
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_bag_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_bag_boundary']['native']);
     }
 
     public function testClearFailureDoesNotResetTheGlobalOrReload()
@@ -284,7 +284,7 @@ final class StorageBagBoundaryTest extends TestCase
         self::assertSame($restored, $_SESSION);
         self::assertSame([false, true], $storage->state());
         self::assertSame(['handler_set', 'write', 'handler_restore'], array_slice(array_column($GLOBALS['storage_bag_boundary']['calls'], 0), -3));
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_bag_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_bag_boundary']['native']);
     }
 
     public function testSaveFailureRestoresDataAndHandlerWithoutClosingStorage()

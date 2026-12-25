@@ -78,16 +78,6 @@ class ResponseHeaderBag extends HeaderBag
 
         parent::__construct($headers);
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_response_init($this, [
-                'has_cache' => fn () => isset($this->headers['cache-control']),
-                'has_date' => fn () => isset($this->headers['date']),
-                'date' => $this->initDate(...),
-            ]);
-
-            return;
-        }
-
         if (!isset($this->headers['cache-control'])) {
             $this->set('Cache-Control', '');
         }
@@ -107,8 +97,6 @@ class ResponseHeaderBag extends HeaderBag
             if (null !== $headers = preserveCase($this, false)) {
                 return $headers;
             }
-
-            return symfony_rust_response_preserve($this, fn ($name) => $this->headerNames[$name] ?? $name);
         }
 
         $headers = [];
@@ -125,14 +113,6 @@ class ResponseHeaderBag extends HeaderBag
             if (null !== $headers = preserveCase($this, true)) {
                 return $headers;
             }
-
-            return symfony_rust_response_without_cookies($this, [
-                'isset' => fn () => isset($this->headerNames['set-cookie']),
-                'name' => fn () => $this->headerNames['set-cookie'],
-                'remove' => static function (&$headers, $name) {
-                    unset($headers[$name]);
-                },
-            ]);
         }
 
         $headers = $this->allPreserveCase();
@@ -145,20 +125,6 @@ class ResponseHeaderBag extends HeaderBag
 
     public function replace(array $headers = []): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_response_replace($this, $headers, [
-                'names' => fn () => $this->headerNames = [],
-                'cookies' => fn () => $this->cookies = [],
-                'computed' => fn () => $this->computedCacheControl = [],
-                'parent' => parent::replace(...),
-                'has_cache' => fn () => isset($this->headers['cache-control']),
-                'has_date' => fn () => isset($this->headers['date']),
-                'date' => $this->initDate(...),
-            ]);
-
-            return;
-        }
-
         $this->headerNames = [];
         $this->cookies = [];
         $this->computedCacheControl = [];
@@ -180,13 +146,6 @@ class ResponseHeaderBag extends HeaderBag
             if (null !== $values = headerValues($this, $key)) {
                 return $values;
             }
-
-            return symfony_rust_response_all($this, $key, [
-                'parent' => parent::all(...),
-                'append' => static function (&$headers, $value) {
-                    $headers['set-cookie'][] = $value;
-                },
-            ]);
         }
 
         $headers = parent::all();
@@ -207,15 +166,13 @@ class ResponseHeaderBag extends HeaderBag
     public function set(string $key, string|array|null $values, bool $replace = true): void
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            $list = \is_array($values);
-            if ((!$list || $replace) && self::class === $this::class && null !== $field = symfony_rust_response_field($key, true)) {
+            if (self::class === $this::class && null !== $field = symfony_rust_response_field($key, true)) {
                 $this->headerNames[$field] = $key;
-                if ($list) {
-                    $this->headers[$field] = array_values($values);
-                } elseif ($replace || !isset($this->headers[$field])) {
-                    $this->headers[$field] = [$values];
+                $values = \is_array($values) ? array_values($values) : [$values];
+                if ($replace || !isset($this->headers[$field])) {
+                    $this->headers[$field] = $values;
                 } else {
-                    $this->headers[$field][] = $values;
+                    array_push($this->headers[$field], ...$values);
                 }
 
                 return;
@@ -224,23 +181,6 @@ class ResponseHeaderBag extends HeaderBag
             if ($replace && writeHeader($this, $key, $values)) {
                 return;
             }
-
-            symfony_rust_response_set($this, $key, $values, $replace, [
-                'clear_cookies' => fn () => $this->cookies = [],
-                'name' => fn ($unique, $name) => $this->headerNames[$unique] = $name,
-                'parent' => parent::set(...),
-                'compute' => $this->computeCacheControlValue(...),
-                'stored' => fn () => $this->headers['cache-control'],
-                'cache' => fn () => $this->cacheControl,
-                'parse' => $this->parseCacheControl(...),
-                'computed' => fn ($cache) => $this->computedCacheControl = $cache,
-                'header' => function ($header) {
-                    $this->headers['cache-control'] = [$header];
-                    $this->headerNames['cache-control'] = 'Cache-Control';
-                },
-            ]);
-
-            return;
         }
 
         $uniqueKey = strtr($key, self::UPPER, self::LOWER);
@@ -272,21 +212,7 @@ class ResponseHeaderBag extends HeaderBag
 
     public function remove(string $key): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            if (dropHeader($this, $key)) {
-                return;
-            }
-
-            symfony_rust_response_remove($key, [
-                'name' => function ($name) {
-                    unset($this->headerNames[$name]);
-                },
-                'cookies' => fn () => $this->cookies = [],
-                'parent' => parent::remove(...),
-                'computed' => fn () => $this->computedCacheControl = [],
-                'date' => $this->initDate(...),
-            ]);
-
+        if (\defined('SYMFONY_RUST_ABI_1') && dropHeader($this, $key)) {
             return;
         }
 
@@ -340,28 +266,6 @@ class ResponseHeaderBag extends HeaderBag
      */
     public function removeCookie(string $name, ?string $path = '/', ?string $domain = null): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_response_cookie_remove($name, $path, $domain, [
-                'remove' => function ($domain, $path, $name) {
-                    unset($this->cookies[$domain][$path][$name]);
-                },
-                'empty_path' => fn ($domain, $path) => empty($this->cookies[$domain][$path]),
-                'path' => function ($domain, $path) {
-                    unset($this->cookies[$domain][$path]);
-                },
-                'empty_domain' => fn ($domain) => empty($this->cookies[$domain]),
-                'domain' => function ($domain) {
-                    unset($this->cookies[$domain]);
-                },
-                'cookies' => fn () => $this->cookies,
-                'name' => function () {
-                    unset($this->headerNames['set-cookie']);
-                },
-            ]);
-
-            return;
-        }
-
         $path ??= '/';
 
         unset($this->cookies[$domain ?? ''][$path][$name]);
@@ -392,12 +296,6 @@ class ResponseHeaderBag extends HeaderBag
             if (self::COOKIES_FLAT === $format && self::class === $this::class && !$this->cookies) {
                 return [];
             }
-
-            return symfony_rust_response_cookies($format, fn () => $this->cookies, static fn () => throw new \InvalidArgumentException(\sprintf('Format "%s" invalid (%s).', $format, implode(', ', [self::COOKIES_FLAT, self::COOKIES_ARRAY]))), static function ($values) {
-                foreach ($values as $key => $value) {
-                    yield $key => $value;
-                }
-            });
         }
 
         if (!\in_array($format, [self::COOKIES_FLAT, self::COOKIES_ARRAY], true)) {
@@ -444,15 +342,6 @@ class ResponseHeaderBag extends HeaderBag
      */
     protected function computeCacheControlValue(): string
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_response_cache_compute([
-                'cache' => fn () => $this->cacheControl,
-                'header' => fn ($name) => \array_key_exists($name, $this->headers),
-                'format' => $this->getCacheControlHeader(...),
-                'directive' => fn ($name) => isset($this->cacheControl[$name]),
-            ]);
-        }
-
         if (!$this->cacheControl) {
             if (\array_key_exists('last-modified', $this->headers) || \array_key_exists('expires', $this->headers)) {
                 return 'private, must-revalidate'; // allows for heuristic expiration (RFC 7234 Section 4.2.2) in the case of "Last-Modified"
@@ -477,16 +366,6 @@ class ResponseHeaderBag extends HeaderBag
 
     protected function getCacheControlHeader(): string
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_response_cache_string([
-                'cache' => fn () => $this->cacheControl,
-                'token' => fn ($index) => $this->tokenCacheControl[$index],
-                'sort' => fn () => ksort($this->cacheControl),
-                'save' => fn ($cache) => $this->tokenCacheControl = $cache,
-                'parent' => parent::getCacheControlHeader(...),
-            ]);
-        }
-
         if ($this->cacheControl === $this->tokenCacheControl[0]) {
             return $this->tokenCacheControl[1];
         }
@@ -510,17 +389,6 @@ class ResponseHeaderBag extends HeaderBag
 
     protected function parseCacheControl(string $header): array
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_response_cache_parse($header, [
-                'token' => fn () => $this->tokenCacheControl,
-                'private' => static function (&$directives) {
-                    $directives['private'] = true;
-                },
-                'defaults' => self::DEFAULT_CACHE_CONTROL,
-                'parent' => parent::parseCacheControl(...),
-            ]);
-        }
-
         [$directives, $tokenHeader] = $this->tokenCacheControl;
 
         if ($header === $tokenHeader) {

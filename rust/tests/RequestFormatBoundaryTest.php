@@ -45,7 +45,7 @@ final class RequestFormatBoundaryTest extends TestCase
         $request::$initializations = 0;
         self::assertSame($expected, $request->$operation(...$arguments));
         self::assertSame(1, $request::$initializations);
-        self::assertSame(extension_loaded('symfony_rust'), in_array($native, $request::$frames, true));
+        self::assertFalse(in_array($native, $request::$frames, true));
         self::assertSame(['application/custom'], $request::getMimeTypes('custom'));
     }
 
@@ -118,7 +118,7 @@ final class RequestFormatBoundaryTest extends TestCase
         (new ReflectionProperty(Request::class, 'formats'))->setValue(null, ['custom' => $value]);
         self::assertSame('application/custom', (new Request())->getMimeType('custom'));
         self::assertSame(0, $seen[0]);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_mime', $seen[1], true));
+        self::assertFalse(in_array('symfony_rust_request_mime', $seen[1], true));
     }
 
     public function testInvalidRegistryRowKeepsInArrayTypeError()
@@ -197,7 +197,7 @@ final class RequestFormatBoundaryTest extends TestCase
         };
         self::assertSame('chosen', $request->getPreferredFormat());
         self::assertSame([['request', [null]], ['accept'], ['format', ['first']], ['format', ['second']]], $request->calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_preferred_format', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_preferred_format', $request->frames, true));
         $request->calls = [];
         self::assertSame('chosen', $request->getPreferredFormat('other'));
         self::assertSame([], $request->calls);

@@ -27,9 +27,9 @@ final class ResponseHeaderBagBoundaryTest extends TestCase
             }
         };
         self::assertSame('no-cache, private', $bag->get('cache-control'));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_response_init', $bag->frames['Date'], true));
+        self::assertFalse(in_array('symfony_rust_response_init', $bag->frames['Date'], true));
         $bag->remove('date');
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_response_remove', $bag->frames['Date'], true));
+        self::assertFalse(in_array('symfony_rust_response_remove', $bag->frames['Date'], true));
         self::assertInstanceOf(DateTimeImmutable::class, $bag->getDate('date'));
     }
 
@@ -48,7 +48,7 @@ final class ResponseHeaderBagBoundaryTest extends TestCase
         $bag->set('Cache_Control', 's-maxage=42');
         self::assertSame('s-maxage=42', $bag->get('cache-control'));
         self::assertSame('42', $bag->getCacheControlDirective('s-maxage'));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_response_set', $bag->frames, true));
+        self::assertFalse(in_array('symfony_rust_response_set', $bag->frames, true));
         $bag->addCacheControlDirective('custom', 'a b');
         self::assertSame('custom="a b", s-maxage=42', $bag->get('cache-control'));
     }
@@ -68,7 +68,7 @@ final class ResponseHeaderBagBoundaryTest extends TestCase
         $headers = $bag->allPreserveCase();
         self::assertSame(['a'], $headers['X_Custom']);
         self::assertSame(['numeric'], $headers[42]);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_response_preserve', $bag->frames, true));
+        self::assertFalse(in_array('symfony_rust_response_preserve', $bag->frames, true));
     }
 
     public function testCookieSerializationKeepsVirtualLookupAndKeys()
@@ -84,7 +84,7 @@ final class ResponseHeaderBagBoundaryTest extends TestCase
             }
         };
         self::assertSame(['named' => (string) new Cookie('a', 'b')], $bag->all('SET_COOKIE'));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_response_all', $bag->frames, true));
+        self::assertFalse(in_array('symfony_rust_response_all', $bag->frames, true));
         self::assertSame([(string) new Cookie('a', 'b')], $bag->all()['set-cookie']);
     }
 
@@ -98,7 +98,7 @@ final class ResponseHeaderBagBoundaryTest extends TestCase
         } catch (InvalidArgumentException $error) {
             self::assertSame('new', $bag->getCookies()[0]->getName());
             self::assertCount(1, $bag->getCookies());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_response_set', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_response_set', array_column($error->getTrace(), 'function'), true));
         }
     }
 
@@ -135,7 +135,7 @@ final class ResponseHeaderBagBoundaryTest extends TestCase
         $bag->setCookie(new Cookie('old', 'value'));
         $bag->replace(['X-New' => 'value']);
         self::assertSame([[], false], $bag->seen);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_response_replace', $bag->frames, true));
+        self::assertFalse(in_array('symfony_rust_response_replace', $bag->frames, true));
         self::assertSame('no-cache, private', $bag->get('cache-control'));
     }
 }

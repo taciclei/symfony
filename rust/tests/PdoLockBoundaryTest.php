@@ -58,7 +58,7 @@ final class PdoLockBoundaryTest extends TestCase
             $events[] = ['get', 'dataCol'];
         }
         self::assertSame($events, $GLOBALS['pdo_lock']['events']);
-        $this->native(['select']);
+        $this->assertOriginalCode();
     }
 
     public function testSelectReadsDriverAfterTransactionCallback()
@@ -68,7 +68,7 @@ final class PdoLockBoundaryTest extends TestCase
         $client->actions['begin'] = function () use ($handler) { $this->write($handler, 'driver', 'sqlsrv'); };
         self::assertSame('SELECT sess_data, sess_lifetime FROM sessions WITH (UPDLOCK, ROWLOCK) WHERE sess_id = :id', $this->invoke($handler, 'getSelectSql'));
         self::assertTrue($this->read($handler, 'inTransaction'));
-        $this->native(['select']);
+        $this->assertOriginalCode();
     }
 
     public function testSelectStopsBeforeFieldsWhenBeginFails()
@@ -158,7 +158,7 @@ final class PdoLockBoundaryTest extends TestCase
         }
         self::assertSame($events, $GLOBALS['pdo_lock']['events']);
         self::assertFalse($this->read($handler, 'inTransaction'));
-        $this->native(['advisory']);
+        $this->assertOriginalCode();
     }
 
     public static function provideUnsupported(): array
@@ -178,7 +178,7 @@ final class PdoLockBoundaryTest extends TestCase
             self::assertSame('sqlite' === $driver ? 'SQLite does not support advisory locks.' : 'Advisory locks are currently not implemented for PDO driver "'.$driver.'".', $error->getMessage());
         }
         self::assertSame(array_fill(0, 'sqlite' === $driver ? 1 : 2, ['get', 'driver']), $GLOBALS['pdo_lock']['events']);
-        $this->native(['advisory']);
+        $this->assertOriginalCode();
     }
 
     public static function provideFailures(): array
@@ -206,7 +206,7 @@ final class PdoLockBoundaryTest extends TestCase
         }
         self::assertCount(['prepare1' => 1, 'bind1' => 2, 'execute1' => 3, 'prepare2' => 4, 'bind2' => 5][$operation.$target], $GLOBALS['pdo_lock']['events']);
         self::assertSame([], $this->read($handler, 'unlockStatements'));
-        $this->native(['advisory']);
+        $this->assertOriginalCode();
     }
 
     public function testReadQueuesEachAdvisoryReleaseUntilClose()
@@ -220,7 +220,7 @@ final class PdoLockBoundaryTest extends TestCase
         self::assertTrue($handler->close());
         self::assertSame([['execute', 'DO RELEASE_LOCK(:key)'], ['execute', 'DO RELEASE_LOCK(:key)']], $GLOBALS['pdo_lock']['events']);
         self::assertSame([], $this->read($handler, 'unlockStatements'));
-        $this->native(['advisory']);
+        $this->assertOriginalCode();
     }
 
     public function testRealSqliteTransactionReadAndClose()
@@ -256,13 +256,9 @@ final class PdoLockBoundaryTest extends TestCase
         $handler->values[$name] = $value;
     }
 
-    private function native(array $operations): void
+    private function assertOriginalCode(): void
     {
-        $expected = extension_loaded('symfony_rust') ? $operations : [];
-        $actual = array_keys($GLOBALS['pdo_lock']['observed']);
-        sort($expected);
-        sort($actual);
-        self::assertSame($expected, $actual);
+        self::assertSame([], $GLOBALS['pdo_lock']['observed']);
         self::assertTrue($GLOBALS['pdo_lock']['sensitive']);
     }
 }

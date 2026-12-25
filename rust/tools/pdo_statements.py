@@ -579,33 +579,11 @@ def cli(root, php, extension):
                      'released': True,
                      'escapedData': None,
                      'escapedStream': None}}
-    observations = {'insert-bytes': ['insert'],
- 'update-oracle': ['update'],
- 'update-named': ['update'],
- 'merge-mysql': ['merge'],
- 'merge-sqlsrv': ['merge'],
- 'merge-pgsql': ['merge'],
- 'merge-sqlite': ['merge'],
- 'stream-order': ['insert'],
- 'stream-alias': ['insert'],
- 'stream-replace': ['insert'],
- 'open-false': ['insert'],
- 'merge-stream-alias': ['merge'],
- 'prepare-driver': ['merge'],
- 'prepare-failure': ['insert'],
- 'field-failure': ['insert'],
- 'version-reentry': ['merge'],
- 'version-throw': ['merge'],
- 'late-version': ['merge'],
- 'direct-bind-failure': ['merge'],
- 'expiry-overflow': ['insert'],
- 'clock-infinity': ['insert'],
- 'field-temporary': ['insert']}
     for native in (False, True):
         for mode, state in cases.items():
             command = [php, '-n'] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/pdo-statement-cli.php'), mode], capture_output=True, text=True, check=True)
-            expected = dict(state, native=native, observed=observations[mode] if native else [], sensitive=True)
+            expected = dict(state, native=native, observed=[], sensitive=True)
             actual = json.loads(result.stdout)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'PDO statement CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
@@ -641,7 +619,7 @@ def run(send, root, native, authoritative, worker, directory):
             error = 'SQLSTATE[HY000]: General error: 1 no such table: statement_sessions'
         else:
             rows['second' if mode == 'deferred' else 'id'] = [(mode.encode() + b'\0\xff').hex(), mode == 'expired']
-        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=[operation] if native else [], queries=[sql],
+        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=[], queries=[sql],
                         error=error, executed=True if error is None else None, affected=1 if error is None else None, rows=rows, released=True)
         if status != 200 or errors or actual != expected or any(h.lower().startswith(b'set-cookie:') for h in headers):
             raise RuntimeError(f'PDO statement FPM {mode}: {status}, {errors!r}, {actual!r}; expected={expected!r}')

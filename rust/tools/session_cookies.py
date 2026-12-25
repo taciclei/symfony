@@ -160,7 +160,7 @@ def cli(root, php, extension):
             command = [php] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/session-utils-cli.php'), mode, *arguments], capture_output=True, text=True, check=True)
             actual = json.loads(result.stdout)
-            expected = dict(state, native=native, observed=native, masked=native)
+            expected = dict(state, native=native, observed=False, masked=False)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'SessionUtils CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
         print(f"CLI {'rust' if native else 'php'} SessionUtils: {len(cases)} cases passed", flush=True)
@@ -185,7 +185,7 @@ def run(send, root, native, authoritative, worker, directory):
             'HTTP_X_CASE': mode,
         }, b'')
         actual = json.loads(body)
-        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=native, masked=native,
+        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=False, masked=False,
                         selected=None if selected is None else 'Set-Cookie: ' + selected,
                         second='Set-Cookie: SID=next; Path=/' if mode == 'twice' else None, calls=calls)
         wire = [header.decode() for header in headers if header.lower().startswith(b'set-cookie:')]

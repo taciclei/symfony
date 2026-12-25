@@ -58,7 +58,7 @@ final class StorageConfigBoundaryTest extends TestCase
         $value = 19;
         self::assertSame(19, $calls[2][1][0]['cache_expire']);
         self::assertSame(['custom', 'cache_expire', 'use_cookies'], array_keys($options));
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_config_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_config_boundary']['native']);
     }
 
     public function testShutdownRegistrationIsSharedAcrossInstances()
@@ -114,7 +114,7 @@ final class StorageConfigBoundaryTest extends TestCase
         (new StorageConfigStorage())->setOptions(['name' => 'SID']);
         self::assertSame($calls, array_column($GLOBALS['storage_config_boundary']['calls'], 0));
         self::assertSame([0], $GLOBALS['storage_config_boundary']['calls'][0][1]);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_config_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_config_boundary']['native']);
     }
 
     public function testAllAllowedOptionsAreWrittenInInputOrder()
@@ -212,7 +212,7 @@ final class StorageConfigBoundaryTest extends TestCase
             self::assertSame($provided, $actual);
         }
         self::assertSame('bare' === $kind ? [['headers', [0]], ['status', []]] : [['headers', [0]], ['status', []], ['register', [$actual, false]]], $GLOBALS['storage_config_boundary']['calls']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_config_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_config_boundary']['native']);
     }
 
     #[DataProvider('provideGuards')]
@@ -279,8 +279,8 @@ final class StorageConfigBoundaryTest extends TestCase
         $storage = new StorageConfigStorage();
         $storage->setOptions(['name' => 'SID']);
         $storage->setSaveHandler(null);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_config_boundary']['native']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_config_boundary']['sensitive'] ?? false);
+        self::assertFalse($GLOBALS['storage_config_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_config_boundary']['sensitive'] ?? false);
     }
 }
 

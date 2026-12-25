@@ -21,7 +21,7 @@ def run(send, root, native, authoritative, worker):
         }
         status, result, errors = send(parameters, b'')
         expected = {
-            'pid': worker, 'native': native, 'paths': {operation: native for operation in ('prepare_uri', 'iis', 'prepare_base', 'prepare_path', 'assemble_uri')},
+            'pid': worker, 'native': native, 'paths': {operation: native and operation == 'assemble_uri' for operation in ('prepare_uri', 'iis', 'prepare_base', 'prepare_path', 'assemble_uri')},
             'authoritative': authoritative, 'values': values, 'remaining': [],
         }
         if status != 200 or errors or json.dumps(result, sort_keys=True) != json.dumps(expected, sort_keys=True):

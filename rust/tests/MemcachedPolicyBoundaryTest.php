@@ -192,7 +192,7 @@ final class MemcachedPolicyBoundaryTest extends TestCase
 
     private function native(): void
     {
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['memcached_policy']['observed']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['memcached_policy']['sensitive'] ?? false);
+        self::assertFalse($GLOBALS['memcached_policy']['observed']);
+        self::assertFalse($GLOBALS['memcached_policy']['sensitive'] ?? false);
     }
 }

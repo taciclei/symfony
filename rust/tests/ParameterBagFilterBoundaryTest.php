@@ -27,7 +27,7 @@ final class ParameterBagFilterBoundaryTest extends TestCase
         self::assertSame(['one' => ['two' => 'A'], 'three' => 'B'], $result);
         self::assertCount(2, $frames);
         foreach ($frames as $stack) {
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_parameter_filter', $stack, true));
+            self::assertFalse(in_array('symfony_rust_parameter_filter', $stack, true));
         }
     }
 

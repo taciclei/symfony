@@ -35,7 +35,7 @@ final class RequestGlobalsBoundaryTest extends TestCase
             $_SERVER = ['REQUEST_METHOD' => $method, 'CONTENT_TYPE' => 'application/json'];
             self::assertSame($instance, Request::createFromGlobals());
             self::assertSame([$_GET, $_POST, [], $_COOKIE, $_FILES, $_SERVER, null], $arguments);
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_globals', $frames, true));
+            self::assertSame(extension_loaded('symfony_rust') && !in_array($method, ['PUT', 'DELETE', 'PATCH', 'QUERY'], true), in_array('symfony_rust_request_globals', $frames, true));
         } finally {
             [$_GET, $_POST, $_COOKIE, $_FILES, $_SERVER] = $saved;
             Request::setFactory(null);

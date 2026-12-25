@@ -56,7 +56,7 @@ final class RequestPublicationBoundaryTest extends TestCase
         self::assertSame('bytes', $_SERVER["HTTP_X_\xff\0"]);
         self::assertSame('numeric', $_SERVER['HTTP_42']);
         self::assertSame($files, $_FILES);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_publish', $request::$frames, true));
+        self::assertFalse(in_array('symfony_rust_request_publish', $request::$frames, true));
     }
 
     public function testHeaderFailureKeepsEarlierGlobalWritesAndRequestSnapshot()

@@ -56,7 +56,7 @@ def run(send, root, native, authoritative, worker, directory):
             identifier = current
         expected = {
             'pid': worker, 'native': native, 'authoritative': authoritative,
-            'paths': {operation: native for operation in ('session', 'has_session', 'previous_session', 'default_locale', 'render')},
+            'paths': {operation: False for operation in ('session', 'has_session', 'previous_session', 'default_locale', 'render')},
             'initial': [False, False, False], 'missing': ['Symfony\\Component\\HttpFoundation\\Exception\\SessionNotFoundException', 'Session has not been set.'],
             'previous': previous, 'initialized': initialized, 'calls': calls, 'counter': counter,
             'id': identifier if counter is not None else None, 'failure': failure, 'locale': ['en', 'de'],

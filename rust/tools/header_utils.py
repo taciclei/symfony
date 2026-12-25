@@ -20,7 +20,7 @@ def cli(root, php, extension):
     }
     for native in (False, True):
         for mode, (result, calls, warnings, error) in cases.items():
-            expected = {'native': native, 'observed': native, 'result': result, 'error': error, 'calls': calls, 'warnings': warnings}
+            expected = {'native': native, 'observed': False, 'result': result, 'error': error, 'calls': calls, 'warnings': warnings}
             command = [php, '-d', 'max_input_vars=2', '-d', 'max_input_nesting_level=2', '-d', 'arg_separator.input=&;', '-d', 'display_errors=0'] + (['-d', 'extension=' + str(extension)] if native else [])
             process = subprocess.run(command + [str(root / 'rust/integration/header-utils-cli.php'), mode], cwd=root, capture_output=True, text=True, check=True, timeout=20)
             if process.stderr or json.dumps(json.loads(process.stdout), sort_keys=True) != json.dumps(expected, sort_keys=True):
@@ -50,7 +50,7 @@ def run(send, root, native, authoritative, worker, directory):
         }, b'')
         if not file.exists(): raise RuntimeError(f'HeaderUtils FPM {mode} did not finish: status={status}, errors={errors!r}, body={body!r}')
         actual = json.loads(file.read_text())
-        expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'observed': native, 'error': invalid if mode == 'invalid' else None}
+        expected = {'pid': worker, 'native': native, 'authoritative': authoritative, 'observed': False, 'error': invalid if mode == 'invalid' else None}
         cache = 'custom="a,b \\"c\\"", max-age=10, private' if mode == 'cache' else 'max-age=0, private'
         expected_headers = ['Date: Wed, 21 Oct 2015 07:28:00 GMT', 'Cache-Control: ' + cache, 'Content-Type: application/json']
         if mode == 'disposition': expected_headers.append('Content-Disposition: ' + disposition)

@@ -52,9 +52,8 @@ def run(send, root, native, authoritative, worker, directory):
             expected_headers += ['Location: ' + ('/rejected' if mode == 'redirect-invalid' else '/next?x=<tag>&q="v"'), 'Content-Type: text/html; charset=utf-8']
         expected = {
             'pid': worker, 'native': native, 'authoritative': authoritative,
-            'paths': {operation: native and enabled for operation, enabled in (
-                ('json_initialize', is_json), ('json_callback', jsonp), ('json_data', is_json and mode != 'json-raw'),
-                ('json_update', is_json), ('redirect_initialize', not is_json), ('redirect_target', not is_json),
+            'paths': {operation: False for operation in (
+                'json_initialize', 'json_callback', 'json_data', 'json_update', 'redirect_initialize', 'redirect_target',
             )},
             'error': {
                 'json-error': ['InvalidArgumentException', 'Malformed UTF-8 characters, possibly incorrectly encoded'],

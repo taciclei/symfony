@@ -23,7 +23,7 @@ final class CookiePolicyBoundaryTest extends TestCase
             self::fail('Construction must fail.');
         } catch (InvalidArgumentException $error) {
             self::assertSame($message, $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_cookie_'.$operation, array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_cookie_'.$operation, array_column($error->getTrace(), 'function'), true));
         }
     }
 
@@ -66,7 +66,7 @@ final class CookiePolicyBoundaryTest extends TestCase
         } catch (RuntimeException $error) {
             self::assertSame('SameSite failed.', $error->getMessage());
         }
-        self::assertSame(['replacement', 'new', 34, '/', extension_loaded('symfony_rust')], $cookie->seen);
+        self::assertSame(['replacement', 'new', 34, '/', false], $cookie->seen);
         self::assertSame('lax', $cookie->getSameSite());
     }
 
@@ -210,7 +210,7 @@ final class CookiePolicyBoundaryTest extends TestCase
         };
         $parsed = $class::fromString('name=value; Path=0; Secure=0; HttpOnly=false; Partitioned=no; SameSite=Strict; RAW=0');
         self::assertInstanceOf($class::class, $parsed);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_cookie_parse', $parsed->frames, true));
+        self::assertFalse(in_array('symfony_rust_cookie_parse', $parsed->frames, true));
         self::assertSame(['/', true, true, true, true, 'strict'], [$parsed->getPath(), $parsed->isSecure(), $parsed->isHttpOnly(), $parsed->isPartitioned(), $parsed->isRaw(), $parsed->getSameSite()]);
         self::assertSame(Cookie::class, $class::create('name')::class);
     }
@@ -353,8 +353,8 @@ final class CookiePolicyBoundaryTest extends TestCase
                 return parent::getName();
             }
         };
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_cookie_expires', $date->frames, true));
+        self::assertFalse(in_array('symfony_rust_cookie_expires', $date->frames, true));
         self::assertStringStartsWith('x=v; expires=', (string) $cookie);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_cookie_render', $cookie->frames, true));
+        self::assertFalse(in_array('symfony_rust_cookie_render', $cookie->frames, true));
     }
 }

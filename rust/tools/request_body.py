@@ -39,8 +39,8 @@ def run(send, root, native, authoritative, worker):
                 "HTTP_X_RESOURCE_FIRST": int(resource_first), "HTTP_X_SEED_FALLBACK": int(fallback),
             }, body)
             expected = {
-                "pid": worker, "native": native, "factory_native": native, "content_native": native,
-                "payload_native": native and not bool(form), "authoritative": authoritative,
+                "pid": worker, "native": native, "factory_native": native and method not in ("PUT", "DELETE", "PATCH", "QUERY"), "content_native": False,
+                "payload_native": False, "authoritative": authoritative,
                 "query": {"query": "value"}, "cookies": {"cookie": "value"},
                 "form": form, "files": files, "body": base64.b64encode(raw).decode(),
             }

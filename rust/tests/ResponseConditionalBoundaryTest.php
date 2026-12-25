@@ -61,7 +61,7 @@ final class ResponseConditionalBoundaryTest extends TestCase
         self::assertSame($expected, $response->isNotModified($request));
         self::assertSame($expected ? 1 : 0, $response->modified);
         self::assertSame($dates ? 1 : 0, $response->dates);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_not_modified', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_not_modified', $request->frames, true));
     }
 
     public static function provideMatches(): array

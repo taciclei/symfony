@@ -48,7 +48,7 @@ final class RequestSessionBoundaryTest extends TestCase
         });
         self::assertSame($session, $request->getSession());
         self::assertSame([$session], $request->arguments);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_session', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_session', $request->frames, true));
         self::assertSame($stored, $request->getSession());
         self::assertSame(1, $calls);
     }
@@ -152,7 +152,7 @@ return $session; });
         };
         self::assertTrue($request->hasSession(true));
         self::assertSame(2, $request->reads);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_has_session', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_has_session', $request->frames, true));
         $request->reads = 0;
         self::assertTrue($request->hasSession());
         self::assertSame(1, $request->reads);
@@ -195,7 +195,7 @@ return $session; });
         };
         self::assertSame($present && 0 !== $count, $request->hasPreviousSession());
         self::assertSame($expected, $calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_previous_session', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_previous_session', $request->frames, true));
     }
 
     public static function providePreviousSessionChecks(): array

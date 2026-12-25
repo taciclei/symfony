@@ -227,7 +227,7 @@ final class PdoConnectionBoundaryTest extends TestCase
 
     private function native(): void
     {
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['pdo_connection']['observed']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['pdo_connection']['sensitive'] ?? false);
+        self::assertFalse($GLOBALS['pdo_connection']['observed']);
+        self::assertFalse($GLOBALS['pdo_connection']['sensitive'] ?? false);
     }
 }

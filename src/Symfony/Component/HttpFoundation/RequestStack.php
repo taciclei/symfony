@@ -16,7 +16,6 @@ use Symfony\Component\HttpFoundation\Internal\RequestStackMethods;
 use Symfony\Component\HttpFoundation\Internal\RequestStackReset;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
-use function array_pop as popLastStackRequest;
 use function symfony_rust_stack_seed as seedStackRequests;
 use function symfony_rust_stack_session_target as stackSessionTarget;
 
@@ -50,16 +49,6 @@ class RequestStack
             if (!$requests || seedStackRequests($this, $requests)) {
                 return;
             }
-
-            /** @var Request|null $request */
-            $request = null;
-            try {
-                symfony_rust_stack_initialize($requests, [&$request], function () use (&$request): void { $this->push($request); });
-            } finally {
-                $request = null;
-            }
-
-            return;
         }
 
         foreach ($requests as $request) {
@@ -78,28 +67,6 @@ class RequestStack
         $this->requests[] = $request;
     }
 
-    // Keep private property reads in named methods. Under tracing JIT a
-    // closure can otherwise select a child's public $requests property.
-    private function stackRequests(): array
-    {
-        return $this->requests;
-    }
-
-    private function readMainRequest(): mixed
-    {
-        return $this->requests[0];
-    }
-
-    private function readRequestAt(int $position): mixed
-    {
-        return $this->requests[$position] ?? null;
-    }
-
-    private function popLastRequest(): mixed
-    {
-        return popLastStackRequest($this->requests);
-    }
-
     private function popWithOverride(): mixed
     {
         return array_pop($this->requests);
@@ -107,28 +74,11 @@ class RequestStack
 
     private function readStack(int $offset): mixed
     {
-        if (-1 === $offset) {
-            if (!\defined('SYMFONY_RUST_ABI_1')) {
-                return $this->popWithOverride();
-            }
-
-            return symfony_rust_stack_nonempty([
-                'requests' => $this->stackRequests(...),
-                'builtin' => $this->popLastRequest(...),
-                'read' => $this->popWithOverride(...),
-            ]);
-        }
-        if (0 === $offset) {
-            return symfony_rust_stack_nonempty([
-                'requests' => $this->stackRequests(...),
-                'read' => $this->readMainRequest(...),
-            ]);
-        }
-
-        return symfony_rust_stack_offset($offset, [
-            'requests' => $this->stackRequests(...),
-            'read' => $this->readRequestAt(...),
-        ]);
+        return match ($offset) {
+            -1 => $this->requests ? $this->popWithOverride() : null,
+            0 => $this->requests ? $this->requests[0] : null,
+            default => $this->requests[\count($this->requests) - $offset] ?? null,
+        };
     }
 
     private function readStackSession(): SessionInterface
@@ -140,17 +90,11 @@ class RequestStack
             return $session instanceof SessionInterface ? $session : $session->getSession();
         }
 
-        $request = null;
-        try {
-            return symfony_rust_stack_session([&$request], [
-                'requests' => $this->stackRequests(...),
-                'read' => function ($position) use (&$request): void { $request = $this->readRequestAt($position); },
-                'has' => static function () use (&$request) { return $request->hasSession(); },
-                'session' => static function () use (&$request) { return $request->getSession(); },
-                'missing' => static fn () => throw new SessionNotFoundException(),
-            ]);
-        } finally {
-            $request = null;
+        $request = $this->requests[\count($this->requests) - 1] ?? null;
+        if (null !== $request && $request->hasSession()) {
+            return $request->getSession();
         }
+
+        throw new SessionNotFoundException();
     }
 }

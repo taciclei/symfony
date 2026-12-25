@@ -68,7 +68,7 @@ final class StreamedJsonResponseBoundaryTest extends TestCase
                 self::fail('Replacing the typed reference must fail.');
             } catch (TypeError $error) {
                 self::assertStringContainsString('of type object', $error->getMessage());
-                self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_stream_json_leaf', array_column($error->getTrace(), 'function'), true));
+                self::assertFalse(in_array('symfony_rust_http_stream_json_leaf', array_column($error->getTrace(), 'function'), true));
             }
             self::assertSame('', ob_get_contents());
             self::assertSame($response, $response->sendContent());
@@ -99,9 +99,9 @@ final class StreamedJsonResponseBoundaryTest extends TestCase
             }
         };
         self::assertSame('{"encoded":true}', $this->render(new StreamedJsonResponse($value)));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_stream_json_data', $frames, true));
+        self::assertFalse(in_array('symfony_rust_http_stream_json_data', $frames, true));
         self::assertSame('{"entry":{"encoded":true}}', $this->render(new StreamedJsonResponse(['entry' => $value])));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_stream_json_array', $frames, true));
+        self::assertFalse(in_array('symfony_rust_http_stream_json_array', $frames, true));
     }
 
     #[DataProvider('provideEncoding')]

@@ -42,7 +42,7 @@ final class StorageProxyBoundaryTest extends TestCase
         $GLOBALS['storage_proxy_boundary']['status'] = $status;
         self::assertSame($expected, (new class extends AbstractProxy {})->isActive());
         self::assertSame([['status', []]], $GLOBALS['storage_proxy_boundary']['calls']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_proxy_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_proxy_boundary']['native']);
     }
 
     public static function provideSetters(): array
@@ -56,7 +56,7 @@ final class StorageProxyBoundaryTest extends TestCase
         $proxy = new StorageProxyMutable();
         $proxy->$method("raw\xff");
         self::assertSame([['active', []], [$function, ["raw\xff"]]], $GLOBALS['storage_proxy_boundary']['calls']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_proxy_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_proxy_boundary']['native']);
         $GLOBALS['storage_proxy_boundary']['calls'] = [];
         $GLOBALS['storage_proxy_boundary']['active'] = true;
         try {
@@ -112,7 +112,7 @@ final class StorageProxyBoundaryTest extends TestCase
         self::assertTrue($proxy->isWrapper());
         self::assertSame('user', $proxy->getSaveHandlerName());
         self::assertSame([['wrapper', []]], $GLOBALS['storage_proxy_boundary']['calls']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_proxy_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_proxy_boundary']['native']);
     }
 
     public function testStrictFailureLeavesPromotedHandlerAndWrapperAssigned()
@@ -153,7 +153,7 @@ final class StorageProxyBoundaryTest extends TestCase
             self::assertSame($expected, $proxy->create_sid());
         }
         self::assertSame([['create', []]], $GLOBALS['storage_proxy_boundary']['calls']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_proxy_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_proxy_boundary']['native']);
     }
 
     public function testValidationDefaultsToTrueForOrdinaryHandlers()
@@ -175,11 +175,11 @@ final class StorageProxyBoundaryTest extends TestCase
         $proxy = new SessionHandlerProxy($handler);
         $GLOBALS['storage_proxy_boundary']['validate'] = $GLOBALS['storage_proxy_boundary']['update'] = $result;
         self::assertSame($result, $proxy->validateId('private-id'));
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_proxy_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_proxy_boundary']['native']);
         $GLOBALS['storage_proxy_boundary']['native'] = false;
         self::assertSame($result, $proxy->updateTimestamp('private-id', 'data'));
         self::assertSame([['validate', ['private-id']], ['update', ['private-id', 'data']]], $GLOBALS['storage_proxy_boundary']['calls']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_proxy_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_proxy_boundary']['native']);
     }
 
     public function testUpdateFallbackUsesTheVirtualWriteMethod()
@@ -188,7 +188,7 @@ final class StorageProxyBoundaryTest extends TestCase
         $GLOBALS['storage_proxy_boundary']['virtual_write'] = false;
         self::assertFalse($proxy->updateTimestamp('private-id', 'data'));
         self::assertSame([['virtual_write', ['private-id', 'data']]], $GLOBALS['storage_proxy_boundary']['calls']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_proxy_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_proxy_boundary']['native']);
     }
 
     public static function provideMagicResults(): array
@@ -227,7 +227,7 @@ final class StorageProxyBoundaryTest extends TestCase
         $proxy->create_sid();
         $proxy->validateId('private-id');
         $proxy->updateTimestamp('private-id', 'data');
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_proxy_boundary']['sensitive'] ?? false);
+        self::assertFalse($GLOBALS['storage_proxy_boundary']['sensitive'] ?? false);
         foreach (['read', 'write', 'destroy', 'validateId', 'updateTimestamp'] as $method) {
             self::assertSame([SensitiveParameter::class], array_map(static fn ($attribute) => $attribute->getName(), (new ReflectionMethod(SessionHandlerProxy::class, $method))->getParameters()[0]->getAttributes()));
         }

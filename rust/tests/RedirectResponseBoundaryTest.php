@@ -41,7 +41,7 @@ final class RedirectResponseBoundaryTest extends TestCase
         self::assertSame([['target', ['/target']], ['redirect', []]], $response->calls);
         self::assertSame(302, $response->getStatusCode());
         self::assertFalse($response->headers->has('Cache-Control'));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_redirect_initialize', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_redirect_initialize', $response->frames, true));
     }
 
     public function testInvalidStatusKeepsEarlierTargetContentAndHeaders()
@@ -94,7 +94,7 @@ final class RedirectResponseBoundaryTest extends TestCase
         Redirecting to <a href="'.$escaped.'">'.$escaped.'</a>.
     </body>
 </html>', $response->getContent());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_redirect_target', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_redirect_target', $response->frames, true));
     }
 
     public static function provideTargets(): array

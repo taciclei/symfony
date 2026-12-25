@@ -38,7 +38,7 @@ final class RequestUriBoundaryTest extends TestCase
             self::assertSame([['q' => 'uri'], ['q' => 'body'], [], ['cookie' => 'value'], ['upload' => null]], array_slice($arguments, 0, 5));
             self::assertSame($body, $arguments[6]);
             self::assertSame(['example.test', 'example.test:8443', 8443, 'on', 'user', 'pass', '/path?q=uri', 'q=uri', 'POST'], array_map(static fn ($key) => $arguments[5][$key], ['SERVER_NAME', 'HTTP_HOST', 'SERVER_PORT', 'HTTPS', 'PHP_AUTH_USER', 'PHP_AUTH_PW', 'REQUEST_URI', 'QUERY_STRING', 'REQUEST_METHOD']));
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_create', $frames, true));
+            self::assertFalse(in_array('symfony_rust_request_create', $frames, true));
         } finally {
             fclose($body);
         }
@@ -112,7 +112,7 @@ final class RequestUriBoundaryTest extends TestCase
             self::assertSame('', $path);
             self::assertSame('POST', $method);
             self::assertNull($error->getPrevious());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_create', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_request_create', array_column($error->getTrace(), 'function'), true));
         }
     }
 

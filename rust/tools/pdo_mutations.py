@@ -546,42 +546,11 @@ def cli(root, php, extension):
                       'values': [],
                       'released': True,
                       'clientReleased': True}}
-    observations = {'timestamp-slow-ttl': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-late-clock': ['execute', 'expiry', 'sql', 'timestamp'],
- 'destroy-bytes': ['execute', 'sql'],
- 'destroy-field-error': ['sql'],
- 'destroy-execute-error': ['execute', 'sql'],
- 'destroy-rollback-error': ['execute', 'sql'],
- 'timestamp-basic': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-overflow': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-underflow': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-float': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-nan': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-infinity': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-numeric': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-invalid': ['expiry', 'timestamp'],
- 'timestamp-clock-object': ['expiry', 'timestamp'],
- 'timestamp-clock-alias': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-ttl-object': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-clock-first': ['expiry', 'timestamp'],
- 'timestamp-clock-second': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-receiver': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-fields': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-codec': ['timestamp'],
- 'timestamp-codec-error': ['timestamp'],
- 'timestamp-codec-object': ['execute', 'expiry', 'sql', 'timestamp'],
- 'timestamp-empty': ['timestamp'],
- 'timestamp-codec-late': ['execute', 'expiry', 'sql', 'timestamp'],
- 'clear-receiver': ['sql'],
- 'clear-field-object': ['sql'],
- 'clear-field-error': ['sql'],
- 'clear-connection-error': [],
- 'clear-exec-error': ['sql']}
     for native in (False, True):
         for mode, state in cases.items():
             command = [php, '-n'] + (['-d', 'extension=' + str(extension)] if native else [])
             result = subprocess.run(command + [str(root / 'rust/integration/pdo-mutation-cli.php'), mode], capture_output=True, text=True, check=True)
-            expected = dict(state, native=native, observed=observations[mode] if native else [], sensitive=True)
+            expected = dict(state, native=native, observed=[], sensitive=True)
             actual = json.loads(result.stdout)
             if result.stderr or actual != expected:
                 raise RuntimeError(f'PDO mutation CLI {mode}: {result.stderr!r}, {actual!r}; expected={expected!r}')
@@ -638,7 +607,7 @@ def run(send, root, native, authoritative, worker, directory):
             observed = ['execute', 'expiry', 'sql', 'timestamp']
             queries = ['UPDATE mutation_sessions SET sess_lifetime = :expiry, sess_time = :time WHERE sess_id = :id']
             result = None if error else True
-        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=observed if native else [], queries=queries,
+        expected = dict(pid=worker, native=native, authoritative=authoritative, observed=[], queries=queries,
                         error=error, initial=initial, result=result, rows=rows, active=False,
                         activeAtError=None if error is None else mode == 'clear-error', expired=expired, released=True)
         cookies = [h.decode() for h in headers if h.lower().startswith(b'set-cookie:')]

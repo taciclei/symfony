@@ -159,55 +159,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     public function __construct(#[\SensitiveParameter] \PDO|string|null $pdoOrDsn = null, #[\SensitiveParameter] array $options = [])
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $native = null;
-            $state = [&$pdoOrDsn, &$options];
-            $modes = [&$native];
-            $calls = [
-                'pdo' => static function () use (&$pdoOrDsn) { return $pdoOrDsn instanceof \PDO; },
-                'mode' => static function () use (&$pdoOrDsn) { return $pdoOrDsn->getAttribute(\PDO::ATTR_ERRMODE); },
-                'expected_mode' => static fn () => \PDO::ERRMODE_EXCEPTION,
-                'mode_error' => static function () { throw new \InvalidArgumentException(\sprintf('"%s" requires PDO error mode attribute be set to throw Exceptions (i.e. $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION)).', __CLASS__)); },
-                'publish_pdo' => function () use (&$pdoOrDsn) { $this->pdo = $pdoOrDsn; },
-                'publish_driver' => function () { $this->driver = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME); },
-                'contains' => static function () use (&$pdoOrDsn) { return str_contains($pdoOrDsn, '://'); },
-                'url' => function () use (&$pdoOrDsn) { $this->dsn = $this->buildDsnFromUrl($pdoOrDsn); },
-                'dsn' => function () use (&$pdoOrDsn) { $this->dsn = $pdoOrDsn; },
-                'option' => function ($property, $key) use (&$options) { $this->$property = $options[$key]; },
-                // Keep the read and write on the same typed property, including on
-                // repeated construction and after a property has been unset.
-                'default' => function (string $property): void {
-                    match ($property) {
-                        'table' => $this->table = $this->table,
-                        'idCol' => $this->idCol = $this->idCol,
-                        'dataCol' => $this->dataCol = $this->dataCol,
-                        'lifetimeCol' => $this->lifetimeCol = $this->lifetimeCol,
-                        'timeCol' => $this->timeCol = $this->timeCol,
-                        'username' => $this->username = $this->username,
-                        'password' => $this->password = $this->password,
-                        'connectionOptions' => $this->connectionOptions = $this->connectionOptions,
-                        'lockMode' => $this->lockMode = $this->lockMode,
-                        default => throw new \LogicException(\sprintf('Unknown PDO session property "%s".', $property)),
-                    };
-                },
-                'ttl_default' => function () { $this->ttl = null; },
-            ];
-            try {
-                symfony_rust_pdo_connection_construct([&$calls, &$state, &$modes]);
-            } finally {
-                $calls = [];
-                $state = [];
-                $modes = [];
-                try {
-                    unset($pdoOrDsn);
-                } finally {
-                    unset($options);
-                }
-            }
-
-            return;
-        }
-
         if ($pdoOrDsn instanceof \PDO) {
             if (\PDO::ERRMODE_EXCEPTION !== $pdoOrDsn->getAttribute(\PDO::ATTR_ERRMODE)) {
                 throw new \InvalidArgumentException(\sprintf('"%s" requires PDO error mode attribute be set to throw Exceptions (i.e. $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION)).', __CLASS__));
@@ -240,72 +191,21 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     public function configureSchema(Schema $schema, ?\Closure $isSameDatabase = null): Schema
     {
-        // Both dispatchers use the same DBAL API detection and legacy table creation.
-        $editable = static function () use (&$schema) { return method_exists($schema, 'edit'); };
-        $legacy = function () use (&$schema) { $this->configureSchemaTable($schema->createTable($this->table)); };
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $calls = [
-                'exists' => function () use (&$schema) { return $schema->hasTable($this->table); },
-                'callback' => static function () use (&$isSameDatabase) { return $isSameDatabase; },
-                'same' => function () use (&$isSameDatabase) { return $isSameDatabase($this->getConnection()->exec(...)); },
-                'schema' => static function () use (&$schema) { return $schema; },
-                'editable' => $editable,
-                'modern' => function () use (&$schema) { return $schema->edit()->addTable($this->buildSchemaTable())->create(); },
-                'legacy' => $legacy,
-            ];
-            unset($editable, $legacy);
-            try {
-                return symfony_rust_pdo_schema_configure([&$calls]);
-            } finally {
-                $calls = [];
-                try {
-                    unset($schema);
-                } finally {
-                    unset($isSameDatabase);
-                }
-            }
-        }
-
         if ($schema->hasTable($this->table) || ($isSameDatabase && !$isSameDatabase($this->getConnection()->exec(...)))) {
             return $schema;
         }
 
-        if ($editable()) {
+        if (method_exists($schema, 'edit')) {
             return $schema->edit()->addTable($this->buildSchemaTable())->create();
         }
 
-        $legacy();
+        $this->configureSchemaTable($schema->createTable($this->table));
 
         return $schema;
     }
 
     private function buildSchemaTable(): Table
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $editor = null;
-            $calls = [
-                'initialize' => function () use (&$editor) { $editor = Table::editor()->setUnquotedName($this->table); },
-                'driver' => fn () => $this->driver,
-                'unsupported' => function () { throw new \DomainException(\sprintf('Creating the session table is currently not implemented for PDO driver "%s".', $this->driver)); },
-                'binary_id' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::BINARY)->setLength(128)->setNotNull(true)->create()); },
-                'string_id' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::STRING)->setLength(128)->setNotNull(true)->create()); },
-                'text' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::TEXT)->setNotNull(true)->create()); },
-                'blob' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::BLOB)->setNotNull(true)->create()); },
-                'binary' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::BINARY)->setNotNull(true)->create()); },
-                'unsigned_bigint' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::BIGINT)->setUnsigned(true)->setNotNull(true)->create()); },
-                'bigint' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::BIGINT)->setNotNull(true)->create()); },
-                'integer' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::INTEGER)->setNotNull(true)->create()); },
-                'options' => static function () use (&$editor) { $editor->setOptions(['engine' => 'InnoDB']); },
-                'finish' => function () use (&$editor) { return $editor->addPrimaryKeyConstraint(new PrimaryKeyConstraint(null, [new UnqualifiedName(Identifier::unquoted($this->idCol))], true))->addIndex(Index::editor()->setUnquotedName($this->lifetimeCol.'_idx')->setUnquotedColumnNames($this->lifetimeCol)->create())->create(); },
-            ];
-            try {
-                return symfony_rust_pdo_schema_build([&$calls]);
-            } finally {
-                $calls = [];
-                unset($editor);
-            }
-        }
-
         $editor = Table::editor()->setUnquotedName($this->table);
 
         switch ($this->driver) {
@@ -360,72 +260,44 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function configureSchemaTable(Table $table): void
     {
-        // Keep legacy DBAL calls in one place. Rust selects the column operations
-        // in native mode and the PHP switch below makes the same choices.
-        $calls = [
-            'driver' => fn () => $this->driver,
-            'unsupported' => function () { throw new \DomainException(\sprintf('Creating the session table is currently not implemented for PDO driver "%s".', $this->driver)); },
-            'binary_id' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BINARY, ['length' => 128, 'notnull' => true]); },
-            'string_id' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::STRING, ['length' => 128, 'notnull' => true]); },
-            'text' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::TEXT, ['notnull' => true]); },
-            'blob' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BLOB, ['notnull' => true]); },
-            'binary' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BINARY, ['notnull' => true]); },
-            'unsigned_bigint' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BIGINT, ['unsigned' => true, 'notnull' => true]); },
-            'bigint' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BIGINT, ['notnull' => true]); },
-            'integer' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::INTEGER, ['notnull' => true]); },
-            'options' => static function () use (&$table) { $table->addOption('engine', 'InnoDB'); },
-            'primary' => function () use (&$table) { $table->addPrimaryKeyConstraint(new PrimaryKeyConstraint(null, [new UnqualifiedName(Identifier::unquoted($this->idCol))], true)); },
-            'index' => function () use (&$table) { $table->addIndex([$this->lifetimeCol], $this->lifetimeCol.'_idx'); },
-        ];
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            try {
-                symfony_rust_pdo_schema_legacy([&$calls]);
-            } finally {
-                $calls = [];
-                unset($table);
-            }
-
-            return;
-        }
-
         switch ($this->driver) {
             case 'mysql':
-                $calls['binary_id']('idCol');
-                $calls['blob']('dataCol');
-                $calls['unsigned_bigint']('lifetimeCol');
-                $calls['unsigned_bigint']('timeCol');
-                $calls['options']();
+                $table->addColumn($this->idCol, Types::BINARY, ['length' => 128, 'notnull' => true]);
+                $table->addColumn($this->dataCol, Types::BLOB, ['notnull' => true]);
+                $table->addColumn($this->lifetimeCol, Types::BIGINT, ['unsigned' => true, 'notnull' => true]);
+                $table->addColumn($this->timeCol, Types::BIGINT, ['unsigned' => true, 'notnull' => true]);
+                $table->addOption('engine', 'InnoDB');
                 break;
             case 'sqlite':
-                $calls['text']('idCol');
-                $calls['blob']('dataCol');
-                $calls['integer']('lifetimeCol');
-                $calls['integer']('timeCol');
+                $table->addColumn($this->idCol, Types::TEXT, ['notnull' => true]);
+                $table->addColumn($this->dataCol, Types::BLOB, ['notnull' => true]);
+                $table->addColumn($this->lifetimeCol, Types::INTEGER, ['notnull' => true]);
+                $table->addColumn($this->timeCol, Types::INTEGER, ['notnull' => true]);
                 break;
             case 'pgsql':
-                $calls['string_id']('idCol');
-                $calls['binary']('dataCol');
-                $calls['bigint']('lifetimeCol');
-                $calls['bigint']('timeCol');
+                $table->addColumn($this->idCol, Types::STRING, ['length' => 128, 'notnull' => true]);
+                $table->addColumn($this->dataCol, Types::BINARY, ['notnull' => true]);
+                $table->addColumn($this->lifetimeCol, Types::BIGINT, ['notnull' => true]);
+                $table->addColumn($this->timeCol, Types::BIGINT, ['notnull' => true]);
                 break;
             case 'oci':
-                $calls['string_id']('idCol');
-                $calls['blob']('dataCol');
-                $calls['integer']('lifetimeCol');
-                $calls['integer']('timeCol');
+                $table->addColumn($this->idCol, Types::STRING, ['length' => 128, 'notnull' => true]);
+                $table->addColumn($this->dataCol, Types::BLOB, ['notnull' => true]);
+                $table->addColumn($this->lifetimeCol, Types::INTEGER, ['notnull' => true]);
+                $table->addColumn($this->timeCol, Types::INTEGER, ['notnull' => true]);
                 break;
             case 'sqlsrv':
-                $calls['string_id']('idCol');
-                $calls['blob']('dataCol');
-                $calls['unsigned_bigint']('lifetimeCol');
-                $calls['unsigned_bigint']('timeCol');
+                $table->addColumn($this->idCol, Types::STRING, ['length' => 128, 'notnull' => true]);
+                $table->addColumn($this->dataCol, Types::BLOB, ['notnull' => true]);
+                $table->addColumn($this->lifetimeCol, Types::BIGINT, ['unsigned' => true, 'notnull' => true]);
+                $table->addColumn($this->timeCol, Types::BIGINT, ['unsigned' => true, 'notnull' => true]);
                 break;
             default:
                 throw new \DomainException(\sprintf('Creating the session table is currently not implemented for PDO driver "%s".', $this->driver));
         }
 
-        $calls['primary']();
-        $calls['index']();
+        $table->addPrimaryKeyConstraint(new PrimaryKeyConstraint(null, [new UnqualifiedName(Identifier::unquoted($this->idCol))], true));
+        $table->addIndex([$this->lifetimeCol], $this->lifetimeCol.'_idx');
     }
 
     /**
@@ -441,39 +313,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     public function createTable(): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            /** @var string|null $sql */
-            $sql = null;
-            $state = [&$sql];
-            $fields = ['field' => fn ($property) => "{$this->$property}"];
-            $calls = [
-                'connection' => function () { $this->getConnection(); },
-                'driver' => fn () => $this->driver,
-                'unsupported' => function () { throw new \DomainException(\sprintf('Creating the session table is currently not implemented for PDO driver "%s".', $this->driver)); },
-                'field' => $fields['field'],
-                'execute' => function () use (&$sql, &$fields) {
-                    try {
-                        $this->pdo->exec($sql);
-                        $this->pdo->exec(symfony_rust_pdo_schema_index([&$fields]));
-                    } catch (\PDOException $e) {
-                        $this->rollback();
-
-                        throw $e;
-                    }
-                },
-            ];
-            try {
-                symfony_rust_pdo_schema_create([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                $fields = [];
-                unset($sql);
-            }
-
-            return;
-        }
-
         // connect if we are not yet
         $this->getConnection();
 
@@ -513,25 +352,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     public function open(string $savePath, string $sessionName): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $calls = [
-                'reset' => function () { $this->sessionExpired = false; },
-                'connected' => fn () => isset($this->pdo),
-                'connect' => function () use (&$savePath) { $this->connect($this->dsn ?: $savePath); },
-                'parent' => function () use (&$savePath, &$sessionName) { return parent::open($savePath, $sessionName); },
-            ];
-            try {
-                return symfony_rust_pdo_connection_open([&$calls]);
-            } finally {
-                $calls = [];
-                try {
-                    unset($savePath);
-                } finally {
-                    unset($sessionName);
-                }
-            }
-        }
-
         $this->sessionExpired = false;
 
         if (!isset($this->pdo)) {
@@ -563,45 +383,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     protected function doDestroy(#[\SensitiveParameter] string $sessionId): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            /** @var string|null $sql */
-            $sql = null;
-            $stmt = null;
-            $e = null;
-            $fields = ['field' => fn ($name) => "{$this->$name}"];
-            $calls = [
-                'prepare' => function () use (&$sql, &$stmt) { $stmt = $this->pdo->prepare($sql); },
-                'bind' => static function () use (&$stmt, &$sessionId) { $stmt->bindParam(':id', $sessionId, \PDO::PARAM_STR); },
-                'execute' => static function () use (&$stmt) { $stmt->execute(); },
-            ];
-            try {
-                $sql = symfony_rust_pdo_mutation_sql(0, [&$fields]);
-                try {
-                    return symfony_rust_pdo_mutation_execute(false, [&$calls]);
-                } catch (\PDOException $e) {
-                    $this->rollback();
-
-                    throw $e;
-                }
-            } finally {
-                $calls = [];
-                $fields = [];
-                try {
-                    unset($sessionId);
-                } finally {
-                    try {
-                        unset($sql);
-                    } finally {
-                        try {
-                            unset($stmt);
-                        } finally {
-                            unset($e);
-                        }
-                    }
-                }
-            }
-        }
-
         // delete the record associated with this id
         $sql = "DELETE FROM $this->table WHERE $this->idCol = :id";
 
@@ -620,93 +401,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     protected function doWrite(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $duplicatePrefix;
-            /** @var int|null $maxlifetime */
-            $maxlifetime = null;
-            $mergeStmt = null;
-            /** @var \PDOStatement|null $updateStmt */
-            $updateStmt = null;
-            $insertStmt = null;
-            /** @var \PDOException|null $e */
-            $e = null;
-            $state = [&$mergeStmt];
-            $modes = [&$duplicatePrefix];
-            $ttl = [
-                'closure' => fn () => $this->ttl instanceof \Closure,
-                'invoke' => fn () => ($this->ttl)(),
-                'current' => fn () => $this->ttl,
-                'ini' => static fn () => \ini_get('session.gc_maxlifetime'),
-            ];
-            $retry = [
-                'code' => static function () use (&$e) { return $e->getCode(); },
-                'prefix' => static function () use (&$e) { return str_starts_with($e->getCode(), '23'); },
-                'prefix_global' => static fn ($code) => ('str_starts_with')($code, '23'),
-                'throw' => static function () use (&$e) {
-                    /** @var \PDOException $caught The native retry path has caught this exception. */
-                    $caught = $e;
-                    throw $caught;
-                },
-                'update' => static function () use (&$updateStmt) { $updateStmt->execute(); },
-            ];
-            $calls = [
-                'merge' => function () use (&$sessionId, &$data, &$maxlifetime, &$mergeStmt) { $mergeStmt = $this->getMergeStatement($sessionId, $data, $maxlifetime); },
-                'merge_execute' => static function () use (&$mergeStmt) { $mergeStmt->execute(); },
-                'update' => function () use (&$sessionId, &$data, &$maxlifetime, &$updateStmt) { $updateStmt = $this->getUpdateStatement($sessionId, $data, $maxlifetime); },
-                'update_execute' => static function () use (&$updateStmt) { $updateStmt->execute(); },
-                'count' => static function () use (&$updateStmt) { return $updateStmt->rowCount(); },
-                'insert' => function () use (&$sessionId, &$data, &$maxlifetime, &$insertStmt, &$e, &$retry, &$modes) {
-                    try {
-                        $insertStmt = $this->getInsertStatement($sessionId, $data, $maxlifetime);
-                        $insertStmt->execute();
-                    } catch (\PDOException $e) {
-                        symfony_rust_pdo_io_retry(false, [&$retry, &$modes]);
-                    }
-                },
-            ];
-            try {
-                $maxlifetime = (int) symfony_rust_pdo_io_ttl([&$ttl]);
-                try {
-                    return symfony_rust_pdo_io_write([&$calls, &$state]);
-                } catch (\PDOException $e) {
-                    $this->rollback();
-
-                    throw $e;
-                }
-            } finally {
-                $calls = [];
-                $state = [];
-                $ttl = [];
-                $retry = [];
-                $modes = [];
-                try {
-                    unset($sessionId);
-                } finally {
-                    try {
-                        unset($data);
-                    } finally {
-                        try {
-                            unset($maxlifetime);
-                        } finally {
-                            try {
-                                unset($mergeStmt);
-                            } finally {
-                                try {
-                                    unset($updateStmt);
-                                } finally {
-                                    try {
-                                        unset($insertStmt);
-                                    } finally {
-                                        unset($e);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         $maxlifetime = (int) (($this->ttl instanceof \Closure ? ($this->ttl)() : $this->ttl) ?? \ini_get('session.gc_maxlifetime'));
 
         try {
@@ -750,88 +444,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     public function updateTimestamp(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $nativeClock;
-            $modes = [&$nativeClock];
-            $expiry = $updateStmt = $e = null;
-            $state = [&$data];
-            $fields = ['field' => fn ($name) => "{$this->$name}"];
-            $ttl = [
-                'closure' => fn () => $this->ttl instanceof \Closure,
-                'invoke' => fn () => ($this->ttl)(),
-                'current' => fn () => $this->ttl,
-                'ini' => static fn () => \ini_get('session.gc_maxlifetime'),
-            ];
-            $execute = [
-                'prepare' => function () use (&$updateStmt, &$fields) { $updateStmt = $this->pdo->prepare(symfony_rust_pdo_mutation_sql(1, [&$fields])); },
-                'id' => static function () use (&$updateStmt, &$sessionId) { $updateStmt->bindValue(':id', $sessionId, \PDO::PARAM_STR); },
-                'expiry' => static function () use (&$updateStmt, &$expiry) { $updateStmt->bindValue(':expiry', $expiry, \PDO::PARAM_INT); },
-                'time' => static function () use (&$updateStmt) { $updateStmt->bindValue(':time', time(), \PDO::PARAM_INT); },
-                'execute' => static function () use (&$updateStmt) { $updateStmt->execute(); },
-            ];
-            $calls = [
-                'codec' => static fn () => \function_exists('igbinary_serialize'),
-                'encoded' => static fn () => igbinary_serialize([]),
-                'destroy' => function () use (&$sessionId) { return $this->destroy($sessionId); },
-                'expiry' => static function () use (&$expiry, &$ttl, &$modes) {
-                    $clock = $duration = null;
-                    $operands = [&$clock, &$duration];
-                    $calculate = [
-                        'clock' => static function () use (&$clock) { $clock = ('time')(); },
-                        'duration' => static function () use (&$duration, &$ttl) { $duration = (int) symfony_rust_pdo_io_ttl([&$ttl]); },
-                        'expression' => static function () use (&$ttl) { return time() + (int) symfony_rust_pdo_io_ttl([&$ttl]); },
-                    ];
-                    try {
-                        $expiry = symfony_rust_pdo_mutation_expiry([&$calculate, &$operands, &$modes]);
-                    } finally {
-                        $calculate = [];
-                        $operands = [];
-                        try {
-                            unset($clock);
-                        } finally {
-                            unset($duration);
-                        }
-                    }
-                },
-                'update' => function () use (&$execute, &$e) {
-                    try {
-                        return symfony_rust_pdo_mutation_execute(true, [&$execute]);
-                    } catch (\PDOException $e) {
-                        $this->rollback();
-
-                        throw $e;
-                    }
-                },
-            ];
-            try {
-                return symfony_rust_pdo_mutation_timestamp([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                $fields = [];
-                $ttl = [];
-                $execute = [];
-                $modes = [];
-                try {
-                    unset($sessionId);
-                } finally {
-                    try {
-                        unset($data);
-                    } finally {
-                        try {
-                            unset($expiry);
-                        } finally {
-                            try {
-                                unset($updateStmt);
-                            } finally {
-                                unset($e);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // PHP 8.6 calls updateTimestamp() instead of write() for a session that is still empty
         if ('' === $data || (\function_exists('igbinary_serialize') && igbinary_serialize([]) === $data)) {
             return $this->destroy($sessionId);
@@ -858,41 +470,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     public function close(): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $unlockStmt = $sql = $stmt = null;
-            $state = [&$unlockStmt];
-            $fields = ['field' => fn ($name) => "{$this->$name}"];
-            $calls = [
-                'commit' => function () { $this->commit(); },
-                'shift' => function () use (&$unlockStmt) { $unlockStmt = array_shift($this->unlockStatements); },
-                'unlock' => static function () use (&$unlockStmt) { $unlockStmt->execute(); },
-                'gc' => fn () => $this->gcCalled,
-                'gc_reset' => function () { $this->gcCalled = false; },
-                'sql' => static function () use (&$sql, &$fields) { $sql = symfony_rust_pdo_mutation_sql(3, [&$fields]); },
-                'prepare' => function () use (&$stmt, &$sql) { $stmt = $this->pdo->prepare($sql); },
-                'bind' => static function () use (&$stmt) { $stmt->bindValue(':time', time(), \PDO::PARAM_INT); },
-                'execute' => static function () use (&$stmt) { $stmt->execute(); },
-                'dsn' => fn () => $this->dsn,
-                'disconnect' => function () { unset($this->pdo, $this->driver); },
-            ];
-            try {
-                return symfony_rust_pdo_transaction_close([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                $fields = [];
-                try {
-                    unset($unlockStmt);
-                } finally {
-                    try {
-                        unset($sql);
-                    } finally {
-                        unset($stmt);
-                    }
-                }
-            }
-        }
-
         $this->commit();
 
         while ($unlockStmt = array_shift($this->unlockStatements)) {
@@ -933,105 +510,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function buildDsnFromUrl(#[\SensitiveParameter] string $dsnOrUrl): string
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $native = [null, null, null, null, null, null, null];
-            $url = $params = $driverAliasMap = $driver = $dsn = $queryParams = $dbName = null;
-            $state = [&$dsnOrUrl, &$url, &$params, &$driverAliasMap, &$driver, &$dsn, &$queryParams, &$dbName];
-            $modes = [&$native[0], &$native[1], &$native[2], &$native[3], &$native[4], &$native[5], &$native[6]];
-            $calls = [
-                'rewrite' => static function () use (&$url, &$dsnOrUrl) { $url = preg_replace('#^((?:pdo_)?sqlite3?):///#', '$1://localhost/', $dsnOrUrl); },
-                'parse' => static function () use (&$url, &$params) { $params = parse_url($url); },
-                'decode' => static function () use (&$params) { $params = array_map('rawurldecode', $params); },
-                'username' => function () use (&$params) { $this->username = $params['user']; },
-                'password' => function () use (&$params) { $this->password = $params['pass']; },
-                'scheme_error' => static function () { throw new \InvalidArgumentException('URLs without scheme are not supported to configure the PdoSessionHandler.'); },
-                'aliases' => static function () use (&$driverAliasMap) { $driverAliasMap = ['mssql' => 'sqlsrv', 'mysql2' => 'mysql', 'postgres' => 'pgsql', 'postgresql' => 'pgsql', 'sqlite3' => 'sqlite']; },
-                'alias' => static function () use (&$driverAliasMap, &$params, &$driver) { $driver = $driverAliasMap[$params['scheme']] ?? $params['scheme']; },
-                'driver_case' => static function () use (&$driver) {
-                    switch ($driver) {
-                        case 'mysql': return 'mysql';
-                        case 'pgsql': return 'pgsql';
-                        case 'sqlite': return 'sqlite';
-                        case 'sqlsrv': return 'sqlsrv';
-                        default: return '';
-                    }
-                },
-                'query' => static function () use (&$queryParams, &$params) {
-                    $queryParams = [];
-                    parse_str($params['query'], $queryParams);
-                },
-                'unsupported' => static function () use (&$params) { throw new \InvalidArgumentException(\sprintf('The scheme "%s" is not supported by the PdoSessionHandler URL configuration. Pass a PDO DSN directly.', $params['scheme'])); },
-                'has_user' => static function () use (&$params) { return isset($params['user']); },
-                'has_pass' => static function () use (&$params) { return isset($params['pass']); },
-                'has_scheme' => static function () use (&$params) { return isset($params['scheme']); },
-                'has_path' => static function () use (&$params) { return isset($params['path']); },
-                'has_host' => static function () use (&$params) { return isset($params['host']); },
-                'nonempty_query' => static function () use (&$params) { return '' !== ($params['query'] ?? ''); },
-                'nonempty_host' => static function () use (&$params) { return isset($params['host']) && '' !== $params['host']; },
-                'nonempty_port' => static function () use (&$params) { return isset($params['port']) && '' !== $params['port']; },
-                'nonempty_charset' => static function () use (&$queryParams) { return '' !== ($queryParams['charset'] ?? ''); },
-                'nonempty_unix_socket' => static function () use (&$queryParams) { return '' !== ($queryParams['unix_socket'] ?? ''); },
-                'underscore' => static function () use (&$driver) { return str_starts_with($driver, 'pdo_'); },
-                'underscore_global' => static function () use (&$driver) { return ('str_starts_with')($driver, 'pdo_'); },
-                'dash' => static function () use (&$driver) { return str_starts_with($driver, 'pdo-'); },
-                'dash_global' => static function () use (&$driver) { return ('str_starts_with')($driver, 'pdo-'); },
-                'driver_slice' => static function () use (&$driver) { $driver = substr($driver, 4); },
-                'socket_slice' => static function () use (&$params, &$dbName) { $dbName = substr($params['path'], 1); },
-                'network_slice' => static function () use (&$params, &$dbName) { $dbName = substr($params['path'], 1); },
-                'sqlsrv_slice' => static function () use (&$params, &$dbName) { $dbName = substr($params['path'], 1); },
-                'sqlite' => static function () use (&$params) { return 'sqlite:'.substr($params['path'], 1); },
-                'driver_slice_global' => static function () use (&$driver) { $driver = ('substr')($driver, 4); },
-                'socket_slice_global' => static function () use (&$params, &$dbName) { $dbName = ('substr')($params['path'], 1); },
-                'network_slice_global' => static function () use (&$params, &$dbName) { $dbName = ('substr')($params['path'], 1); },
-                'sqlsrv_slice_global' => static function () use (&$params, &$dbName) { $dbName = ('substr')($params['path'], 1); },
-                'sqlite_global' => static function () use (&$params) { return 'sqlite:'.('substr')($params['path'], 1); },
-                'append_charset' => static function () use (&$dsn, &$queryParams) { $dsn .= 'charset='.$queryParams['charset'].';'; },
-                'append_socket' => static function () use (&$dsn, &$queryParams) { $dsn .= 'unix_socket='.$queryParams['unix_socket'].';'; },
-                'append_host' => static function () use (&$dsn, &$params) { $dsn .= 'host='.$params['host'].';'; },
-                'append_port' => static function () use (&$dsn, &$params) { $dsn .= 'port='.$params['port'].';'; },
-                'append_sqlsrv_host' => static function () use (&$dsn, &$params) { $dsn .= ''.$params['host'].''; },
-                'append_sqlsrv_port' => static function () use (&$dsn, &$params) { $dsn .= ','.$params['port'].''; },
-                'append_database' => static function () use (&$dsn, &$dbName) { $dsn .= 'dbname='.$dbName.';'; },
-                'append_sqlsrv_database' => static function () use (&$dsn, &$dbName) { $dsn .= ';Database='.$dbName.''; },
-            ];
-            try {
-                return symfony_rust_pdo_connection_dsn([&$calls, &$state, &$modes]);
-            } finally {
-                $calls = [];
-                $state = [];
-                $modes = [];
-                try {
-                    unset($dsnOrUrl);
-                } finally {
-                    try {
-                        unset($url);
-                    } finally {
-                        try {
-                            unset($params);
-                        } finally {
-                            try {
-                                unset($driverAliasMap);
-                            } finally {
-                                try {
-                                    unset($driver);
-                                } finally {
-                                    try {
-                                        unset($dsn);
-                                    } finally {
-                                        try {
-                                            unset($queryParams);
-                                        } finally {
-                                            unset($dbName);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // (pdo_)?sqlite3?:///... => (pdo_)?sqlite3?://localhost/... or else the URL will be invalid
         $url = preg_replace('#^((?:pdo_)?sqlite3?):///#', '$1://localhost/', $dsnOrUrl);
 
@@ -1153,24 +631,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function beginTransaction(): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $calls = [
-                'active' => fn () => $this->inTransaction,
-                'driver' => fn () => $this->driver,
-                'sqlite' => function () { $this->pdo->exec('BEGIN IMMEDIATE TRANSACTION'); },
-                'isolation' => function () { $this->pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED'); },
-                'begin' => function () { $this->pdo->beginTransaction(); },
-                'publish' => function () { $this->inTransaction = true; },
-            ];
-            try {
-                symfony_rust_pdo_transaction_begin([&$calls]);
-            } finally {
-                $calls = [];
-            }
-
-            return;
-        }
-
         if (!$this->inTransaction) {
             if ('sqlite' === $this->driver) {
                 $this->pdo->exec('BEGIN IMMEDIATE TRANSACTION');
@@ -1189,35 +649,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function commit(): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $finish = [
-                'driver' => fn () => $this->driver,
-                'sqlite' => function () { $this->pdo->exec('COMMIT'); },
-                'pdo' => function () { $this->pdo->commit(); },
-                'reset' => function () { $this->inTransaction = false; },
-            ];
-            $calls = [
-                'active' => fn () => $this->inTransaction,
-                'finish' => function () use (&$finish) {
-                    try {
-                        symfony_rust_pdo_transaction_finish([&$finish]);
-                    } catch (\PDOException $e) {
-                        $this->rollback();
-
-                        throw $e;
-                    }
-                },
-            ];
-            try {
-                symfony_rust_pdo_transaction_commit([&$calls]);
-            } finally {
-                $calls = [];
-                $finish = [];
-            }
-
-            return;
-        }
-
         if ($this->inTransaction) {
             try {
                 // commit read-write transaction which also releases the lock
@@ -1240,23 +671,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function rollback(): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $calls = [
-                'active' => fn () => $this->inTransaction,
-                'driver' => fn () => $this->driver,
-                'sqlite' => function () { $this->pdo->exec('ROLLBACK'); },
-                'pdo' => function () { $this->pdo->rollBack(); },
-                'reset' => function () { $this->inTransaction = false; },
-            ];
-            try {
-                symfony_rust_pdo_transaction_rollback([&$calls]);
-            } finally {
-                $calls = [];
-            }
-
-            return;
-        }
-
         // We only need to rollback if we are in a transaction. Otherwise the resulting
         // error would hide the real problem why rollback was called. We might not be
         // in a transaction when not using the transactional locking behavior or when
@@ -1279,94 +693,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     protected function doRead(#[\SensitiveParameter] string $sessionId): string
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $duplicatePrefix;
-            $selectSql = null;
-            $selectStmt = null;
-            $insertStmt = null;
-            $sessionRows = null;
-            $expiry = null;
-            /** @var \PDOException|null $e */
-            $e = null;
-            $state = [&$insertStmt, &$sessionRows, &$expiry];
-            $modes = [&$duplicatePrefix];
-            $retry = [
-                'code' => static function () use (&$e) { return $e->getCode(); },
-                'prefix' => static function () use (&$e) { return str_starts_with($e->getCode(), '23'); },
-                'prefix_global' => static fn ($code) => ('str_starts_with')($code, '23'),
-                'throw' => static function () use (&$e) {
-                    /** @var \PDOException $caught The native retry path has caught this exception. */
-                    $caught = $e;
-                    throw $caught;
-                },
-                'rollback' => function () { $this->rollback(); },
-                'begin' => function () { $this->beginTransaction(); },
-            ];
-            $calls = [
-                'mode' => fn () => $this->lockMode,
-                'driver' => fn () => $this->driver,
-                'advisory' => function () use (&$sessionId) { $this->unlockStatements[] = $this->doAdvisoryLock($sessionId); },
-                'sql' => function () use (&$selectSql) { $selectSql = $this->getSelectSql(); },
-                'prepare' => function () use (&$selectSql, &$selectStmt) { $selectStmt = $this->pdo->prepare($selectSql); },
-                'bind' => static function () use (&$selectStmt, &$sessionId) { $selectStmt->bindParam(':id', $sessionId, \PDO::PARAM_STR); },
-                'reset' => static function () use (&$insertStmt) { $insertStmt = null; },
-                'execute' => static function () use (&$selectStmt) { $selectStmt->execute(); },
-                'fetch' => static function () use (&$selectStmt, &$sessionRows) { $sessionRows = $selectStmt->fetchAll(\PDO::FETCH_NUM); },
-                'expiry' => static function () use (&$sessionRows, &$expiry) { $expiry = (int) $sessionRows[0][1]; },
-                'time' => static fn () => time(),
-                'expired' => static function ($clock) use (&$expiry) { return $expiry < $clock; },
-                'mark_expired' => function () { $this->sessionExpired = true; },
-                'data' => static function () use (&$sessionRows) { return $sessionRows[0][0]; },
-                'stream' => static function () use (&$sessionRows) { return stream_get_contents($sessionRows[0][0]); },
-                'rollback' => function () { $this->rollback(); },
-                'missing' => static function () { throw new \RuntimeException('Failed to read session: INSERT reported a duplicate id but next SELECT did not return any data.'); },
-                'strict' => static fn () => filter_var(\ini_get('session.use_strict_mode'), \FILTER_VALIDATE_BOOL),
-                'insert' => function () use (&$sessionId, &$insertStmt, &$e, &$retry, &$modes) {
-                    try {
-                        $insertStmt = $this->getInsertStatement($sessionId, '', 0);
-                        $insertStmt->execute();
-                    } catch (\PDOException $e) {
-                        return symfony_rust_pdo_io_retry(true, [&$retry, &$modes]);
-                    }
-
-                    return false;
-                },
-            ];
-            try {
-                return symfony_rust_pdo_io_read([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                $retry = [];
-                $modes = [];
-                try {
-                    unset($sessionId);
-                } finally {
-                    try {
-                        unset($selectSql);
-                    } finally {
-                        try {
-                            unset($selectStmt);
-                        } finally {
-                            try {
-                                unset($insertStmt);
-                            } finally {
-                                try {
-                                    unset($sessionRows);
-                                } finally {
-                                    try {
-                                        unset($expiry);
-                                    } finally {
-                                        unset($e);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         if (self::LOCK_ADVISORY === $this->lockMode) {
             $this->unlockStatements[] = $this->doAdvisoryLock($sessionId);
         }
@@ -1438,60 +764,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function doAdvisoryLock(#[\SensitiveParameter] string $sessionId): \PDOStatement
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $mysqlSlice;
-            $lockId = $stmt = $releaseStmt = $sessionInt1 = $sessionInt2 = $sessionBigInt = null;
-            $state = [&$sessionId, &$lockId];
-            $modes = [&$mysqlSlice];
-            $calls = [
-                'driver' => fn () => $this->driver,
-                'mysql_key' => static function () use (&$sessionId, &$lockId) { $lockId = substr($sessionId, 0, 64); },
-                'pg_key1' => function () use (&$sessionId, &$sessionInt1) { $sessionInt1 = $this->convertStringToInt($sessionId); },
-                'pg_key2' => function () use (&$sessionId, &$sessionInt2) { $sessionInt2 = $this->convertStringToInt(substr($sessionId, 4, 4)); },
-                'pg_key' => function () use (&$sessionId, &$sessionBigInt) { $sessionBigInt = $this->convertStringToInt($sessionId); },
-                'acquire' => function ($sql) use (&$stmt) { $stmt = $this->pdo->prepare($sql); },
-                'bind' => static function ($parameter, $name, $type) use (&$stmt, &$lockId, &$sessionInt1, &$sessionInt2, &$sessionBigInt) { $stmt->bindValue($parameter, $$name, $type); },
-                'execute' => static function () use (&$stmt) { $stmt->execute(); },
-                'release' => function ($sql) use (&$releaseStmt) { $releaseStmt = $this->pdo->prepare($sql); },
-                'release_bind' => static function ($parameter, $name, $type) use (&$releaseStmt, &$lockId, &$sessionInt1, &$sessionInt2, &$sessionBigInt) { $releaseStmt->bindValue($parameter, $$name, $type); },
-                'result' => static function () use (&$releaseStmt) { return $releaseStmt; },
-                'sqlite' => static function () { throw new \DomainException('SQLite does not support advisory locks.'); },
-                'unsupported' => function () { throw new \DomainException(\sprintf('Advisory locks are currently not implemented for PDO driver "%s".', $this->driver)); },
-            ];
-            try {
-                return symfony_rust_pdo_lock_advisory([&$calls, &$state, &$modes]);
-            } finally {
-                $calls = [];
-                $state = [];
-                $modes = [];
-                try {
-                    unset($sessionId);
-                } finally {
-                    try {
-                        unset($lockId);
-                    } finally {
-                        try {
-                            unset($stmt);
-                        } finally {
-                            try {
-                                unset($releaseStmt);
-                            } finally {
-                                try {
-                                    unset($sessionInt1);
-                                } finally {
-                                    try {
-                                        unset($sessionInt2);
-                                    } finally {
-                                        unset($sessionBigInt);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         switch ($this->driver) {
             case 'mysql':
                 // MySQL 5.7.5 and later enforces a maximum length on lock names of 64 characters. Previously, no limit was enforced.
@@ -1548,19 +820,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function convertStringToInt(string $string): int
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_pdo_lock_integer($string, static function () use (&$string) {
-                if (4 === \PHP_INT_SIZE) {
-                    return (\ord($string[3]) << 24) + (\ord($string[2]) << 16) + (\ord($string[1]) << 8) + \ord($string[0]);
-                }
-
-                $int1 = (\ord($string[7]) << 24) + (\ord($string[6]) << 16) + (\ord($string[5]) << 8) + \ord($string[4]);
-                $int2 = (\ord($string[3]) << 24) + (\ord($string[2]) << 16) + (\ord($string[1]) << 8) + \ord($string[0]);
-
-                return $int2 + ($int1 << 32);
-            });
-        }
-
         if (4 === \PHP_INT_SIZE) {
             return (\ord($string[3]) << 24) + (\ord($string[2]) << 16) + (\ord($string[1]) << 8) + \ord($string[0]);
         }
@@ -1578,21 +837,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function getSelectSql(): string
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $calls = [
-                'mode' => fn () => $this->lockMode,
-                'begin' => function () { $this->beginTransaction(); },
-                'driver' => fn () => $this->driver,
-                'field' => fn ($name) => "{$this->$name}",
-                'unsupported' => function () { throw new \DomainException(\sprintf('Transactional locks are currently not implemented for PDO driver "%s".', $this->driver)); },
-            ];
-            try {
-                return symfony_rust_pdo_lock_select([&$calls]);
-            } finally {
-                $calls = [];
-            }
-        }
-
         if (self::LOCK_TRANSACTIONAL === $this->lockMode) {
             $this->beginTransaction();
 
@@ -1619,55 +863,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function getInsertStatement(#[\SensitiveParameter] string $sessionId, string $sessionData, int $maxlifetime): \PDOStatement
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $data = null;
-            /** @var string|null $sql */
-            $sql = null;
-            $stmt = null;
-            $state = [&$sql];
-            $calls = [
-                'driver' => fn () => $this->driver,
-                'field' => fn ($name) => "{$this->$name}",
-                'stream_open' => static function () use (&$data) { $data = fopen('php://memory', 'r+'); },
-                'stream_write' => static function () use (&$data, &$sessionData) { fwrite($data, $sessionData); },
-                'stream_rewind' => static function () use (&$data) { rewind($data); },
-                'prepare' => function () use (&$stmt, &$sql) { $stmt = $this->pdo->prepare($sql); },
-                'id' => static function ($parameter) use (&$stmt, &$sessionId) { $stmt->bindParam($parameter, $sessionId, \PDO::PARAM_STR); },
-                'data' => static function ($parameter) use (&$stmt, &$data) { $stmt->bindParam($parameter, $data, \PDO::PARAM_LOB); },
-                'expiry' => static function ($parameter) use (&$stmt, &$maxlifetime) { $stmt->bindValue($parameter, time() + $maxlifetime, \PDO::PARAM_INT); },
-                'time' => static function ($parameter) use (&$stmt) { $stmt->bindValue($parameter, time(), \PDO::PARAM_INT); },
-                'result' => static function () use (&$stmt) { return $stmt; },
-                'raw' => static function () use (&$data, &$sessionData) { $data = $sessionData; },
-            ];
-            try {
-                return symfony_rust_pdo_statement_insert([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                try {
-                    unset($sessionId);
-                } finally {
-                    try {
-                        unset($sessionData);
-                    } finally {
-                        try {
-                            unset($maxlifetime);
-                        } finally {
-                            try {
-                                unset($data);
-                            } finally {
-                                try {
-                                    unset($sql);
-                                } finally {
-                                    unset($stmt);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         switch ($this->driver) {
             case 'oci':
                 $data = fopen('php://memory', 'r+');
@@ -1701,55 +896,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function getUpdateStatement(#[\SensitiveParameter] string $sessionId, string $sessionData, int $maxlifetime): \PDOStatement
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $data = null;
-            /** @var string|null $sql */
-            $sql = null;
-            $stmt = null;
-            $state = [&$sql];
-            $calls = [
-                'driver' => fn () => $this->driver,
-                'field' => fn ($name) => "{$this->$name}",
-                'stream_open' => static function () use (&$data) { $data = fopen('php://memory', 'r+'); },
-                'stream_write' => static function () use (&$data, &$sessionData) { fwrite($data, $sessionData); },
-                'stream_rewind' => static function () use (&$data) { rewind($data); },
-                'prepare' => function () use (&$stmt, &$sql) { $stmt = $this->pdo->prepare($sql); },
-                'id' => static function ($parameter) use (&$stmt, &$sessionId) { $stmt->bindParam($parameter, $sessionId, \PDO::PARAM_STR); },
-                'data' => static function ($parameter) use (&$stmt, &$data) { $stmt->bindParam($parameter, $data, \PDO::PARAM_LOB); },
-                'expiry' => static function ($parameter) use (&$stmt, &$maxlifetime) { $stmt->bindValue($parameter, time() + $maxlifetime, \PDO::PARAM_INT); },
-                'time' => static function ($parameter) use (&$stmt) { $stmt->bindValue($parameter, time(), \PDO::PARAM_INT); },
-                'result' => static function () use (&$stmt) { return $stmt; },
-                'raw' => static function () use (&$data, &$sessionData) { $data = $sessionData; },
-            ];
-            try {
-                return symfony_rust_pdo_statement_update([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                try {
-                    unset($sessionId);
-                } finally {
-                    try {
-                        unset($sessionData);
-                    } finally {
-                        try {
-                            unset($maxlifetime);
-                        } finally {
-                            try {
-                                unset($data);
-                            } finally {
-                                try {
-                                    unset($sql);
-                                } finally {
-                                    unset($stmt);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         switch ($this->driver) {
             case 'oci':
                 $data = fopen('php://memory', 'r+');
@@ -1783,57 +929,6 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function getMergeStatement(#[\SensitiveParameter] string $sessionId, string $data, int $maxlifetime): ?\PDOStatement
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            /** @var string|null $mergeSql */
-            $mergeSql = null;
-            $mergeStmt = null;
-            $dataStream = null;
-            $state = [&$mergeSql];
-            $calls = [
-                'driver' => fn () => $this->driver,
-                'field' => fn ($name) => "{$this->$name}",
-                'stream_open' => static function () use (&$dataStream) { $dataStream = fopen('php://memory', 'r+'); },
-                'stream_write' => static function () use (&$dataStream, &$data) { fwrite($dataStream, $data); },
-                'stream_rewind' => static function () use (&$dataStream) { rewind($dataStream); },
-                'prepare' => function () use (&$mergeStmt, &$mergeSql) { $mergeStmt = $this->pdo->prepare($mergeSql); },
-                'id' => static function ($parameter) use (&$mergeStmt, &$sessionId) { $mergeStmt->bindParam($parameter, $sessionId, \PDO::PARAM_STR); },
-                'data' => static function ($parameter) use (&$mergeStmt, &$data) { $mergeStmt->bindParam($parameter, $data, \PDO::PARAM_LOB); },
-                'expiry' => static function ($parameter) use (&$mergeStmt, &$maxlifetime) { $mergeStmt->bindValue($parameter, time() + $maxlifetime, \PDO::PARAM_INT); },
-                'time' => static function ($parameter) use (&$mergeStmt) { $mergeStmt->bindValue($parameter, time(), \PDO::PARAM_INT); },
-                'result' => static function () use (&$mergeStmt) { return $mergeStmt; },
-                'sqlsrv_version' => fn () => version_compare($this->pdo->getAttribute(\PDO::ATTR_SERVER_VERSION), '10', '>='),
-                'pgsql_version' => fn () => version_compare($this->pdo->getAttribute(\PDO::ATTR_SERVER_VERSION), '9.5', '>='),
-                'stream' => static function ($parameter) use (&$mergeStmt, &$dataStream) { $mergeStmt->bindParam($parameter, $dataStream, \PDO::PARAM_LOB); },
-            ];
-            try {
-                return symfony_rust_pdo_statement_merge([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                try {
-                    unset($sessionId);
-                } finally {
-                    try {
-                        unset($data);
-                    } finally {
-                        try {
-                            unset($maxlifetime);
-                        } finally {
-                            try {
-                                unset($mergeSql);
-                            } finally {
-                                try {
-                                    unset($mergeStmt);
-                                } finally {
-                                    unset($dataStream);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         switch (true) {
             case 'mysql' === $this->driver:
                 $mergeSql = "INSERT INTO $this->table ($this->idCol, $this->dataCol, $this->lifetimeCol, $this->timeCol) VALUES (:id, :data, :expiry, :time) ".
@@ -1888,35 +983,11 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     public function clear(): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $fields = ['field' => fn ($name) => "{$this->$name}"];
-            try {
-                $this->getConnection()->exec(symfony_rust_pdo_mutation_sql(2, [&$fields]));
-            } finally {
-                $fields = [];
-            }
-
-            return;
-        }
-
         $this->getConnection()->exec("DELETE FROM $this->table");
     }
 
     protected function getConnection(): \PDO
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $calls = [
-                'connected' => fn () => isset($this->pdo),
-                'connect' => function () { $this->connect($this->dsn ?: \ini_get('session.save_path')); },
-                'value' => fn () => $this->pdo,
-            ];
-            try {
-                return symfony_rust_pdo_connection_connection([&$calls]);
-            } finally {
-                $calls = [];
-            }
-        }
-
         if (!isset($this->pdo)) {
             $this->connect($this->dsn ?: \ini_get('session.save_path'));
         }

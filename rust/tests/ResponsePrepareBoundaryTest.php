@@ -41,7 +41,7 @@ final class ResponsePrepareBoundaryTest extends TestCase
         self::assertSame('9', $headers->get('Content-Length'));
         self::assertNull($response->headers->get('Content-Length'));
         self::assertSame('', $response->getContent());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_prepare', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_prepare', $response->frames, true));
     }
 
     #[DataProvider('provideLengths')]
@@ -140,7 +140,7 @@ final class ResponsePrepareBoundaryTest extends TestCase
         $response->prepare(Request::create('https://example.test/'));
         self::assertTrue($cookie->isSecure());
         self::assertSame([], $response->headers->getCookies());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_prepare', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_prepare', $response->frames, true));
     }
 
     public function testCookiesKeepMagicCallsArgumentsAndArrayOrder()
@@ -373,6 +373,6 @@ final class ResponsePrepareBoundaryTest extends TestCase
         $response->setContentSafe(false);
         self::assertSame('Safe', $response->headers->get('Preference-Applied'));
         self::assertSame([['Prefer', false], ['Prefer', false], ['Prefer', false]], $response->calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_safe', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_safe', $response->frames, true));
     }
 }
