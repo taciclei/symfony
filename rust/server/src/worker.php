@@ -32,30 +32,33 @@ use Symfony\Component\HttpKernel\TerminableInterface;
     // milliseconds, with 32 bits.
     stream_set_timeout($socket, 2_000_000);
     if (null !== $path) {
-        $able = function_exists('pcntl_fork') && function_exists('pcntl_waitpid') && function_exists('posix_kill');
+        $able = true;
+        foreach (['pcntl_fork', 'pcntl_waitpid', 'posix_kill', 'stream_socket_client', 'getmypid'] as $function) {
+            $able = $able && function_exists($function);
+        }
         fwrite($socket, $able ? '1' : '0');
         $workers = [];
         $forked = null;
-        while ($able && (false !== ($command = fgets($socket)) || !feof($socket))) {
-            // Only this process collects a stopped worker, so an identifier
-            // in this list never belongs to another program.
+        // Every line asks for a worker.
+        while ($able && (false !== ($line = fgets($socket)) || !feof($socket))) {
+            if (false === $line) {
+                continue;
+            }
             while (0 < $id = pcntl_waitpid(-1, $status, \WNOHANG)) {
                 unset($workers[$id]);
             }
-            if ("fork\n" !== $command) {
-                if (isset($workers[$id = (int) $command])) {
-                    posix_kill($id, \SIGKILL);
-                }
-            } elseif (0 < $forked = pcntl_fork()) {
-                $workers[$forked] = true;
-            } elseif (0 === $forked) {
-                break;
-            } else {
+            if (0 > $forked = pcntl_fork()) {
                 fwrite(\STDERR, "Unable to fork a worker.\n");
                 exit(1);
             }
+            if (!$forked) {
+                break;
+            }
+            $workers[$forked] = true;
         }
         if (0 !== $forked) {
+            // Only this process collects a stopped worker, so an identifier
+            // in this list never belongs to another program.
             foreach ($workers as $id => $_) {
                 posix_kill($id, \SIGKILL);
             }
@@ -63,6 +66,11 @@ use Symfony\Component\HttpKernel\TerminableInterface;
             @unlink($path) && @rmdir(dirname($path));
             exit(0);
         }
+        // The application and its commands must not read the requests for new
+        // workers. This file becomes the standard input.
+        fclose($socket);
+        fclose(\STDIN);
+        $input = fopen('/dev/null', 'r');
         if (!$socket = stream_socket_client('unix://'.$path)) {
             exit(1);
         }

@@ -21,6 +21,15 @@ return new class implements HttpKernelInterface {
         while ('/stuck' === $request->getPathInfo()) {
         }
 
+        if ('/stdin' === $request->getPathInfo()) {
+            return new Response('read: '.shell_exec('sleep 1; head -n 1'));
+        }
+        if ('/include' === $request->getPathInfo()) {
+            $file = $request->server->get('QUERY_STRING');
+
+            return new Response((include $file).' '.(int) opcache_is_script_cached($file));
+        }
+
         return new Response(getmypid().' '.posix_getppid());
     }
 };

@@ -2,6 +2,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,12 @@ struct Server {
 
 impl Server {
     fn start(options: &[&str]) -> Self {
+        Self::start_in(&std::env::temp_dir(), options)
+    }
+
+    fn start_in(directory: &Path, options: &[&str]) -> Self {
         let mut process = Command::new(env!("CARGO_BIN_EXE_symfony-server"))
+            .env("TMPDIR", directory)
             .args(["--listen", "127.0.0.1:0", "--php", &php()])
             .args(options)
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/workers.php"))
@@ -50,9 +56,15 @@ impl Server {
         text
     }
 
+    /// The private directory of a parent.
+    fn files(&self, number: usize) -> PathBuf {
+        std::env::temp_dir().join(format!("symfony-server-{}-{number}", self.process.id()))
+    }
+
     /// The identifiers of a worker and of its parent.
     fn worker(&self) -> (String, String) {
         let text = self.text("/");
+        assert!(text.starts_with("HTTP/1.1 200 "), "{text}");
         let body = text.split("\r\n\r\n").nth(1).unwrap();
         let (id, parent) = body.split_once(' ').unwrap_or_else(|| panic!("{text}"));
         (id.to_owned(), parent.to_owned())
@@ -72,7 +84,7 @@ fn php() -> String {
 
 /// These extensions are optional: without them, workers are separate.
 fn can_fork() -> bool {
-    let code = "exit((int) !(function_exists('pcntl_fork') && function_exists('posix_kill')));";
+    let code = "exit((int) !(function_exists('pcntl_fork') && function_exists('posix_getppid')));";
     let status = Command::new(php()).args(["-r", code]).status().unwrap();
     if !status.success() {
         eprintln!("skipped: pcntl or posix is missing");
@@ -125,6 +137,9 @@ fn workers_have_the_same_parent() {
 
 #[test]
 fn a_php_without_pcntl_keeps_separate_workers() {
+    if !can_fork() {
+        return;
+    }
     let options = ["--workers", "2", "--php-arg", "-d", "--php-arg"];
     let server = Server::start(&[&options[..], &["disable_functions=pcntl_fork"]].concat());
     let text = server.text("/");
@@ -169,7 +184,7 @@ fn nothing_survives_a_killed_server() {
         return;
     }
     let mut server = Server::start(&["--workers", "1"]);
-    let files = std::env::temp_dir().join(format!("symfony-server-{}-0", server.process.id()));
+    let files = server.files(0);
     assert!(files.exists());
     let (worker, parent) = server.worker();
     let request = server.open("/stuck");
@@ -184,6 +199,9 @@ fn nothing_survives_a_killed_server() {
 
 #[test]
 fn an_idle_worker_has_no_time_limit() {
+    if !can_fork() {
+        return;
+    }
     let options = ["--workers", "1", "--php-arg", "-d", "--php-arg"];
     for functions in ["", "pcntl_fork"] {
         let disabled = format!("disable_functions={functions}");
@@ -198,5 +216,86 @@ fn an_idle_worker_has_no_time_limit() {
         let first = server.worker();
         std::thread::sleep(Duration::from_millis(1500));
         assert_eq!(first, server.worker());
+    }
+}
+
+#[test]
+fn a_stuck_worker_is_killed_without_its_parent() {
+    if !can_fork() {
+        return;
+    }
+    let server = Server::start(&["--workers", "1", "--timeout", "1"]);
+    let (stuck, parent) = server.worker();
+    let request = server.open("/stuck");
+    kill(&parent);
+    drop(request);
+    wait_for_end(&stuck);
+    assert_ne!(server.worker().1, parent);
+}
+
+#[test]
+fn commands_do_not_read_the_requests_for_workers() {
+    if !can_fork() {
+        return;
+    }
+    let server = Server::start(&["--workers", "2", "--max-requests", "1"]);
+    let mut reader = server.open("/stdin");
+    let ids: Vec<_> = (0..4).map(|_| server.worker().0).collect();
+    let mut text = String::new();
+    reader.read_to_string(&mut text).unwrap();
+    assert!(text.ends_with("\r\n\r\nread: "), "{text}");
+    assert_eq!(ids.len(), 4);
+}
+
+#[test]
+fn a_lost_socket_only_delays_the_next_worker() {
+    if !can_fork() {
+        return;
+    }
+    let server = Server::start(&["--workers", "2", "--max-requests", "2"]);
+    let parent = server.worker().1;
+    std::fs::remove_file(server.files(0).join("workers")).unwrap();
+    // Use both workers. The second one stops the first parent, which must
+    // not remove the directory of the next one.
+    let start = Instant::now();
+    let mut parents = Vec::new();
+    while start.elapsed() < Duration::from_secs(40) && parents.len() < 8 {
+        if server.text("/").starts_with("HTTP/1.1 200 ") {
+            parents.push(server.worker().1);
+        }
+    }
+    assert_eq!(parents.len(), 8);
+    assert_ne!(parents[7], parent);
+    assert!(server.files(1).exists());
+}
+
+#[test]
+fn new_workers_run_the_current_code() {
+    if !can_fork() {
+        return;
+    }
+    let file = std::env::temp_dir().join(format!("symfony-server-code-{}.php", std::process::id()));
+    std::fs::write(&file, "<?php return 'first';").unwrap();
+    let server = Server::start(&["--workers", "1", "--max-requests", "1"]);
+    let path = format!("/include?{}", file.display());
+    assert!(server.text(&path).ends_with("first 1"));
+    assert!(server.text(&path).ends_with("first 1"));
+    // OPcache compares modification times in seconds.
+    std::thread::sleep(Duration::from_millis(1100));
+    std::fs::write(&file, "<?php return 'second';").unwrap();
+    server.text("/");
+    assert!(server.text(&path).ends_with("second 1"));
+    assert!(server.text(&path).ends_with("second 1"));
+    std::fs::remove_file(&file).unwrap();
+}
+
+#[test]
+fn an_unusable_temporary_directory_keeps_separate_workers() {
+    if !can_fork() {
+        return;
+    }
+    for directory in ["/missing".to_owned(), format!("/tmp/{}", "x".repeat(110))] {
+        let server = Server::start_in(Path::new(&directory), &["--workers", "1"]);
+        assert_eq!(server.worker().1, server.process.id().to_string());
     }
 }
