@@ -2572,6 +2572,10 @@ function symfony_rust_directory_times(mixed $directory, mixed $pattern, mixed $s
 {
 }
 
+function symfony_rust_surrogate_body(#[SensitiveParameter] mixed $content, #[SensitiveParameter] mixed $boundary, bool $esi): ?string
+{
+}
+
 function symfony_rust_cached_entry(#[SensitiveParameter] mixed $entries, #[SensitiveParameter] mixed $headers): string|false|null
 {
 }

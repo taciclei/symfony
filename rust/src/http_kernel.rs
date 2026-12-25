@@ -12,6 +12,7 @@ mod events;
 mod leading;
 mod metadata;
 mod named;
+mod surrogate;
 
 pub(crate) use leading::register;
 
