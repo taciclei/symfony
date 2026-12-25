@@ -567,7 +567,7 @@ Subscriber tests cover all declaration formats, virtual calls, argument counts, 
 The Linux workflow compares both backends on PHP 8.5 and now includes the integration and private FPM gates below.
 FPM evidence covers macOS ARM64 with PHP 8.5.6 and the Ubuntu 24.04 runner with PHP 8.5.13.
 The Linux push and pull-request workflows passed on `48efb4cea9`; the latest native source has also passed the complete local release checks.
-ZTS, native Windows and other native PHP versions remain unvalidated.
+Thread-safe PHP (ZTS) is [tested on Linux x86-64](threads/README.md) with PHP 8.5, but not packaged yet. Native Windows and other native PHP versions remain unvalidated.
 
 Static analysis reads `rust/stubs/symfony_rust.php` through the PHPStan and Psalm configurations.
 These declarations are not autoloaded and do not implement a PHP substitute for the extension.

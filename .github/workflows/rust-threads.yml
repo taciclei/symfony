@@ -1,0 +1,90 @@
+name: Rust with threads
+
+on:
+  workflow_dispatch: ~
+  pull_request:
+    paths:
+      - '.github/workflows/rust-threads.yml'
+      - 'rust/Cargo.*'
+      - 'rust/build.rs'
+      - 'rust/src/**'
+      - 'rust/threads/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Project tests with thread-safe PHP
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        env:
+          phpts: zts
+        with:
+          php-version: '8.5'
+          extensions: ctype, curl, dom, fileinfo, intl, mbstring, pcntl, pdo_sqlite, session, simplexml, sockets, xml, xmlwriter
+          coverage: none
+          tools: composer
+      - name: Check that PHP is thread-safe
+        run: |
+          php -r 'echo PHP_VERSION, "\n"; exit(PHP_ZTS ? 0 : 1);'
+      - name: Install Rust
+        id: toolchain
+        run: bash rust/tools/ci-rust.sh
+      - name: Build the extension
+        run: CC=/usr/bin/cc cargo build --release --locked --manifest-path rust/Cargo.toml
+      - name: Install the test runtime
+        run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+      - name: Run the project tests with PHP, then with the extension
+        run: |
+          export SYMFONY_RUST_TEST_EXTENSION="$PWD/rust/target/release/libsymfony_rust.so"
+          tests=(-d memory_limit=-1 rust/test-runtime/vendor/bin/phpunit --bootstrap rust/test-runtime/vendor/autoload.php
+              --no-configuration --do-not-cache-result --colors=never rust/tests)
+          php "${tests[@]}"
+          php -d extension="$SYMFONY_RUST_TEST_EXTENSION" "${tests[@]}"
+
+  frankenphp:
+    name: Concurrent requests in FrankenPHP
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      IMAGE: dunglas/frankenphp@sha256:844173728f930a0d5ce86a2b75255b32966b57842f2a302c63fa2c13db687ffb # 1.14.3-php8.5
+      BENCHMARK: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: composer
+      - name: Install the test runtime
+        run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+      - name: Install Rust
+        run: rustup toolchain install 1.98.0 --profile minimal && rustup default 1.98.0
+      - name: Build the extension and compare its responses with PHP
+        run: |
+          docker run --rm -e BENCHMARK -v "$PWD:/app" -w /app -v "$HOME/.cargo:/root/.cargo" -v "$HOME/.rustup:/root/.rustup" --entrypoint bash "$IMAGE" -euc '
+            apt-get update -qq
+            apt-get install -qq --no-install-recommends gcc libc6-dev libclang-dev pkg-config libpcre2-dev python3 wrk >/dev/null
+            php -r "echo PHP_VERSION, PHP_ZTS ? \" ZTS\n\" : \" NTS\n\"; exit(PHP_ZTS ? 0 : 1);"
+            export PATH="/root/.cargo/bin:$PATH" CC=/usr/bin/cc
+            cargo build --release --locked --manifest-path rust/Cargo.toml --target-dir /tmp/target
+            php -d extension=/tmp/target/release/libsymfony_rust.so --ri symfony_rust
+            python3 rust/threads/check.py /tmp/target/release/libsymfony_rust.so --threads 8 --clients 32
+            [ -n "$BENCHMARK" ] || exit 0
+            cargo build --release --locked --manifest-path rust/server/Cargo.toml --target-dir /tmp/server
+            docker-php-ext-install -j4 pcntl >/dev/null 2>&1
+            nproc
+            python3 rust/threads/benchmark.py /tmp/target/release/libsymfony_rust.so /tmp/server/release/symfony-server
+          '
