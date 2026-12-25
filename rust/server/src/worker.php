@@ -26,6 +26,9 @@ use Symfony\Component\HttpKernel\TerminableInterface;
 // is a socket: requests come in and responses go out as framed messages.
 (static function (string $app): void {
     $socket = fopen('php://fd/0', 'r+');
+    // Both ends may stay idle for days. PHP counts this limit in
+    // milliseconds, with 32 bits.
+    stream_set_timeout($socket, 2_000_000);
     stream_set_read_buffer($socket, 0);
     $send = static function (string $type, string $payload = '') use ($socket): void {
         $frame = pack('V', 1 + strlen($payload)).$type.$payload;
@@ -41,7 +44,7 @@ use Symfony\Component\HttpKernel\TerminableInterface;
             // reading more than asked never takes bytes from it.
             if ('' === $part = (string) fread($socket, max(8192, $size - strlen($data)))) {
                 // The server closed the socket: stop without an error.
-                exit(0);
+                feof($socket) && exit(0);
             }
         }
 
