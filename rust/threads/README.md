@@ -5,7 +5,7 @@ FrankenPHP runs PHP in several threads of one process, so it needs a thread-safe
 - The project tests run with thread-safe PHP, with and without the extension.
 - [check.py](check.py) sends 100,000 random requests to a [small Symfony application](app.php) in FrankenPHP, 32 at a time. Each response must equal the one of PHP alone. A thread starts its script again after 500 requests.
 
-The application covers routes, URL generation, JSON, validation, events, the container and errors. Other components are only covered by the project tests, which use one thread at a time. No test covers thread-safe PHP on macOS or arm64. The [packages](../PACKAGE.md) still exclude thread-safe PHP.
+The application covers routes, URL generation, JSON, validation, events, the container and errors. Other components are only covered by the project tests, which use one thread at a time. The [package workflow](../PACKAGE.md) also runs the project tests with thread-safe PHP on arm64. No test covers it on macOS.
 
 ## Try it
 
