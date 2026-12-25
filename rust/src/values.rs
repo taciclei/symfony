@@ -11,7 +11,9 @@ use std::mem::offset_of;
 
 use crate::registry::{array, copy, key_value, pending_exception};
 
+mod layout;
 mod string_slot;
+pub(crate) use layout::{Layout, slot};
 pub(crate) use string_slot::{Probe, probe_key, string_slot};
 
 unsafe extern "C" {
