@@ -22,12 +22,13 @@ use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Symfony\Component\HttpKernel\TerminableInterface;
 
-// The server embeds this program and runs it with "php -r". Standard input
-// is a socket: requests come in and responses go out as framed messages.
-// With a second argument, this process only forks the workers. They connect to
-// that socket and share the OPcache of this process, as in PHP-FPM.
-(static function (string $app, ?string $path = null): void {
-    $socket = fopen('php://fd/0', 'r+');
+// The server embeds this program and runs it with "php -r". The second
+// argument is the descriptor of a socket: requests come in and responses go
+// out as framed messages. With a third argument, this process only forks the
+// workers. They connect to that socket and share the OPcache of this process,
+// as in PHP-FPM.
+(static function (string $app, string $descriptor, ?string $path = null): void {
+    $socket = fopen('php://fd/'.$descriptor, 'r+');
     // Both ends may stay idle for days. PHP counts this limit in
     // milliseconds, with 32 bits.
     stream_set_timeout($socket, 2_000_000);
@@ -39,13 +40,19 @@ use Symfony\Component\HttpKernel\TerminableInterface;
         fwrite($socket, $able ? '1' : '0');
         $workers = [];
         $forked = null;
-        // Every line asks for a worker.
+        // A line asks for a worker, or contains the identifier of one to stop.
         while ($able && (false !== ($line = fgets($socket)) || !feof($socket))) {
             if (false === $line) {
                 continue;
             }
             while (0 < $id = pcntl_waitpid(-1, $status, \WNOHANG)) {
                 unset($workers[$id]);
+            }
+            // Only this process collects a stopped worker, so an identifier
+            // in this list never belongs to another program.
+            if ("fork\n" !== $line) {
+                isset($workers[(int) $line]) && posix_kill((int) $line, \SIGKILL);
+                continue;
             }
             if (0 > $forked = pcntl_fork()) {
                 fwrite(\STDERR, "Unable to fork a worker.\n");
@@ -57,20 +64,14 @@ use Symfony\Component\HttpKernel\TerminableInterface;
             $workers[$forked] = true;
         }
         if (0 !== $forked) {
-            // Only this process collects a stopped worker, so an identifier
-            // in this list never belongs to another program.
             foreach ($workers as $id => $_) {
                 posix_kill($id, \SIGKILL);
             }
             // The server may have stopped without removing its files.
-            @unlink($path) && @rmdir(dirname($path));
+            @unlink($path);
+            @rmdir(dirname($path));
             exit(0);
         }
-        // The application and its commands must not read the requests for new
-        // workers. This file becomes the standard input.
-        fclose($socket);
-        fclose(\STDIN);
-        $input = fopen('/dev/null', 'r');
         if (!$socket = stream_socket_client('unix://'.$path)) {
             exit(1);
         }
@@ -227,4 +228,4 @@ use Symfony\Component\HttpKernel\TerminableInterface;
         $request = $response = $content = $body = $head = $files = $file = $uploads = $handle = $handles = null;
         null === $final ? $send('I') : $send('G', $final);
     }
-})($argv[1], $argv[2] ?? null);
+})($argv[1], $argv[2], $argv[3] ?? null);

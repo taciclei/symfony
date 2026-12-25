@@ -64,7 +64,7 @@ With the `pcntl` and `posix` extensions, one PHP process forks the workers and t
 
 The first worker starts alone and fills the cache for the others. The forking process stops them all if the server disappears. It uses a private directory in the temporary directory and removes it when it stops. Another process takes its place if it dies.
 
-The server sets `opcache.revalidate_freq` and `opcache.file_update_protection` to 0, so that a new worker loads the current files. Change them with `--php-arg`. With `opcache.validate_timestamps=0`, only a restart of the server loads new code. `opcache_reset()` also waits for that restart.
+The server sets `opcache.revalidate_freq` and `opcache.file_update_protection` to 0, so that a new worker loads the current files. Change them with `--php-arg`. OPcache compares times in seconds. If a file changes twice in one second and a worker loads the first version, the second one is ignored until the next change or restart. Restart the server after a deployment. With `opcache.validate_timestamps=0`, only a restart of the server loads new code. `opcache_reset()` also waits for that restart.
 
 API Platform's demo ran with eight workers and 16 keep-alive connections on macOS arm64. The load generator, Redis and other programs shared the machine. The table gives the median requests per second over nine interleaved rounds of three seconds.
 

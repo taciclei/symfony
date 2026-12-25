@@ -18,11 +18,14 @@ require dirname(__DIR__, 2).'/test-runtime/vendor/autoload.php';
 return new class implements HttpKernelInterface {
     public function handle(Request $request, int $type = self::MAIN_REQUEST, bool $catch = true): Response
     {
-        while ('/stuck' === $request->getPathInfo()) {
+        if ('/leave' === $request->getPathInfo()) {
+            posix_setsid();
+        }
+        while ('/leave' === $request->getPathInfo() || '/stuck' === $request->getPathInfo()) {
         }
 
         if ('/stdin' === $request->getPathInfo()) {
-            return new Response('read: '.shell_exec('sleep 1; head -n 1'));
+            return new Response('read: '.(int) stream_isatty(\STDIN).shell_exec('sleep 1; head -n 1'));
         }
         if ('/include' === $request->getPathInfo()) {
             $file = $request->server->get('QUERY_STRING');

@@ -1,10 +1,10 @@
 //! PHP workers. Each one keeps a booted kernel and serves a request at a time.
 
 use std::io::{self, Write};
-use std::os::fd::OwnedFd;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream as Control;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use bytes::BytesMut;
 use hyper::body::{Buf, Bytes};
+use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::process::{Pid, Signal, getpgid, kill_process};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -34,9 +35,12 @@ pub struct Config {
     pub request_timeout: Duration,
 }
 
-/// Start PHP with a socket as its standard input.
-fn php(config: &Config) -> io::Result<(Command, Control)> {
+/// Start PHP with one end of a socket. Its standard input is empty: commands
+/// that the application runs must not read the messages of the server.
+fn php(config: &Config, socket: Option<&Path>, kill: bool) -> io::Result<(Child, Control)> {
     let (server, input) = Control::pair()?;
+    // Pool holds a lock here, so no other PHP process inherits this end.
+    fcntl_setfd(&input, FdFlags::empty())?;
     let mut command = Command::new(&config.php);
     command
         .args(["-d", "opcache.enable_cli=1", "-d", "display_errors=stderr"])
@@ -49,11 +53,14 @@ fn php(config: &Config) -> io::Result<(Command, Control)> {
         .args(&config.php_args)
         .args(["-r", WORKER.trim_start_matches("<?php"), "--"])
         .arg(&config.app)
-        .stdin(Stdio::from(OwnedFd::from(input)))
+        .arg(input.as_raw_fd().to_string())
+        .args(socket)
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
+        .kill_on_drop(kill)
         // A terminal's Ctrl-C must reach the server only.
         .process_group(0);
-    Ok((command, server))
+    Ok((command.spawn()?, server))
 }
 
 fn stopped() -> io::Error {
@@ -111,17 +118,14 @@ impl Parent {
 
     async fn spawn(
         config: &Config,
-        directory: &std::path::Path,
+        directory: &Path,
         listener: UnixListener,
     ) -> io::Result<Option<Self>> {
-        let (mut command, control) = php(config)?;
-        let child = command.arg(directory.join("workers")).spawn()?;
+        let (child, control) = php(config, Some(&directory.join("workers")), false)?;
         let group = child
             .id()
             .and_then(|id| Pid::from_raw(id.cast_signed()))
             .ok_or_else(stopped)?;
-        // The command keeps the other end of the socket open.
-        drop(command);
         control.set_nonblocking(true)?;
         let mut control = UnixStream::from_std(control)?;
         let mut answer = [0];
@@ -166,7 +170,7 @@ impl Parent {
         worker.process = Some(Process::Forked {
             id,
             group: self.group,
-            _control: self.control.clone(),
+            control: self.control.clone(),
         });
         Ok(worker)
     }
@@ -185,18 +189,26 @@ enum Process {
         id: Pid,
         group: Pid,
         // The parent stops its workers when the last of these closes.
-        _control: Arc<Control>,
+        control: Arc<Control>,
     },
 }
 
 impl Drop for Process {
     fn drop(&mut self) {
+        let Self::Forked { id, group, control } = self else {
+            return;
+        };
         // Only the parent and its workers belong to this group, so the
         // identifier of a worker that ended cannot designate another program.
-        if let Self::Forked { id, group, .. } = self
-            && getpgid(Some(*id)).is_ok_and(|current| current == *group)
-        {
-            let _ = kill_process(*id, Signal::KILL);
+        match getpgid(Some(*id)) {
+            Ok(current) if current == *group => {
+                let _ = kill_process(*id, Signal::KILL);
+            }
+            // The application left the group. The parent knows its workers.
+            Ok(_) => {
+                let _ = (&**control).write_all(format!("{id}\n").as_bytes());
+            }
+            Err(_) => {}
         }
     }
 }
@@ -240,14 +252,20 @@ impl Worker {
                 Ok((directory, listener)) => {
                     match Parent::start(config, directory, listener).await? {
                         Some(parent) => Source::Parent(Box::new(parent)),
-                        None => Source::Separate("enable pcntl and posix".into()),
+                        None => Source::Separate(
+                            "PHP needs pcntl and posix, and functions that are not disabled".into(),
+                        ),
                     }
                 }
                 Err(e) if matches!(source, Source::Unknown) => {
                     let directory = std::env::temp_dir();
                     Source::Separate(format!("cannot use {}: {e}", directory.display()))
                 }
-                Err(e) => return Err(e),
+                Err(e) => {
+                    let directory = std::env::temp_dir();
+                    eprintln!("symfony-server: cannot use {}: {e}", directory.display());
+                    Source::Lost
+                }
             };
         }
         if let Source::Parent(parent) = source {
@@ -258,12 +276,10 @@ impl Worker {
             }
             return worker;
         }
-        let (mut command, socket) = php(config)?;
+        let (child, socket) = php(config, None, true)?;
         socket.set_nonblocking(true)?;
         Ok(Self {
-            process: Some(Process::Own {
-                _child: command.kill_on_drop(true).spawn()?,
-            }),
+            process: Some(Process::Own { _child: child }),
             socket: UnixStream::from_std(socket)?,
             received: BytesMut::new(),
             served: 0,

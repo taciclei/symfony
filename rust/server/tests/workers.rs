@@ -155,12 +155,16 @@ fn a_stuck_worker_is_killed() {
         return;
     }
     let server = Server::start(&["--workers", "1", "--timeout", "1"]);
-    let (stuck, parent) = server.worker();
-    assert!(server.text("/stuck").starts_with("HTTP/1.1 504 "));
-    let next = server.worker();
-    assert_ne!(next.0, stuck);
-    assert_eq!(next.1, parent);
-    wait_for_end(&stuck);
+    let parent = server.worker().1;
+    // The second path leaves the process group.
+    for path in ["/stuck", "/leave"] {
+        let stuck = server.worker().0;
+        assert!(server.text(path).starts_with("HTTP/1.1 504 "));
+        let next = server.worker();
+        assert_ne!(next.0, stuck);
+        assert_eq!(next.1, parent);
+        wait_for_end(&stuck);
+    }
 }
 
 #[test]
@@ -238,13 +242,28 @@ fn commands_do_not_read_the_requests_for_workers() {
     if !can_fork() {
         return;
     }
-    let server = Server::start(&["--workers", "2", "--max-requests", "1"]);
-    let mut reader = server.open("/stdin");
-    let ids: Vec<_> = (0..4).map(|_| server.worker().0).collect();
-    let mut text = String::new();
-    reader.read_to_string(&mut text).unwrap();
-    assert!(text.ends_with("\r\n\r\nread: "), "{text}");
-    assert_eq!(ids.len(), 4);
+    // The last case has separate workers.
+    for option in [
+        "precision=14",
+        concat!("open_basedir=", env!("CARGO_MANIFEST_DIR"), "/../.."),
+        "disable_functions=pcntl_fork",
+    ] {
+        let server = Server::start(&[
+            "--workers",
+            "2",
+            "--max-requests",
+            "1",
+            "--php-arg",
+            "-d",
+            "--php-arg",
+            option,
+        ]);
+        let mut reader = server.open("/stdin");
+        (0..4).for_each(|_| drop(server.worker()));
+        let mut text = String::new();
+        reader.read_to_string(&mut text).unwrap();
+        assert!(text.ends_with("\r\n\r\nread: 0"), "{option}: {text}");
+    }
 }
 
 #[test]
@@ -296,6 +315,22 @@ fn an_unusable_temporary_directory_keeps_separate_workers() {
     }
     for directory in ["/missing".to_owned(), format!("/tmp/{}", "x".repeat(110))] {
         let server = Server::start_in(Path::new(&directory), &["--workers", "1"]);
+        assert_eq!(server.worker().1, server.process.id().to_string());
+    }
+}
+
+#[test]
+fn a_lost_temporary_directory_does_not_stop_the_server() {
+    if !can_fork() {
+        return;
+    }
+    let directory = std::env::temp_dir().join(format!("workers-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let server = Server::start_in(&directory, &["--workers", "1", "--max-requests", "1"]);
+    let parent = server.worker().1;
+    std::fs::remove_dir_all(&directory).unwrap();
+    kill(&parent);
+    for _ in 0..3 {
         assert_eq!(server.worker().1, server.process.id().to_string());
     }
 }
