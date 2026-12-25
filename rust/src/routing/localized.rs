@@ -14,7 +14,7 @@ fn qualify<'a>(name: &[u8], locale: &[u8], buffer: &'a mut [u8]) -> Option<&'a [
     Some(key)
 }
 
-fn lookup<'a>(rows: &'a ZendHashTable, key: &[u8]) -> Option<&'a Zval> {
+pub(super) fn lookup<'a>(rows: &'a ZendHashTable, key: &[u8]) -> Option<&'a Zval> {
     // SAFETY: The dotted key cannot be a numeric index. Zend reads exactly
     // key.len() bytes and no PHP callbacks can mutate the borrowed table.
     unsafe { zend_hash_str_find(rows, key.as_ptr().cast(), key.len()).as_ref() }
@@ -24,7 +24,7 @@ unsafe extern "C" {
     fn symfony_zend_localized_defaults(route: &Zval) -> *const ZendHashTable;
 }
 
-fn matches_default(defaults: &ZendHashTable, field: &str, name: &[u8]) -> bool {
+pub(super) fn matches_default(defaults: &ZendHashTable, field: &str, name: &[u8]) -> bool {
     defaults
         .get(field)
         .and_then(|v| v.dereference().zend_str())
