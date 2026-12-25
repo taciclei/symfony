@@ -16,6 +16,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
+use Symfony\Bridge\Doctrine\Validator\DoctrineInitializer;
 use Symfony\Component\Validator\Constraint;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\ConstraintValidator;
@@ -337,6 +338,63 @@ final class ValidObjectTest extends TestCase
         self::assertSame(3, $initializer->calls);
     }
 
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testTheInitializerOfDoctrineRunsBeforeTheLastCheck()
+    {
+        if (!interface_exists(\Doctrine\Persistence\ManagerRegistry::class)) {
+            eval('namespace Doctrine\Persistence; interface ManagerRegistry {}');
+            $registry = new class implements \Doctrine\Persistence\ManagerRegistry {
+                public array $objects = [];
+                public ?\Closure $change = null;
+
+                public function getManagerForClass(string $class): ?object
+                {
+                    return Item::class === $class ? null : $this;
+                }
+
+                public function initializeObject(object $object): void
+                {
+                    $this->objects[] = $object;
+                    ($this->change ?? static fn () => null)($object);
+                }
+            };
+        } else {
+            self::markTestSkipped('This test needs its own registry.');
+        }
+        $validator = Validation::createValidatorBuilder()->setMetadataFactory(self::createMetadata([new Assert\NotNull(), new Assert\Valid()]))->addObjectInitializer(new DoctrineInitializer($registry))->getValidator();
+        self::prepare($validator, new Holder(new Item('x')));
+
+        $child = new Holder(new Item('x'));
+        $parent = new Holder([$child, $child]);
+        $registry->objects = [];
+        self::assertSame([$parent, $child, $child->value], \extension_loaded('symfony_rust') ? symfony_rust_validates($validator, $parent, null) : [$parent, $child, $child->value]);
+        self::assertSame([], $registry->objects);
+        self::assertCount(0, $validator->validate($parent));
+        self::assertSame([$parent, $child], $registry->objects);
+
+        $registry->change = static function (Holder $holder) use ($child) {
+            if ($holder === $child) {
+                $holder->value = null;
+            }
+        };
+        self::assertCount(1, $validator->validate($parent));
+
+        // The initializer attaches an object that also needs an initialization.
+        $parent = new Holder(new Item('x'));
+        $child = new Holder(new Item('x'));
+        $registry->change = static function (Holder $holder) use ($parent, $child) {
+            $holder->value = $holder === $parent ? $child : null;
+        };
+        self::assertCount(1, $validator->validate($parent));
+
+        eval('namespace Doctrine\Persistence; interface Proxy {}');
+        $proxy = new class('x') extends Item implements \Doctrine\Persistence\Proxy {};
+        $registry->change = null;
+        self::prepare($validator, new Holder($proxy));
+        self::assertProof(false, $validator, new Holder($proxy));
+    }
+
     public function testReplacedValidatorsAreCalled()
     {
         $replacement = new class extends Assert\NotBlankValidator {
@@ -429,7 +487,7 @@ final class ValidObjectTest extends TestCase
     /** Both backends must have the same number of assertions. */
     private static function assertProof(bool $expected, ValidatorInterface $validator, mixed $value): void
     {
-        self::assertSame($expected, \extension_loaded('symfony_rust') ? symfony_rust_validates($validator, $value) : $expected);
+        self::assertSame($expected, \extension_loaded('symfony_rust') ? symfony_rust_validates($validator, $value, null) : $expected);
     }
 
     /** PHP handles the first use of each class and each function of a request. */
