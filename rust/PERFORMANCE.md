@@ -13,7 +13,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [Config](#config-resources) | 80/81 | 1 | +51.41% | -0.69% | +94.59% |
 | [DependencyInjection](#compile-finalization) | 495/497 | 2 | +39.50% | -0.75% | +91.62% |
 | [Serializer](#serializer-calls) | 8/9 | 1 | +78.87% | -0.00% | +86.63% |
-| [Validator](#validator-calls) | 1/4 | 3 | -0.09% | -2.68% | +94.47% |
+| [Validator](#validator-calls) | 3/6 | 3 | +0.04% | -3.75% | +96.71% |
 | [PropertyAccess](#property-calls) | 3/4 | 1 | +31.75% | -0.09% | +81.17% |
 | [Yaml](#yaml-calls) | 3/4 | 1 | +47.23% | -1.88% | +96.45% |
 
@@ -89,7 +89,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [foundation-calls](#foundation-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 15/21 | +11.49% |
 | [container-calls](#container-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 1/1 | +22.28% |
 | [serializer-calls](#serializer-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 8/9 | +78.87% |
-| [validator-calls](#validator-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 1/4 | -0.09% |
+| [validator-calls](#validator-calls) | 2026-12-25 | [`a73bfa5b7e`](https://github.com/taciclei/symfony/commit/a73bfa5b7e9c004fc558dd61e7d0e90078d0261e) | 3/6 | +0.04% |
 | [property-calls](#property-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +31.75% |
 | [yaml-calls](#yaml-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +47.23% |
 | [json-controller](#json-controller) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 4/4 | +40.00% |
@@ -3205,17 +3205,19 @@ Serializer · 2026-12-25 · [`3bf02c2b73`](https://github.com/taciclei/symfony/c
 
 ### validator-calls
 
-Validator · 2026-12-25 · [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/validator-calls.json)
+Validator · 2026-12-25 · [`a73bfa5b7e`](https://github.com/taciclei/symfony/commit/a73bfa5b7e9c004fc558dd61e7d0e90078d0261e) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/validator-calls.json)
 
 <details>
-<summary>All 4 cases, slowest relative results first</summary>
+<summary>All 6 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| invalidObject | 13,710.125 | 13,769.129 | 14,077.396 | -2.68% | 1/11 |
-| validList20 | 20,486.834 | 20,611.125 | 20,507.375 | -0.10% | 4/11 |
-| validValue | 2,791.917 | 2,795.887 | 2,794.225 | -0.08% | 5/11 |
-| validObject | 10,292.871 | 10,319.058 | 569.267 | +94.47% | 11/11 |
+| invalidObject | 14,340.992 | 14,402.221 | 14,879.075 | -3.75% | 1/11 |
+| validListConstraint20 | 193,688.167 | 195,302.667 | 194,956.166 | -0.65% | 5/11 |
+| validValue | 2,877.146 | 2,933.121 | 2,887.058 | -0.34% | 6/11 |
+| validGroups | 11,901.038 | 11,943.462 | 11,849.421 | +0.43% | 6/11 |
+| validObject | 10,989.871 | 10,718.696 | 583.171 | +94.69% | 11/11 |
+| validList20 | 194,286.375 | 193,933.000 | 6,395.834 | +96.71% | 11/11 |
 
 </details>
 
