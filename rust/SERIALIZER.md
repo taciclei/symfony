@@ -19,6 +19,15 @@ Whole requests of a small JSON API with FrameworkBundle and SecurityBundle, in o
 
 "Before" is the version that copied class names and looked up the normalizers through these copies. Arrays nested more than 64 levels continue in PHP.
 
+Messenger adds its own option to each JSON message, which used to leave the whole message to PHP. One message of its transport serializer (median of 3 runs, 5th percentile of 8,000 calls, µs):
+
+| Message | Original Symfony | Extension before | Extension now |
+| --- | ---: | ---: | ---: |
+| 3 properties, encode | 5.17 | 5.29 | 1.88 |
+| 3 properties, decode | 14.71 | 14.71 | 2.83 |
+| Date and nested object, three stamps, encode | 19.92 | 20.33 | 8.62 |
+| Date and nested object, three stamps, decode | 52.33 | 52.54 | 18.79 |
+
 Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, date and JSON options. PHP keeps callbacks, the maximum depth, nested paths, discriminator maps, attribute contexts, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
 
 A plan stays valid for the life of the normalizer. Changing the metadata of a class after its first normalization has no effect on the plan.

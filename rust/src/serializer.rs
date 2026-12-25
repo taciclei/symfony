@@ -188,7 +188,8 @@ fn empty(value: Option<&Zval>) -> bool {
         .is_some_and(ZendHashTable::is_empty)
 }
 
-// Options read by the encoders and the date normalizer only.
+// Options read by the encoders and the date normalizer only. Messenger adds one
+// for its own normalizers, whose answers are not cached: PHP asks them.
 fn neutral(name: &str) -> bool {
     matches!(
         name,
@@ -199,6 +200,7 @@ fn neutral(name: &str) -> bool {
             | "datetime_format"
             | "datetime_timezone"
             | "datetime_cast"
+            | "messenger_serialization"
     )
 }
 
