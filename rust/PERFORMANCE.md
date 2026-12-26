@@ -13,7 +13,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [Config](#config-resources) | 80/81 | 1 | +51.41% | -0.69% | +94.59% |
 | [DependencyInjection](#compile-finalization) | 495/497 | 2 | +39.50% | -0.75% | +91.62% |
 | [Serializer](#serializer-calls) | 8/9 | 1 | +78.87% | -0.00% | +86.63% |
-| [Validator](#validator-calls) | 4/6 | 2 | +47.28% | -1.99% | +96.43% |
+| [Validator](#validator-calls) | 7/8 | 1 | +90.11% | -0.94% | +96.76% |
 | [PropertyAccess](#property-calls) | 3/4 | 1 | +31.75% | -0.09% | +81.17% |
 | [Yaml](#yaml-calls) | 3/4 | 1 | +47.23% | -1.88% | +96.45% |
 | [JsonPath](#json-path-calls) | 7/8 | 1 | +67.62% | -1.04% | +86.78% |
@@ -90,7 +90,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [foundation-calls](#foundation-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 15/21 | +11.49% |
 | [container-calls](#container-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 1/1 | +22.28% |
 | [serializer-calls](#serializer-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 8/9 | +78.87% |
-| [validator-calls](#validator-calls) | 2026-12-26 | [`8ab4a4108d`](https://github.com/taciclei/symfony/commit/8ab4a4108dbffed932565cb9509bcbd94bcf79e6) | 4/6 | +47.28% |
+| [validator-calls](#validator-calls) | 2026-12-26 | [`10bdef79d3`](https://github.com/taciclei/symfony/commit/10bdef79d36b7857db927c21cf77cc316ad966b1) | 7/8 | +90.11% |
 | [property-calls](#property-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +31.75% |
 | [yaml-calls](#yaml-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +47.23% |
 | [json-path-calls](#json-path-calls) | 2026-12-26 | [`c5ca051027`](https://github.com/taciclei/symfony/commit/c5ca051027d633e21f9a897b4e668b45d86361b6) | 7/8 | +67.62% |
@@ -3207,19 +3207,21 @@ Serializer · 2026-12-25 · [`3bf02c2b73`](https://github.com/taciclei/symfony/c
 
 ### validator-calls
 
-Validator · 2026-12-26 · [`8ab4a4108d`](https://github.com/taciclei/symfony/commit/8ab4a4108dbffed932565cb9509bcbd94bcf79e6) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/validator-calls.json)
+Validator · 2026-12-26 · [`10bdef79d3`](https://github.com/taciclei/symfony/commit/10bdef79d36b7857db927c21cf77cc316ad966b1) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/validator-calls.json)
 
 <details>
-<summary>All 6 cases, slowest relative results first</summary>
+<summary>All 8 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| invalidObject | 13,988.529 | 14,010.521 | 14,266.229 | -1.99% | 1/11 |
-| validValue | 2,826.021 | 2,838.625 | 2,834.983 | -0.32% | 6/11 |
-| validListConstraint20 | 189,905.666 | 190,385.250 | 189,181.583 | +0.38% | 6/11 |
-| validObject | 10,468.362 | 10,502.371 | 608.812 | +94.18% | 11/11 |
-| validGroups | 11,662.279 | 11,610.671 | 623.350 | +94.65% | 11/11 |
-| validList20 | 187,823.750 | 187,472.541 | 6,703.083 | +96.43% | 11/11 |
+| validValue | 2,810.467 | 2,811.808 | 2,836.963 | -0.94% | 5/11 |
+| validListConstraint20 | 187,422.625 | 186,241.791 | 186,094.375 | +0.71% | 10/11 |
+| invalidObject | 13,837.400 | 13,849.688 | 3,690.217 | +73.33% | 11/11 |
+| invalidField | 11,400.121 | 11,501.737 | 1,597.217 | +85.99% | 11/11 |
+| validObject | 10,387.221 | 10,347.087 | 599.692 | +94.23% | 11/11 |
+| validGroups | 11,565.900 | 11,494.658 | 612.888 | +94.70% | 11/11 |
+| invalidList20 | 198,289.708 | 197,273.750 | 9,733.541 | +95.09% | 11/11 |
+| validList20 | 186,823.500 | 184,859.167 | 6,060.125 | +96.76% | 11/11 |
 
 </details>
 
