@@ -262,6 +262,8 @@ if ('serializer' === $group) {
         return $stream;
     };
     $list = Type::list(Type::object(ApiStock::class));
+    $cities = array_map(static fn (int $i) => ['name' => 'City '.$i, 'quantity' => $i], range(1, 1000));
+    fwrite($object = fopen('php://memory', 'w+'), json_encode(array_combine(array_map(static fn (int $i) => 'city'.$i, range(1, 1000)), $cities)));
     $iterable = Type::iterable(Type::object(ApiStock::class), Type::int(), true);
     $read = static function (mixed $input, Type $type) use ($reader): Closure {
         return static function () use ($reader, $input, $type): array {
@@ -279,6 +281,7 @@ if ('serializer' === $group) {
         'listOf1000' => [200, $read($stream(1000), $list)],
         'indentedList1000' => [200, $read($stream(1000, \JSON_PRETTY_PRINT), $list)],
         'iterable1000' => [200, $read($stream(1000), $iterable)],
+        'object1000' => [200, $read($object, Type::dict(Type::object(ApiCity::class)))],
     ];
 } elseif ('mime' === $group) {
     $date = new DateTimeImmutable('@1767225600');

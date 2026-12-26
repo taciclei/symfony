@@ -21,6 +21,7 @@ const DEFAULT_BACKTRACK_LIMIT: i64 = 1_000_000;
 /// Splitter::MAX_DEPTH
 const MAX_DEPTH: usize = 512;
 const NEAR: usize = 16;
+const BLOCK: usize = 32;
 
 fn is_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
@@ -43,14 +44,36 @@ fn string_end(text: &[u8], mut position: usize) -> Option<usize> {
     }
 }
 
+/// The position of the next byte that has a role in the structure.
+fn next_mark(text: &[u8], start: usize, is_mark: impl Fn(u8) -> bool) -> Option<usize> {
+    let rest = text.get(start..)?;
+    let near = rest.len().min(NEAR);
+    if let Some(length) = rest[..near].iter().position(|byte| is_mark(*byte)) {
+        return Some(start + length);
+    }
+    let mut position = start + near;
+    // The compiler checks each block at once.
+    for block in text[position..].as_chunks::<BLOCK>().0 {
+        if block
+            .iter()
+            .fold(false, |found, byte| found | is_mark(*byte))
+        {
+            break;
+        }
+        position += BLOCK;
+    }
+    let length = text[position..].iter().position(|byte| is_mark(*byte))?;
+    Some(position + length)
+}
+
 /// The position after the collection whose first bracket is there.
 fn collection_end(text: &[u8], start: usize, closers: &mut Vec<u8>) -> Option<usize> {
     closers.clear();
     let mut position = start;
     loop {
-        position += text[position..]
-            .iter()
-            .position(|byte| matches!(byte, b'"' | b'{' | b'}' | b'[' | b']'))?;
+        position = next_mark(text, position, |byte| {
+            matches!(byte, b'"' | b'{' | b'}' | b'[' | b']')
+        })?;
         let byte = text[position];
         position += 1;
         match byte {
@@ -138,6 +161,79 @@ fn split(chunk: &Zval, position: i64, offset: i64, limit: i64) -> Option<Zval> {
 #[php_function]
 pub fn symfony_rust_json_split(chunk: &Zval, position: i64, offset: i64, limit: i64) -> Zval {
     split(chunk, position, offset, limit).unwrap_or_else(Zval::null)
+}
+
+fn split_dict(chunk: &Zval, position: i64, offset: i64, limit: i64) -> Option<Zval> {
+    let text = chunk.dereference().zend_str()?.as_bytes();
+    let mut position = usize::try_from(position).ok()?;
+    let limit = usize::try_from(limit).ok()?;
+    let mut closers = Vec::new();
+    let mut elements = ZendHashTable::new();
+    for _ in 0..limit {
+        let Some((quoted, start, end)) = member(text, position, &mut closers) else {
+            break;
+        };
+        let Some(decoded) = decoded_key(quoted) else {
+            break;
+        };
+        let key = &quoted[1..quoted.len() - 1];
+        let mut name = Zval::new();
+        name.set_zend_string(ZendStr::new(key, false));
+        elements
+            .push(if decoded[..] == *key {
+                name.shallow_clone()
+            } else {
+                let mut decoded_name = Zval::new();
+                decoded_name.set_zend_string(ZendStr::new(&decoded, false));
+                decoded_name
+            })
+            .ok()?;
+        elements.push(name).ok()?;
+        elements
+            .push(pair(
+                offset.checked_add(i64::try_from(start).ok()?)?,
+                i64::try_from(end - start).ok()?,
+            )?)
+            .ok()?;
+        position = end + 1;
+    }
+    if elements.is_empty() {
+        return None;
+    }
+    let mut result = ZendHashTable::with_capacity(2);
+    result.push(i64::try_from(position).ok()?).ok()?;
+    result.push(elements).ok()?;
+    let mut value = Zval::new();
+    value.set_hashtable(result);
+    Some(value)
+}
+
+/// A key, then the start of its value and the comma after it.
+fn member<'a>(
+    text: &'a [u8],
+    position: usize,
+    closers: &mut Vec<u8>,
+) -> Option<(&'a [u8], usize, usize)> {
+    let start = skip_spaces(text, position);
+    if text.get(start) != Some(&b'"') {
+        return None;
+    }
+    let end = string_end(text, start + 1)?;
+    let quoted = &text[start..end];
+    let colon = skip_spaces(text, end);
+    if text.get(colon) != Some(&b':') {
+        return None;
+    }
+    let (start, end) = element(text, colon + 1, closers)?;
+    (text[end] == b',').then_some((quoted, start, end))
+}
+
+/// Do the same as symfony_rust_json_split() for an object, with the key of
+/// each element and its text in the document before its position. PHP checks
+/// that the keys differ.
+#[php_function]
+pub fn symfony_rust_json_split_dict(chunk: &Zval, position: i64, offset: i64, limit: i64) -> Zval {
+    split_dict(chunk, position, offset, limit).unwrap_or_else(Zval::null)
 }
 
 fn skip_spaces(text: &[u8], position: usize) -> usize {
@@ -324,6 +420,7 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_json_boundaries))
         .function(wrap_function!(symfony_rust_json_split))
+        .function(wrap_function!(symfony_rust_json_split_dict))
         .function(wrap_function!(symfony_rust_json_duplicate_keys))
 }
 

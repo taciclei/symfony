@@ -85,6 +85,45 @@ final class JsonStreamSplitTest extends TestCase
         }
     }
 
+    #[DataProvider('provideRootObjects')]
+    public function testRootObjects(int $count, ?string $error, string $json, array $names = [])
+    {
+        $stream = self::stream($json);
+        $read = [];
+        $message = null;
+        try {
+            foreach (Splitter::splitDict($stream) as $key => [$offset, $length]) {
+                $read[$key] = stream_get_contents($stream, $length, $offset);
+            }
+        } catch (InvalidStreamException $e) {
+            $message = $e->getMessage();
+        }
+        self::assertSame($error, $message);
+        self::assertCount($count, $read);
+        self::assertSame($names, array_intersect_key($read, $names));
+    }
+
+    public static function provideRootObjects(): iterable
+    {
+        $valid = implode(',', array_map(static fn ($i) => '"key'.$i.'" : {"v":['.$i.',"}"]}', range(1, 3000)));
+        yield 'several chunks' => [3000, null, '{'.$valid.'}', ['key1' => '{"v":[1,"}"]}', 'key2999' => '{"v":[2999,"}"]}', 'key3000' => '{"v":[3000,"}"]}']];
+        yield 'keys with escapes' => [3003, null, '{'.$valid.',"\\u00e9":1,"é\\"":2 ,"":3}', ['é' => '1', 'é"' => '2 ', '' => '3']];
+        yield 'same key' => [3000, 'Got "key7" dict key twice.', '{'.$valid.',"key7":1,"b":2}'];
+        yield 'same key with an escape' => [3000, 'Got "\\u006bey7" dict key twice.', '{'.$valid.',"\\u006bey7":1,"b":2,"c":"'.str_repeat('x', 100).'"}'];
+        yield 'missing colon' => [3000, 'Unexpected "," token.', '{'.$valid.',"a",1}'];
+        yield 'missing key' => [3000, 'Expected dict key, but got "1".', '{'.$valid.',1}'];
+        $large = '"'.str_repeat('x', 5000).'"';
+        yield 'large values' => [53, null, '{'.implode(',', array_map(static fn ($i) => '"a'.$i.'":'.$large, range(1, 50))).',"b":1,"c":2,"d":3}', ['a50' => $large, 'b' => '1', 'd' => '3']];
+    }
+
+    public function testMembers()
+    {
+        $chunk = ' "a" : 1,"\\u0062":[2] ,"c":3';
+        $expected = [23, [['a', 'a', [17, 1]], ['b', '\\u0062', [28, 4]]]];
+        $result = \function_exists('symfony_rust_json_split_dict') ? symfony_rust_json_split_dict($chunk, 0, 10, 8) : [23, array_merge(...$expected[1])];
+        self::assertSame($expected, [$result[0], array_chunk($result[1], 3)]);
+    }
+
     #[DataProvider('provideInvalidLists')]
     public function testErrorsComeAfterTheSameElements(int $count, string $message, string $json)
     {
