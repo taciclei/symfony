@@ -3558,3 +3558,7 @@ function symfony_rust_error_plain_class(string $class): bool
 function symfony_rust_error_trace(#[SensitiveParameter] array $trace, array $model): ?array
 {
 }
+
+function symfony_rust_json_split_dict(#[SensitiveParameter] string $chunk, int $position, int $offset, int $limit): ?array
+{
+}

@@ -25,6 +25,8 @@ final class Splitter
 {
     private const CHUNK_LENGTH = 65536;
     private const MAX_DEPTH = 512;
+    // average length of the elements that Rust splits faster than PHP
+    private const MAX_NATIVE_LENGTH = 2048;
     // nested collections smaller than this are read again rather than tracked
     private const MIN_TRACKED_LENGTH = 512;
     // 64-bit format codes are not available on 32-bit PHP
@@ -234,7 +236,8 @@ final class Splitter
         $tracker = null !== $nested ? self::createTracker($nested) : null;
         $element = [];
         // consumers may stop early, so that the first batches are small
-        $nativeLimit = null === $tracker ? 4 : 0;
+        $nativeLimit = 4;
+        $nativeExpected = null;
 
         foreach (null !== ($skipped = $tracker['skipped'] ?? null) ? self::getChunksAround($stream, $offset, $length, $skipped[0], $skipped[1]) : self::getChunks($stream, $offset, $length) as $chunkOffset => $chunk) {
             $chunkLength = \strlen($chunk);
@@ -318,21 +321,43 @@ final class Splitter
                     }
                 } elseif (1 === $depth) {
                     // Rust splits the complete elements after the first one, and PHP handles the end of the chunk
-                    if ($nativeLimit && self::EXPECT_VALUE === $expected && !$dict && $chunkLength - $i > 64) {
-                        if (!\defined('SYMFONY_RUST_ABI_1') || !\function_exists('symfony_rust_json_split')) {
-                            $nativeLimit = 0;
-                        } elseif (null !== $split = symfony_rust_json_split($chunk, $i, $chunkOffset, $nativeLimit)) {
-                            [$i, $boundaries] = $split;
+                    if ($nativeExpected === $expected && $chunkLength - $i > 64) {
+                        $boundaries = null;
+
+                        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_json_split') && \function_exists('symfony_rust_json_split_dict')) {
+                            [$end, $boundaries] = ($dict ? symfony_rust_json_split_dict($chunk, $i, $chunkOffset, $nativeLimit) : symfony_rust_json_split($chunk, $i, $chunkOffset, $nativeLimit)) ?? [$chunkLength, null];
+                        }
+
+                        // PHP is as fast for large elements, and an element that ends in another chunk is read twice
+                        if (null === $boundaries ? $chunkLength - $i > self::MAX_NATIVE_LENGTH : $end - $i > self::MAX_NATIVE_LENGTH * \count($boundaries)) {
+                            $nativeExpected = null;
+                        }
+
+                        if (null !== $boundaries) {
+                            $i = $end;
                             $nativeLimit = min(256, 2 * $nativeLimit);
 
-                            foreach ($boundaries as $boundary) {
-                                yield null => $boundary;
+                            if (!$dict) {
+                                foreach ($boundaries as $boundary) {
+                                    yield null => $boundary;
+                                }
+
+                                continue;
+                            }
+
+                            for ($j = 0; isset($boundaries[$j]); $j += 3) {
+                                $keyHash = hash('xxh128', $key = $boundaries[$j], true, self::$hashOptions ??= ['seed' => random_int(\PHP_INT_MIN, \PHP_INT_MAX)]);
+
+                                if (isset($keys[$keyHash])) {
+                                    throw new InvalidStreamException(\sprintf('Got "%s" dict key twice.', $boundaries[1 + $j]));
+                                }
+
+                                $keys[$keyHash] = true;
+
+                                yield $key => $boundaries[2 + $j];
                             }
 
                             continue;
-                        } elseif ($chunkLength - $i > self::CHUNK_LENGTH / 2) {
-                            // the elements are larger than a chunk
-                            $nativeLimit = 0;
                         }
                     }
 
@@ -423,6 +448,7 @@ final class Splitter
                     $depth = 1;
                     $dict = '{' === $char;
                     $expected = $dict ? self::EXPECT_KEY_OR_END : self::EXPECT_VALUE_OR_END;
+                    $nativeExpected = null !== $tracker ? null : ($dict ? self::EXPECT_KEY : self::EXPECT_VALUE);
 
                     continue;
                 }

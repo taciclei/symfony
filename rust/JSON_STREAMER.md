@@ -6,17 +6,20 @@ A type without nested details, such as an `array` property without a PHPDoc type
 
 ## What Rust handles
 
-- The complete elements of a list, after the first one, in the chunks that PHP reads. The first call returns up to 4 elements, and the next ones up to 256, so that a consumer that stops early does not pay for the whole chunk.
+- The complete elements of a root list or object, after the first one, in the chunks that PHP reads. The first call returns up to 4 elements, and the next ones up to 256, so that a consumer that stops early does not pay for the whole chunk.
 - Whole objects and lists of at most 64 KB inside the document, with their keys. Rust returns 8 elements, then up to the 64th, the 512th and so on. The hashes that find a repeated key have a random seed, as in PHP.
 - The search for duplicate keys in the decoded elements.
 
 ## What PHP keeps
 
-- The first and last elements of the root list, and the elements that two chunks share.
-- Root objects, larger nested collections, and those whose own nested collections are tracked.
+- The first and last elements of the root, and the elements that two chunks share.
+- The next elements of a list or object once they exceed 2 KB on average, since PHP is as fast for these.
+- Nested collections of more than 64 KB, and those whose own nested collections are tracked.
 - Every error, after the same elements as before.
 - `json_decode()`, the generated readers, and the creation of the objects.
 - The search for duplicate keys when `pcre.backtrack_limit` is lower than its default value and than the length of the element.
+
+Reading a root of a few elements costs up to 0.1 µs more in `Splitter`.
 
 Reading a text instead of a stream, and writing, do not use this code.
 
@@ -24,7 +27,7 @@ Reading a text instead of a stream, and writing, do not use this code.
 
 The [added tests](tests/JsonStreamSplitTest.php) run on both backends. The 997 tests of the component give the same results with and without the extension.
 
-A local comparison of 360,000 random lists and objects, a third of them damaged, found no difference with the original classes in elements, errors and duplicate keys. They contained difficult strings, unusual spaces, elements around the chunk size and nesting around the limit of 512 levels.
+A local comparison of 360,000 random lists and objects, a third of them damaged, found no difference with the original classes in elements, errors and duplicate keys. Another 200,000 ran after the root objects were added. They contained difficult strings, unusual spaces, elements around the chunk size and nesting around the limit of 512 levels.
 
 ## Measurements
 
@@ -45,5 +48,7 @@ When the list is an `array` without details, the reader splits each product key 
 | 1 product | 19.2 | 14.4 |
 | 20 products | 225 | 111 |
 | 1,000 products | 11,181 | 4,938 |
+
+When the root is an object of 1,000 cities, `{"city1": {"name": "City 1", "quantity": 1}, …}`, the whole read takes 1,206 µs instead of 1,902 µs in the same report.
 
 `json_decode()` and the creation of the objects take most of the remaining time.
