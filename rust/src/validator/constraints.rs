@@ -1,12 +1,14 @@
-//! The values that each standard constraint certainly accepts.
-use super::text::{Number, email};
+//! What each standard constraint certainly accepts or refuses.
+use super::text::{EMAIL, Number, email};
+use super::violations::option;
 use super::{
-    FOR_BYTES, FOR_EMAIL, FOR_LENGTH, FOR_LIST, FOR_RANGE, FOR_RANGE_TEXT, FOR_REGEX, FOR_TYPE,
-    Proof, standard_casts,
+    FOR_BYTES, FOR_CHOICES, FOR_EMAIL, FOR_KIND, FOR_LENGTH, FOR_LIST, FOR_NUMBER, FOR_RANGE,
+    FOR_RANGE_TEXT, FOR_REGEX, FOR_TYPE, FOR_TYPES, LONG, Proof, STARTED, forget_pattern_error,
+    standard_casts,
 };
 use crate::values::{Layout, packed, slot, visit};
 use ext_php_rs::flags::DataType;
-use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use ext_php_rs::zend::ClassEntry;
 use std::cmp::Ordering;
 
@@ -19,6 +21,84 @@ unsafe extern "C" {
     ) -> bool;
 }
 
+// IS_STR_INTERNED and IS_STR_VALID_UTF8
+const INTERNED: u32 = 1 << 6;
+const VALID_UTF8: u32 = 1 << 9;
+
+/// Why PHP adds a violation, with what the message needs.
+#[derive(Clone, Copy)]
+pub(super) enum Reason {
+    Blank,
+    Null,
+    Charset,
+    Long(usize),
+    Short(usize),
+    Email,
+    /// The code of the violation.
+    Comparison(&'static str),
+    Outside,
+    Low,
+    High,
+    /// The wrong item of a multiple choice, or null for the value itself.
+    Choice(*const Zval),
+    FewChoices,
+    ManyChoices,
+    Few(usize),
+    Many(usize),
+    Type,
+    Pattern,
+}
+
+impl Reason {
+    /// The functions that PHP calls to describe the violation.
+    pub(super) fn functions(self, value: &Zval, constraint: &ZendObject) -> Option<u32> {
+        let number = |value: &Zval| {
+            if value.is_long() || value.is_double() {
+                FOR_NUMBER
+            } else {
+                0
+            }
+        };
+        Some(match self {
+            // Their limits are numbers.
+            Self::Comparison(_) => FOR_NUMBER | FOR_KIND,
+            Self::Outside | Self::Low | Self::High => FOR_NUMBER,
+            Self::Type => number(value) | FOR_TYPES,
+            Self::Choice(item) => {
+                // SAFETY: The item belongs to the value.
+                let item = unsafe { item.as_ref() }.unwrap_or(value);
+                let choices = option(constraint, "choices")?.array()?;
+                // PHP writes the text of each choice through a reference.
+                if !visit(choices, |choice| !choice.value.is_reference()) {
+                    return None;
+                }
+                let mut functions = number(item) | FOR_CHOICES;
+                visit(choices, |choice| {
+                    functions |= number(choice.value.dereference());
+                    functions & FOR_NUMBER == 0
+                });
+                functions
+            }
+            _ => 0,
+        })
+    }
+}
+
+pub(super) enum Check {
+    Valid,
+    Failed(Reason),
+}
+
+impl Check {
+    fn new(valid: bool, reason: Reason) -> Self {
+        if valid {
+            Self::Valid
+        } else {
+            Self::Failed(reason)
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
     NotBlank,
@@ -26,7 +106,7 @@ enum Kind {
     Length,
     Email,
     /// Whether the constraint accepts each order of the value and its limit.
-    Comparison(Validator, Ordering, bool),
+    Comparison(Validator, Ordering, bool, &'static str),
     Range,
     Choice,
     Count,
@@ -117,19 +197,39 @@ impl Known {
                 ),
                 b"Email" => (Kind::Email, &["mode", "normalizer"]),
                 b"GreaterThan" | b"Positive" => (
-                    Kind::Comparison(Validator::GreaterThan, Ordering::Greater, false),
+                    Kind::Comparison(
+                        Validator::GreaterThan,
+                        Ordering::Greater,
+                        false,
+                        "778b7ae0-84d3-481a-9dec-35fdb64b1d78",
+                    ),
                     &["value", "propertyPath"],
                 ),
                 b"GreaterThanOrEqual" | b"PositiveOrZero" => (
-                    Kind::Comparison(Validator::GreaterThanOrEqual, Ordering::Greater, true),
+                    Kind::Comparison(
+                        Validator::GreaterThanOrEqual,
+                        Ordering::Greater,
+                        true,
+                        "ea4e51d1-3342-48bd-87f1-9e672cd90cad",
+                    ),
                     &["value", "propertyPath"],
                 ),
                 b"LessThan" | b"Negative" => (
-                    Kind::Comparison(Validator::LessThan, Ordering::Less, false),
+                    Kind::Comparison(
+                        Validator::LessThan,
+                        Ordering::Less,
+                        false,
+                        "079d7420-2d13-460c-8756-de810eeb37d2",
+                    ),
                     &["value", "propertyPath"],
                 ),
                 b"LessThanOrEqual" | b"NegativeOrZero" => (
-                    Kind::Comparison(Validator::LessThanOrEqual, Ordering::Less, true),
+                    Kind::Comparison(
+                        Validator::LessThanOrEqual,
+                        Ordering::Less,
+                        true,
+                        "30fbb013-d015-4232-8b3b-8f3be97a7e14",
+                    ),
                     &["value", "propertyPath"],
                 ),
                 b"Range" => (
@@ -174,14 +274,19 @@ impl Known {
     }
 }
 
-/// Whether a size respects two optional integers.
-fn within(size: usize, min: &Zval, max: &Zval) -> Option<bool> {
+/// Compare a size with two optional integers. PHP reads the highest one first.
+fn within(size: usize, min: &Zval, max: &Zval, few: Reason, many: Reason) -> Option<Check> {
     let size = i64::try_from(size).ok()?;
     let limit = |limit: &Zval| match limit.is_null() {
         true => Some(None),
         false => limit.long().map(Some),
     };
-    Some(limit(min)?.is_none_or(|min| size >= min) && limit(max)?.is_none_or(|max| size <= max))
+    let (min, max) = (limit(min)?, limit(max)?);
+    Some(if max.is_some_and(|max| size > max) {
+        Check::Failed(many)
+    } else {
+        Check::new(min.is_none_or(|min| size >= min), few)
+    })
 }
 
 fn number(value: &Zval) -> Option<Number> {
@@ -205,13 +310,21 @@ fn listed(value: &Zval, choices: &ZendHashTable) -> Option<bool> {
     };
     match value.get_type() {
         DataType::String => {
-            let text = value.zend_str()?.as_bytes();
+            let string = value.zend_str()?;
+            let text = string.as_bytes();
             found(&|choice| {
                 choice
                     .zend_str()
-                    .is_some_and(|choice| choice.as_bytes() == text)
+                    .is_some_and(|choice| std::ptr::eq(choice, string) || choice.as_bytes() == text)
             })
         }
+        DataType::Null => found(&|choice| choice.is_null()),
+        DataType::Double => {
+            let number = value.double()?;
+            found(&|choice| choice.double() == Some(number))
+        }
+        // PHP compares the content of two arrays.
+        DataType::Array => (!found(&|choice| choice.is_array())?).then_some(false),
         DataType::Long => {
             let number = value.long()?;
             found(&|choice| choice.long() == Some(number))
@@ -233,61 +346,112 @@ fn listed(value: &Zval, choices: &ZendHashTable) -> Option<bool> {
     }
 }
 
+/// Check a text once, and remember it in the string as PHP does.
+///
+/// # Safety
+///
+/// The string must be live and contain this text.
+unsafe fn is_utf8(string: *mut ZendStr, text: &[u8]) -> bool {
+    // SAFETY: Only this thread uses a string that is not interned.
+    unsafe {
+        let info = &raw mut (*string).gc.u.type_info;
+        if *info & VALID_UTF8 != 0 {
+            return true;
+        }
+        if simdutf8::basic::from_utf8(text).is_err() {
+            return false;
+        }
+        if *info & INTERNED == 0 {
+            *info |= VALID_UTF8;
+        }
+    }
+    true
+}
+
+/// Each character of a valid text has one byte that does not continue another.
+fn characters(text: &[u8]) -> usize {
+    // A sum of at most 255 bytes fits in one byte, which the processor adds faster.
+    text.chunks(255)
+        .map(|bytes| {
+            let sum = bytes
+                .iter()
+                .fold(0u8, |sum, byte| sum + u8::from(byte & 0xC0 != 0x80));
+            usize::from(sum)
+        })
+        .sum()
+}
+
 impl Proof<'_> {
-    /// False leaves the object to PHP, also when the value is only unusual.
-    #[inline]
-    pub(super) fn accepts(&mut self, known: &Known, constraint: &ZendObject, value: &Zval) -> bool {
-        self.check(known, constraint, value).unwrap_or(false)
+    /// Whether PHP has already called these functions. If not, it also has to
+    /// validate this value, so do not read a long text before.
+    fn has_called(&mut self, functions: u32, text: &[u8]) -> bool {
+        self.functions |= functions;
+        text.len() < LONG || STARTED.get() & functions == functions
     }
 
-    fn check(&mut self, known: &Known, constraint: &ZendObject, value: &Zval) -> Option<bool> {
+    /// None leaves the value to PHP, also when it is only unusual.
+    pub(super) fn check(
+        &mut self,
+        known: &Known,
+        constraint: &ZendObject,
+        value: &Zval,
+    ) -> Option<Check> {
         // SAFETY: The class of the constraint is the one that has these slots.
         // Each reader below only uses the fields that its kind has resolved.
         let field = |index: usize| unsafe { slot(constraint, known.offsets[index]) };
         // Without any value, most constraints have nothing to check.
         let absent = value.is_null();
-        match known.kind {
+        Some(match known.kind {
             Kind::NotBlank => {
                 if !field(1).is_null() {
                     return None;
                 }
-                Some(match value.get_type() {
-                    DataType::Null => field(0).bool()?,
-                    DataType::True | DataType::Long => true,
-                    // PHP 8.5 warns about the conversion of NAN.
-                    DataType::Double => !value.double()?.is_nan(),
-                    DataType::String => !value.zend_str()?.as_bytes().is_empty(),
-                    DataType::Array => !value.array()?.is_empty(),
-                    DataType::Object(_) => standard_casts(value.object()?),
-                    _ => false,
-                })
+                Check::new(
+                    match value.get_type() {
+                        DataType::Null => field(0).bool()?,
+                        DataType::True | DataType::Long => true,
+                        DataType::False => false,
+                        // PHP 8.5 warns about the conversion of NAN.
+                        DataType::Double if !value.double()?.is_nan() => true,
+                        DataType::String => !value.zend_str()?.as_bytes().is_empty(),
+                        DataType::Array => !value.array()?.is_empty(),
+                        DataType::Object(_) if standard_casts(value.object()?) => true,
+                        _ => return None,
+                    },
+                    Reason::Blank,
+                )
             }
-            Kind::NotNull => Some(!absent),
-            _ if absent && !matches!(known.kind, Kind::Choice) => Some(true),
+            Kind::NotNull => Check::new(!absent, Reason::Null),
+            _ if absent && !matches!(known.kind, Kind::Choice) => Check::Valid,
             Kind::Length => {
                 let text = value.zend_str()?.as_bytes();
                 if !field(3).is_null() || field(2).zend_str()?.as_bytes() != b"UTF-8" {
                     return None;
                 }
-                // Unlike PHP, this does not change the last encoding that mbstring
-                // remembers, so a repeated notice about a deprecated encoding
-                // such as HTML-ENTITIES can be missing.
-                let text = simdutf8::basic::from_utf8(text).ok()?;
-                let size = match field(4).zend_str()?.as_bytes() {
-                    b"bytes" => text.len(),
-                    b"codepoints" => {
-                        self.functions |= FOR_LENGTH;
-                        text.chars().count()
-                    }
+                let bytes = match field(4).zend_str()?.as_bytes() {
+                    b"bytes" => true,
+                    b"codepoints" => false,
                     _ => return None,
                 };
-                self.functions |= FOR_BYTES;
-                within(size, field(0), field(1))
+                if !self.has_called(FOR_BYTES, text) {
+                    return Some(Check::Valid);
+                }
+                // SAFETY: The value is a string, as checked above.
+                if !unsafe { is_utf8(value.value.str_, text) } {
+                    return Some(Check::Failed(Reason::Charset));
+                }
+                // PHP does not count the characters of another text.
+                if !bytes && !self.has_called(FOR_LENGTH, text) {
+                    return Some(Check::Valid);
+                }
+                let size = if bytes { text.len() } else { characters(text) };
+                let (few, many) = (Reason::Short(size), Reason::Long(size));
+                within(size, field(0), field(1), few, many)?
             }
             Kind::Email => {
                 let text = value.zend_str()?.as_bytes();
                 if text.is_empty() {
-                    return Some(true);
+                    return Some(Check::Valid);
                 }
                 // PHP assigns the default mode to the constraint.
                 let without_domain = match field(0).zend_str()?.as_bytes() {
@@ -295,16 +459,24 @@ impl Proof<'_> {
                     b"html5-allow-no-tld" => true,
                     _ => return None,
                 };
+                if !field(1).is_null() || text.len() > EMAIL {
+                    return None;
+                }
                 self.functions |= FOR_EMAIL;
-                self.matched = true;
-                Some(field(1).is_null() && email(text, without_domain))
+                if !forget_pattern_error() {
+                    return None;
+                }
+                Check::new(email(text, without_domain), Reason::Email)
             }
-            Kind::Comparison(_, order, equal) => {
+            Kind::Comparison(_, order, equal, code) => {
                 if !field(1).is_null() {
                     return None;
                 }
                 let found = number(value)?.compare(limit(field(0))?)?;
-                Some(found == order || (equal && found == Ordering::Equal))
+                Check::new(
+                    found == order || (equal && found == Ordering::Equal),
+                    Reason::Comparison(code),
+                )
             }
             Kind::Range => {
                 if !field(2).is_null() || !field(3).is_null() {
@@ -319,12 +491,20 @@ impl Proof<'_> {
                     }
                     self.functions |= FOR_RANGE_TEXT;
                 }
-                for (index, wrong) in [(0, Ordering::Less), (1, Ordering::Greater)] {
-                    if !field(index).is_null() && number.compare(limit(field(index))?)? == wrong {
-                        return None;
-                    }
-                }
-                Some(true)
+                let (min, max) = (field(0), field(1));
+                let beyond = |bound: &Zval, wrong| {
+                    Some(!bound.is_null() && number.compare(limit(bound)?)? == wrong)
+                };
+                let low = beyond(min, Ordering::Less)?;
+                let high = beyond(max, Ordering::Greater)?;
+                Check::new(
+                    !low && !high,
+                    match (min.is_null() || max.is_null(), low) {
+                        (false, _) => Reason::Outside,
+                        (_, true) => Reason::Low,
+                        _ => Reason::High,
+                    },
+                )
             }
             Kind::Choice => {
                 let choices = field(0).array()?;
@@ -333,53 +513,83 @@ impl Proof<'_> {
                 }
                 let matches = field(4).bool()?;
                 if absent {
-                    return Some(true);
+                    return Some(Check::Valid);
                 }
                 if !field(3).bool()? {
-                    return Some(listed(value, choices)? == matches);
+                    return Some(Check::new(
+                        listed(value, choices)? == matches,
+                        Reason::Choice(std::ptr::null()),
+                    ));
                 }
                 let values = value.array()?;
-                Some(
-                    visit(values, |entry| {
-                        listed(entry.value.dereference(), choices) == Some(matches)
-                    }) && within(values.len(), field(5), field(6))?,
-                )
+                let mut wrong = Some(Check::Valid);
+                if visit(values, |entry| {
+                    let item = entry.value.dereference();
+                    match listed(item, choices) {
+                        Some(found) if found == matches => return true,
+                        Some(_) => wrong = Some(Check::Failed(Reason::Choice(item))),
+                        None => wrong = None,
+                    }
+                    false
+                }) {
+                    // PHP reads the lowest limit first here.
+                    let (few, many) = (Reason::FewChoices, Reason::ManyChoices);
+                    let none = Zval::new();
+                    match within(values.len(), field(5), &none, few, many)? {
+                        Check::Valid => within(values.len(), &none, field(6), few, many)?,
+                        failed => failed,
+                    }
+                } else {
+                    wrong?
+                }
             }
             Kind::Count => {
                 if !field(2).is_null() {
                     return None;
                 }
-                within(value.array()?.len(), field(0), field(1))
+                let size = value.array()?.len();
+                let (few, many) = (Reason::Few(size), Reason::Many(size));
+                within(size, field(0), field(1), few, many)?
             }
             Kind::Type => {
                 self.functions |= FOR_TYPE;
                 let types = field(0);
-                if types.is_string() {
-                    return self.is_type(value, types);
-                }
-                for kind in packed(types.array()?)? {
-                    if self.is_type(value, kind.dereference())? {
-                        return Some(true);
+                let valid = if types.is_string() {
+                    self.is_type(value, types)?
+                } else {
+                    let mut valid = false;
+                    for kind in packed(types.array()?)? {
+                        valid = self.is_type(value, kind.dereference())?;
+                        if valid {
+                            break;
+                        }
                     }
-                }
-                Some(false)
+                    valid
+                };
+                Check::new(valid, Reason::Type)
             }
             Kind::Regex => {
                 if !value.is_string() || !field(1).is_null() {
                     return None;
                 }
-                if value.zend_str()?.as_bytes().is_empty() {
-                    return Some(true);
+                let text = value.zend_str()?.as_bytes();
+                if text.is_empty() {
+                    return Some(Check::Valid);
                 }
                 let expected = i64::from(field(2).bool()?);
+                if !self.has_called(FOR_REGEX, text) {
+                    return Some(Check::Valid);
+                }
                 let mut result = Zval::new();
-                self.functions |= FOR_REGEX;
-                // SAFETY: Both strings outlive this call, which runs no PHP
-                // code. PHP applies the pattern again if the object is refused.
+                // SAFETY: Both strings outlive this call, which runs no PHP code.
                 let applied = unsafe { symfony_zend_match_cached(field(0), value, &mut result) };
-                Some(applied && result.long() == Some(expected))
+                if !applied {
+                    return None;
+                }
+                // The result is false after an error, which PCRE remembers.
+                Check::new(result.long() == Some(expected), Reason::Pattern)
             }
-        }
+        })
     }
 
     /// None if the answer needs a call to PHP or can load a class.
@@ -392,6 +602,13 @@ impl Proof<'_> {
         let array = kind == DataType::Array;
         let object = matches!(kind, DataType::Object(_));
         Some(match name.zend_str()?.as_bytes() {
+            // An object can have a class with one of these names.
+            b"boolean" | b"integer" | b"long" | b"double" | b"real" | b"scalar" | b"number"
+            | b"finite-number" | b"numeric" | b"list"
+                if object =>
+            {
+                return None;
+            }
             b"bool" | b"boolean" => flag,
             b"int" | b"integer" | b"long" => integer,
             b"float" | b"double" | b"real" => float,

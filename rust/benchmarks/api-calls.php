@@ -116,6 +116,8 @@ if ('serializer' === $group) {
     $valid = new ApiOrder('ada@example.com', new ApiLine('A-1', 2));
     $invalid = new ApiOrder('ada', new ApiLine('', -1));
     $list = array_map(static fn (int $i) => new ApiOrder('ada@example.com', new ApiLine('A-'.$i, $i)), range(1, 20));
+    $field = new ApiOrder('ada', new ApiLine('A-1', 2));
+    $lines = [...$list, $invalid];
     $constraints = [new Assert\NotBlank(), new Assert\Email()];
     $cases = [
         'validObject' => [1, static fn () => $validator->validate($valid)],
@@ -123,6 +125,8 @@ if ('serializer' === $group) {
         'validListConstraint20' => [10, static fn () => $validator->validate($list, new Assert\Valid())],
         'validGroups' => [1, static fn () => $validator->validate($valid, null, ['Default', 'create'])],
         'invalidObject' => [1, static fn () => $validator->validate($invalid)],
+        'invalidField' => [1, static fn () => $validator->validate($field)],
+        'invalidList20' => [10, static fn () => $validator->validate($lines)],
         'validValue' => [1, static fn () => $validator->validate('ada@example.com', $constraints)],
     ];
 } elseif ('yaml' === $group) {
