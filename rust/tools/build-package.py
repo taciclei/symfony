@@ -24,6 +24,12 @@ SYSTEM_LIBRARIES = {
     # The names of glibc and of the GCC runtime.
     "linux": re.compile(r"^(linux-vdso|ld-linux|ld-musl|lib(c|m|dl|rt|pthread|gcc_s)\.|libc\.musl)"),
 }
+# Short runs of the public calls: which code runs matters more than how often.
+TRAINING = [
+    *(("api-calls.php", group) for group in ("serializer", "validator", "yaml", "property", "json-path")),
+    *(("component-calls.php", group) for group in ("dispatcher", "container", "foundation")),
+    ("json-controller.php",),
+]
 NOTICE = re.compile(r"^(licen[cs]e|copying|notice|unlicense)", re.IGNORECASE)
 
 
@@ -112,11 +118,41 @@ def check(php, extension, server):
             raise SystemExit("The server does not start.")
 
 
+def profdata():
+    """The tool that belongs to this version of Rust."""
+    host = next(line.split()[1] for line in run("rustc", "-vV").splitlines() if line.startswith("host:"))
+    tool = Path(run("rustc", "--print", "sysroot").strip(), "lib/rustlib", host, "bin/llvm-profdata")
+    found = str(tool) if tool.is_file() else shutil.which("llvm-profdata")
+    if found is None:
+        raise SystemExit("llvm-profdata was not found: rustup component add llvm-tools")
+    return found
+
+
+def train(php, extension, folder):
+    """Run the benchmarks with an instrumented extension and merge its counters."""
+    components = RUST.parent / "src/Symfony/Component"
+    environment = {**os.environ, "LLVM_PROFILE_FILE": str(folder / "%m-%p.profraw")}
+    for script, *group in TRAINING:
+        subprocess.run([php, "-d", "opcache.enable=1", "-d", "opcache.enable_cli=1",
+                        "-d", "opcache.file_update_protection=0", "-d", f"extension={extension}",
+                        RUST / "benchmarks" / script, "rust", components, *group, "200"],
+                       check=True, cwd=ROOT, env=environment, stdout=subprocess.DEVNULL)
+    counters = list(folder.glob("*.profraw"))
+    if not counters:
+        raise SystemExit("The instrumented extension did not write its counters.")
+    profile = folder / "merged.profdata"
+    subprocess.run([profdata(), "merge", "-o", profile, *counters], check=True)
+    return profile
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--php", default="php")
     parser.add_argument("--php-config", default="php-config")
     parser.add_argument("--output", type=Path, default=ROOT / "build/packages")
+    parser.add_argument("--profile-guided", action="store_true",
+                        help="Compile the extension a second time from the profile of a short benchmark. "
+                             "Needs llvm-tools and the packages of rust/test-runtime.")
     arguments = parser.parse_args()
     system = platform.system().lower()
     if system not in SYSTEM_LIBRARIES:
@@ -153,12 +189,21 @@ def main():
         if system == "darwin" and binary.startswith("lib"):
             # A macOS library records the place where it was built.
             command += ["--lib", "--", "-C", f"link-arg=-Wl,-install_name,{entry}"]
-        subprocess.run(command, check=True, env=environment)
         metadata = json.loads(run("cargo", "metadata", "--locked", "--no-deps", "--format-version", "1",
                                   "--manifest-path", manifest))
-        if binary.startswith("lib"):
+        extension = binary.startswith("lib")
+        if extension:
             binary += ".dylib" if system == "darwin" else ".so"
         built = Path(metadata["target_directory"], "release", binary)
+        with tempfile.TemporaryDirectory() as folder:
+            options = environment
+            if extension and arguments.profile_guided:
+                common = environment["RUSTFLAGS"]
+                subprocess.run(command, check=True, env={
+                    **environment, "RUSTFLAGS": f"{common} -Cprofile-generate={folder}"})
+                profile = train(arguments.php, built, Path(folder))
+                options = {**environment, "RUSTFLAGS": f"{common} -Cprofile-use={profile}"}
+            subprocess.run(command, check=True, env=options)
         if unknown := foreign(libraries(built, system), system):
             raise SystemExit(f"{binary} needs libraries that other computers may not have: {unknown}")
         if str(Path.home()).encode() in built.read_bytes():

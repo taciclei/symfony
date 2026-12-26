@@ -8,6 +8,8 @@ on:
       - 'rust/Cargo.*'
       - 'rust/build.rs'
       - 'rust/src/**'
+      - 'rust/benchmarks/*-calls.php'
+      - 'rust/benchmarks/json-controller.php'
       - 'rust/threads/**'
       - 'rust/tests/**'
       - 'rust/server/Cargo.*'
@@ -50,16 +52,16 @@ jobs:
           coverage: none
           tools: composer
       - name: Install Rust
-        run: bash rust/tools/ci-rust.sh
+        run: bash rust/tools/ci-rust.sh --component llvm-tools
+      - name: Install the test runtime
+        run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
       - name: Build the archives, install them and load them
-        run: python3 rust/tools/build-package.py --output "$RUNNER_TEMP/packages"
+        run: python3 rust/tools/build-package.py --profile-guided --output "$RUNNER_TEMP/packages"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-${{ matrix.os }}-${{ matrix.threads }}
           path: ${{ runner.temp }}/packages
           if-no-files-found: error
-      - name: Install the test runtime
-        run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
       - name: Run the project tests with PHP, then with the packaged extension
         run: |
           unzip -q "$RUNNER_TEMP"/packages/php_symfony_rust-*-${{ matrix.threads }}.zip -d "$RUNNER_TEMP/extension"

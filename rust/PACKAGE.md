@@ -6,7 +6,19 @@
 CC=/usr/bin/cc python3 rust/tools/build-package.py --php php8.5 --php-config php-config8.5 --output build/packages
 ```
 
-Each archive contains the binary, the Symfony license and the licenses of the Rust libraries in that binary. Before it finishes, the script unpacks both archives, loads the extension in PHP and starts the server. It stops if a binary needs a library outside the system or contains the path of your home directory. Two builds in different target directories on the same computer gave identical archives.
+Each archive contains the binary, the Symfony license and the licenses of the Rust libraries in that binary. Before it finishes, the script unpacks both archives, loads the extension in PHP and starts the server. It stops if a binary needs a library outside the system or contains the path of your home directory. `--profile-guided` compiles the extension twice. The first build counts what runs during short [benchmarks](benchmarks/), about one second in total, and the second one uses these counts to arrange the code. It needs `rustup component add llvm-tools` and `composer install --working-dir=rust/test-runtime`. The packages built by CI use this option.
+
+These are complete requests to a small JSON API that is not part of the benchmarks, in a process that stays in memory (lowest of four runs, each its 5th percentile of 2,000 requests, µs):
+
+| Request | PHP | Extension | With the option |
+| --- | ---: | ---: | ---: |
+| List of 30 products | 570.0 | 109.2 | 104.4 |
+| One product, from the cache | 135.1 | 80.4 | 79.5 |
+| New order | 178.0 | 62.8 | 60.8 |
+| Invalid order | 209.1 | 154.8 | 152.0 |
+| Missing token | 41.6 | 28.8 | 28.5 |
+
+Without this option, two builds in different target directories on the same computer gave identical archives.
 
 ## Install
 
