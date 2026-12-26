@@ -27,7 +27,8 @@ final class ObjectMapperCopyTest extends TestCase
         for ($i = 0; $i < 3; ++$i) {
             CopyLog::$calls = [];
             $result = $mapper->map($source, \is_object($target) ? clone $target : $target);
-            self::assertSame($expected, get_object_vars($result) + ['calls' => CopyLog::$calls]);
+            $properties = get_object_vars($result) + (method_exists($result, 'read') ? ['read' => $result->read()] : []) + ['calls' => CopyLog::$calls];
+            self::assertSame($expected, array_replace($expected, $properties));
         }
     }
 
@@ -55,6 +56,10 @@ final class ObjectMapperCopyTest extends TestCase
         $date = new \DateTimeImmutable('2026-01-01');
         yield 'object' => [['a' => 1, 'date' => $date, 'b' => 2, 'c' => 3, 'd' => 4, 'calls' => []], new CopyDate(1, $date, 2, 3, 4), CopyDateTarget::class];
         yield 'conversion and hook' => [['id' => '1', 'name' => 'Ada!', 'price' => 1.5, 'tags' => ['a'], 'calls' => ['hook']], new CopySource(), CopyConversion::class];
+        yield 'setters' => [['tags' => ['a'], 'read' => [1, 'Ada', 1.5], 'calls' => []], new CopySource(), CopySetters::class, true];
+        yield 'setter with other code' => [['id' => 1, 'read' => ['ADA', 1.5], 'tags' => ['a'], 'calls' => ['setName']], new CopySource(), CopyOtherSetter::class, true];
+        yield 'renamed' => [['number' => 1, 'title' => 'x', 'price' => 2.5, 'stock' => 3, 'calls' => []], new CopyRenamed(), CopyRenamedTarget::class];
+        yield 'renamed with an accessor' => [['number' => 1, 'title' => 'x', 'price' => 2.5, 'stock' => 3, 'calls' => []], new CopyRenamed(), CopyRenamedTarget::class, true];
         yield 'attribute' => [['price' => 1.5, 'title' => 'x', 'id' => 1, 'stock' => 2, 'calls' => []], new CopyAttribute(), CopyAttributeTarget::class];
     }
 
@@ -83,6 +88,7 @@ final class ObjectMapperCopyTest extends TestCase
         self::assertSame(2, $native ? symfony_rust_object_mapper_write($target, ['id' => 3, 'name' => 'b', 'price' => 1, 'tags' => []]) : 2);
         self::assertSame($native ? ['id' => 3, 'name' => 'b'] : [], get_object_vars($target));
         self::assertNull($native ? symfony_rust_object_mapper_read($source, ['id'], 0, ['id' => ['mappings' => []]], null) : null);
+        self::assertSame(0, \function_exists('symfony_rust_object_mapper_set') ? symfony_rust_object_mapper_set($target, ['id' => 4], ['id' => true], [], null) : 0);
         self::assertSame([], $native ? symfony_rust_object_mapper_arguments($source, ['id' => []], [], null) : []);
     }
 }
@@ -203,5 +209,81 @@ class CopyAttributeTarget
     public float $price;
     public string $title;
     public int $id;
+    public int $stock;
+}
+
+class CopySetters
+{
+    private int $id;
+    private string $name;
+    protected ?float $price = null;
+    public array $tags;
+
+    public function setId(int $id): static
+    {
+        $this->id = $id;
+
+        return $this;
+    }
+
+    public function setName(string $name): void
+    {
+        $this->name = $name;
+    }
+
+    public function setPrice(?float $price): self
+    {
+        $this->price = $price;
+
+        return $this;
+    }
+
+    public function read(): array
+    {
+        return [$this->id, $this->name, $this->price];
+    }
+}
+
+class CopyOtherSetter
+{
+    public int $id;
+    private string $name;
+    private float $price;
+    public array $tags;
+
+    public function setName(string $name): void
+    {
+        CopyLog::$calls[] = 'setName';
+        $this->name = strtoupper($name);
+    }
+
+    public function setPrice(float $price): void
+    {
+        $this->price = $price;
+    }
+
+    public function read(): array
+    {
+        return [$this->name, $this->price];
+    }
+}
+
+class CopyRenamed
+{
+    #[Map(target: 'number')]
+    public int $id = 1;
+    #[Map(target: 'title')]
+    public string $name = 'x';
+    // The attribute wins over the property with the same name.
+    public string $title = 'y';
+    public float $price = 2.5;
+    public int $stock = 3;
+}
+
+class CopyRenamedTarget
+{
+    public int $number;
+    public string $title;
+    public float $price;
     public int $stock;
 }

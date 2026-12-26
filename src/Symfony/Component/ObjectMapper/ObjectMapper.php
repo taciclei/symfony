@@ -212,14 +212,24 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
                 continue;
             }
 
-            // Rust reads the properties that are copied as is, up to the next one that needs PHP
-            if ($remainingAttempts && 2 < \count($names) - $i && !($pairMetadata[$propertyName]['mappings'] ?? true)) {
+            // Rust reads the properties that are copied as is or only renamed, up to the next one that needs PHP
+            if ($remainingAttempts && 2 < \count($names) - $i && null !== ($mappings = $pairMetadata[$propertyName]['mappings'] ?? null) && (!$mappings || !isset($mappings[1]) && null === $mappings[0]['mapping']->if && null === $mappings[0]['mapping']->transform)) {
                 if (null === $read = symfony_rust_object_mapper_read($source, $names, $i, $pairMetadata, $this->propertyAccessor)) {
                     --$remainingAttempts;
                 } else {
-                    [$next, $values, $setters, $value] = $read;
+                    [$next, $values, $setters, $value, $renamed] = $read;
                     $implicitValues = $implicitValues ? array_replace($implicitValues, $values) : $values;
                     $implicitSetters += $setters;
+
+                    foreach ($renamed as $targetPropertyName => $renamedValue) {
+                        $mergeTargets[$targetPropertyName] = null;
+                        $explicitTargets[$targetPropertyName] = true;
+                        if ($ctorArguments || $setters || $accessorProperties) {
+                            $this->storeValue($targetPropertyName, $mapToProperties, $accessorProperties, $ctorArguments, $renamedValue, !\array_key_exists($targetPropertyName, $setters), $setters[$targetPropertyName] ?? null, $targetName);
+                        } else {
+                            $mapToProperties[$targetPropertyName] = $renamedValue;
+                        }
+                    }
 
                     if (null !== $value) {
                         $propertyName = $names[$next - 1];
@@ -332,8 +342,13 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
 
                 if (\array_key_exists($propertyName, $ctorArguments)) {
                     $ctorArguments[$propertyName] = $value;
+                } elseif (!$implicitSetters || !\array_key_exists($propertyName, $implicitSetters)) {
+                    $mapToProperties[$propertyName] = $value;
+                } elseif ($this->propertyAccessor) {
+                    $mapToProperties[$propertyName] = $value;
+                    $accessorProperties[$propertyName] = true;
                 } else {
-                    $this->storeValue($propertyName, $mapToProperties, $accessorProperties, $ctorArguments, $value, !\array_key_exists($propertyName, $implicitSetters), $implicitSetters[$propertyName] ?? null, $targetName);
+                    $this->storeValue($propertyName, $mapToProperties, $accessorProperties, $ctorArguments, $value, false, $implicitSetters[$propertyName], $targetName);
                 }
             }
         }
@@ -352,7 +367,15 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
             }
         }
 
-        $written = $useRust && 1 < \count($mapToProperties) && !$accessorProperties && \function_exists('symfony_rust_object_mapper_write') ? symfony_rust_object_mapper_write($mappedTarget, $mapToProperties) : 0;
+        $written = 0;
+        if ($useRust && 1 < \count($mapToProperties)) {
+            if (!$accessorProperties) {
+                $written = \function_exists('symfony_rust_object_mapper_write') ? symfony_rust_object_mapper_write($mappedTarget, $mapToProperties) : 0;
+            } elseif (\function_exists('symfony_rust_object_mapper_set')) {
+                $written = symfony_rust_object_mapper_set($mappedTarget, $mapToProperties, $accessorProperties, $pairMetadata, $this->propertyAccessor);
+            }
+        }
+
         if ($written === \count($mapToProperties)) {
             return $mappedTarget;
         }
