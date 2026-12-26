@@ -19,6 +19,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [JsonPath](#json-path-calls) | 7/8 | 1 | +67.62% | -1.04% | +86.78% |
 | [JsonStreamer](#json-streamer-calls) | 5/5 | 0 | +53.99% | +24.77% | +55.83% |
 | [Mime](#mime-calls) | 5/5 | 0 | +39.03% | +23.03% | +91.40% |
+| [ErrorHandler](#error-calls) | 3/3 | 0 | +36.31% | +25.39% | +62.94% |
 
 ## Application workloads
 
@@ -98,6 +99,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [json-path-calls](#json-path-calls) | 2026-12-26 | [`c5ca051027`](https://github.com/taciclei/symfony/commit/c5ca051027d633e21f9a897b4e668b45d86361b6) | 7/8 | +67.62% |
 | [json-streamer-calls](#json-streamer-calls) | 2026-12-26 | [`b2384864a9`](https://github.com/taciclei/symfony/commit/b2384864a97981c8a23112dece993200f50a975f) | 5/5 | +53.99% |
 | [mime-calls](#mime-calls) | 2026-12-26 | [`6b32f4167b`](https://github.com/taciclei/symfony/commit/6b32f4167b7077aa0900fdc5917845ffe814011d) | 5/5 | +39.03% |
+| [error-calls](#error-calls) | 2026-12-26 | [`ea0944bed2`](https://github.com/taciclei/symfony/commit/ea0944bed232e3c54295ae16eb4532698ac33c87) | 3/3 | +36.31% |
 | [json-controller](#json-controller) | 2026-12-26 | [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) | 4/4 | +40.89% |
 | [bundle](#bundle) | 2026-12-26 | [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) | 2/6 | -1.18% |
 
@@ -3318,6 +3320,21 @@ Mime · 2026-12-26 · [`6b32f4167b`](https://github.com/taciclei/symfony/commit/
 | headers | 13,820.596 | 13,892.425 | 8,426.904 | +39.03% | 11/11 |
 | headersAccents | 33,585.475 | 33,574.304 | 13,950.629 | +58.46% | 11/11 |
 | longHeader | 10,978.046 | 10,973.117 | 944.604 | +91.40% | 11/11 |
+
+</details>
+
+### error-calls
+
+ErrorHandler · 2026-12-26 · [`ea0944bed2`](https://github.com/taciclei/symfony/commit/ea0944bed232e3c54295ae16eb4532698ac33c87) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/error-calls.json)
+
+<details>
+<summary>All 3 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| trace5 | 1,423.725 | 1,438.717 | 1,062.296 | +25.39% | 11/11 |
+| trace50 | 11,939.854 | 11,991.521 | 7,605.042 | +36.31% | 11/11 |
+| logException | 1,953.338 | 1,952.146 | 723.921 | +62.94% | 11/11 |
 
 </details>
 

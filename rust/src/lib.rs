@@ -10,6 +10,7 @@ mod debug;
 mod dependency_injection;
 mod dispatch;
 mod dispatcher_slots;
+mod error_handler;
 mod generic_event;
 mod http_foundation;
 mod http_kernel;
@@ -189,5 +190,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
     let module = json_path::register(module);
     let module = json_streamer::register(module);
     let module = mime::register(module);
+    let module = error_handler::register(module);
     http_foundation::register(module)
 }

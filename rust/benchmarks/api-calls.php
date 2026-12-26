@@ -9,6 +9,11 @@
  * file that was distributed with this source code.
  */
 
+use Symfony\Component\ErrorHandler\Exception\FlattenException;
+use Symfony\Component\HttpKernel\Event\ExceptionEvent;
+use Symfony\Component\HttpKernel\EventListener\ErrorListener;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Component\JsonPath\JsonCrawler;
 use Symfony\Component\JsonStreamer\JsonStreamReader;
 use Symfony\Component\Messenger\Envelope;
@@ -294,9 +299,29 @@ if ('serializer' === $group) {
         'form20' => [10, static fn () => $parts(new FormDataPart($fields))],
         'formFile' => [1, static fn () => $parts(new FormDataPart(['name' => 'Ada', 'file' => new DataPart('content', 'résumé.txt', 'text/plain')]))],
     ];
+} elseif ('error' === $group) {
+    $frame = ['file' => '/app/src/Controller/OrderController.php', 'line' => 12, 'function' => 'create', 'class' => 'App\\Controller\\OrderController', 'type' => '->'];
+    $trace = static fn (int $count) => static fn () => (new FlattenException())->setTrace(array_fill(0, $count, $frame), '/app/public/index.php', 9)->getTrace();
+    $kernel = new class implements HttpKernelInterface {
+        public function handle(Symfony\Component\HttpFoundation\Request $request, int $type = self::MAIN_REQUEST, bool $catch = true): Symfony\Component\HttpFoundation\Response
+        {
+            return new Symfony\Component\HttpFoundation\Response();
+        }
+    };
+    $listener = new ErrorListener(null);
+    $event = new ExceptionEvent($kernel, new Symfony\Component\HttpFoundation\Request(), HttpKernelInterface::MAIN_REQUEST, new NotFoundHttpException('Not found.'));
+    $cases = [
+        'trace5' => [1, $trace(5)],
+        'trace50' => [5, $trace(50)],
+        'logException' => [1, static function () use ($listener, $event): string {
+            $listener->logKernelException($event);
+
+            return $event->getThrowable()->getMessage();
+        }],
+    ];
 }
 
-$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class, 'json-streamer' => JsonStreamReader::class, 'mime' => Headers::class][$group];
+$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class, 'json-streamer' => JsonStreamReader::class, 'mime' => Headers::class, 'error' => FlattenException::class][$group];
 if (!str_starts_with((new ReflectionClass($probe))->getFileName(), $directory.'/')) {
     throw new RuntimeException('Unexpected source of '.$probe.'.');
 }
