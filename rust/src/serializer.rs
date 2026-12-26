@@ -15,6 +15,7 @@ use crate::values::{Layout, declared_field, lookup_string, packed, slot, visit};
 mod csv;
 mod denormalize;
 mod getter;
+mod xml;
 
 const OBJECT: &str = r"Symfony\Component\Serializer\Normalizer\ObjectNormalizer";
 const SERIALIZER: &str = r"Symfony\Component\Serializer\Serializer";
@@ -1069,5 +1070,5 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = module
         .function(wrap_function!(symfony_rust_normalize_object))
         .function(wrap_function!(symfony_rust_normalize_list));
-    csv::register(denormalize::register(module))
+    xml::register(csv::register(denormalize::register(module)))
 }

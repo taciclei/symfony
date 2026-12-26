@@ -73,13 +73,13 @@ fn quantity(setting: &[u8]) -> Option<usize> {
 
 /// Memory that PHP can still give. Rust stops before the end, because the
 /// error of PHP would skip the release of its buffers.
-struct Memory(Option<usize>);
+pub(super) struct Memory(Option<usize>);
 
 impl Memory {
     /// The largest unit that PHP asks from the system at once.
     const MARGIN: usize = 2 << 20;
 
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         // SAFETY: The setting is a live text that is read at once.
         Self(unsafe {
             let setting = zend_ini_string(MEMORY_LIMIT.as_ptr(), MEMORY_LIMIT.count_bytes(), 0);
@@ -91,7 +91,7 @@ impl Memory {
         })
     }
 
-    fn has(&self, size: usize) -> bool {
+    pub(super) fn has(&self, size: usize) -> bool {
         self.0.is_none_or(|limit| {
             // SAFETY: This only reads a counter of the current thread.
             let used = unsafe { zend_memory_usage(true) };
@@ -101,7 +101,7 @@ impl Memory {
 }
 
 /// The key that PHP uses for this text: an integer or the same text.
-fn integer(key: &[u8]) -> Option<i64> {
+pub(super) fn integer(key: &[u8]) -> Option<i64> {
     let digits = key.strip_prefix(b"-").unwrap_or(key);
     let canonical = match digits {
         [b'0'] => key.len() == 1,
@@ -253,7 +253,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn string(text: &[u8]) -> Zval {
+pub(super) fn string(text: &[u8]) -> Zval {
     let mut result = Zval::new();
     // SAFETY: The engine keeps these strings as long as the process.
     let shared = unsafe {
@@ -798,16 +798,16 @@ struct SmartStr {
 
 /// A string that PHP owns from its first byte, so its size counts for the
 /// memory limit and the result needs no second copy.
-struct Text {
+pub(super) struct Text {
     buffer: SmartStr,
     length: usize,
     memory: Memory,
     /// Whether PHP has no memory left for the text, which is then incomplete.
-    failed: bool,
+    pub(super) failed: bool,
 }
 
 impl Text {
-    fn new(size: usize) -> Self {
+    pub(super) fn new(size: usize) -> Self {
         let mut text = Self {
             buffer: SmartStr {
                 string: std::ptr::null_mut(),
@@ -840,7 +840,7 @@ impl Text {
         }
     }
 
-    fn extend(&mut self, bytes: &[u8]) {
+    pub(super) fn extend(&mut self, bytes: &[u8]) {
         if self.buffer.capacity - self.length < bytes.len() {
             self.grow(bytes.len());
             if self.failed {
@@ -858,7 +858,7 @@ impl Text {
         self.length += bytes.len();
     }
 
-    fn push(&mut self, byte: u8) {
+    pub(super) fn push(&mut self, byte: u8) {
         self.extend(&[byte]);
     }
 
@@ -898,7 +898,7 @@ impl Text {
         }
     }
 
-    fn finish(mut self) -> Option<Zval> {
+    pub(super) fn finish(mut self) -> Option<Zval> {
         if self.failed {
             return None;
         }
@@ -969,6 +969,25 @@ fn decimal(value: f64, digits: &mut itoa::Buffer) -> Option<Vec<u8>> {
         }
     }
     Some(text)
+}
+
+/// Whether decimal() writes floats with the setting of PHP.
+pub(super) fn shortest_floats() -> bool {
+    // SAFETY: The name is a static text with its exact length.
+    let precision = unsafe { zend_ini_long(PRECISION.as_ptr(), PRECISION.count_bytes(), 0) };
+    matches!(precision, -1 | 12..=15)
+}
+
+/// Write a float as PHP converts it to a string.
+pub(super) fn float(value: &Zval, short: bool, output: &mut Text) -> Option<()> {
+    if short && let Some(text) = decimal(value.double()?, &mut itoa::Buffer::new()) {
+        output.extend(&text);
+        return Some(());
+    }
+    // SAFETY: The conversion of a float returns a new string.
+    let text = unsafe { ZBox::from_raw(zval_get_string_func(value)) };
+    output.extend(text.as_bytes());
+    Some(())
 }
 
 impl Output {
@@ -1140,8 +1159,6 @@ fn encode(data: &ZendHashTable, options: &Options) -> Option<Zval> {
             return None;
         }
     }
-    // SAFETY: The name is a static text with its exact length.
-    let precision = unsafe { zend_ini_long(PRECISION.as_ptr(), PRECISION.count_bytes(), 0) };
     let mut output = Output {
         text: Text::new(
             rows.len()
@@ -1152,7 +1169,7 @@ fn encode(data: &ZendHashTable, options: &Options) -> Option<Zval> {
         delimiter: options.delimiter,
         enclosure: options.enclosure,
         formulas: options.formulas,
-        short_floats: matches!(precision, -1 | 12..=15),
+        short_floats: shortest_floats(),
     };
     if options.bom {
         output.text.extend(BOM);

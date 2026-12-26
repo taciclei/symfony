@@ -19,6 +19,7 @@ use Symfony\Component\PropertyAccess\PropertyPath;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\Serializer\Encoder\CsvEncoder;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
+use Symfony\Component\Serializer\Encoder\XmlEncoder;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
@@ -118,7 +119,7 @@ if ('serializer' === $group) {
         new DateTimeNormalizer(),
         new ArrayDenormalizer(),
         new ObjectNormalizer(new ClassMetadataFactory(new AttributeLoader()), null, null, new ReflectionExtractor()),
-    ], [new JsonEncoder(), new CsvEncoder()]);
+    ], [new JsonEncoder(), new CsvEncoder(), new XmlEncoder()]);
     $products = [];
     for ($i = 0; $i < 20; ++$i) {
         $products[] = new ApiProduct($i, 'Product '.$i, new ApiPrice($i * 100, 'EUR'), new DateTimeImmutable('@'.(1767225600 + $i)), ['new', 'tag'.$i]);
@@ -135,6 +136,7 @@ if ('serializer' === $group) {
         $rows[] = ['id' => $i, 'name' => 'Product '.$i, 'price' => $i * 1.25, 'active' => 0 === $i % 2, 'stock' => ['paris' => $i, 'lyon' => 100 - $i]];
     }
     $csv = $serializer->encode($rows, 'csv');
+    $xml = $serializer->encode($rows, 'xml');
     $customers = [];
     for ($i = 0; $i < 20; ++$i) {
         $customers[] = new ApiCustomer($i, 'Customer '.$i, new DateTimeImmutable('@'.(1767225600 + $i)));
@@ -142,6 +144,8 @@ if ('serializer' === $group) {
     $cases = [
         'csvEncode100' => [10, static fn () => $serializer->encode($rows, 'csv')],
         'csvDecode100' => [10, static fn () => $serializer->decode($csv, 'csv')],
+        'xmlEncode100' => [10, static fn () => $serializer->encode($rows, 'xml')],
+        'xmlDecode100' => [10, static fn () => $serializer->decode($xml, 'xml')],
         'serializeObject' => [1, static fn () => $serializer->serialize($products[0], 'json')],
         'serializeList20' => [10, static fn () => $serializer->serialize($products, 'json')],
         'normalizeGetters20' => [10, static fn () => $serializer->normalize($customers, 'json')],

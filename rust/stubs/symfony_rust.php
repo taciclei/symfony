@@ -3508,3 +3508,11 @@ function symfony_rust_csv_encode(#[SensitiveParameter] array $data, mixed $delim
 function symfony_rust_normalize_list(object $serializer, mixed $data, ?string $format, array $context): ?array
 {
 }
+
+function symfony_rust_xml_decode(#[SensitiveParameter] string $data, array $context, array $defaults): array|string|null
+{
+}
+
+function symfony_rust_xml_encode(#[SensitiveParameter] array $data, array $context, array $defaults): ?string
+{
+}

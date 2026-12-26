@@ -59,7 +59,7 @@ Rust handles the built-in metadata factories and name converters, and the `group
 
 A plan stays valid for the life of the normalizer. Changing the metadata of a class after its first normalization has no effect on the plan.
 
-[Denormalization](src/serializer/denormalize.rs) checks all the values of an object before it creates anything. It handles constructor parameters, and scalar, array, date, enumeration and nested object types that match or that [text can be converted to](#forms-query-strings-xml-and-csv), as well as arrays of dates, enumerations and objects. PHP builds the other objects from the start: variadic constructors, default values that are objects other than enumeration cases, missing arguments, unions, unusual type conversions, collection classes, nested arrays of objects, and objects with an invalid value. The XML encoder also stays in PHP. [CSV documents](#csv-documents) have their own code. Setters still go through `setAttributeValue()`.
+[Denormalization](src/serializer/denormalize.rs) checks all the values of an object before it creates anything. It handles constructor parameters, and scalar, array, date, enumeration and nested object types that match or that [text can be converted to](#forms-query-strings-xml-and-csv), as well as arrays of dates, enumerations and objects. PHP builds the other objects from the start: variadic constructors, default values that are objects other than enumeration cases, missing arguments, unions, unusual type conversions, collection classes, nested arrays of objects, and objects with an invalid value. [CSV](#csv-documents) and [XML documents](#xml-documents) have their own code. Setters still go through `setAttributeValue()`.
 
 An immutable object with seven constructor parameters, one of them an object, takes 47.4 microseconds in PHP and 5.6 with Rust (200 objects, lowest of 25 rounds).
 
@@ -148,3 +148,28 @@ PHP still handles:
 Rust finds this before it writes anything, and leaves the document to PHP. This costs up to 3% more in the measured cases. It also stops before the memory limit, so that PHP reports the error.
 
 Random calls with difficult text and options gave the same results, errors and warnings as the original source: 320,000 with the final version, and about 2 million during its development, some with other locales and `precision` settings. The [tests](tests/CsvDocumentTest.php) run on both backends.
+
+## XML documents
+
+`XmlEncoder` builds a DOM tree to write a document, and walks one to read it. [Rust](src/serializer/xml.rs) writes and reads the usual documents directly. Lowest of three processes with 40 rounds each, µs:
+
+| Document | PHP | Extension |
+| --- | ---: | ---: |
+| Encode 3 values | 3.7 | 0.5 |
+| Decode 3 values | 18.5 | 0.8 |
+| Encode 100 rows with an attribute, a section and nested values | 785 | 50 |
+| Decode the same rows | 813 | 90 |
+| Decode 500 elements with 4 attributes | 870 | 98 |
+| Encode a text of 15,000 accented letters as references | 102 | 97 |
+
+PHP and libxml still handle:
+
+- names with a prefix or with other letters than ASCII ones, and namespaces;
+- comments, processing instructions, document types, mixed content, and texts in several parts;
+- encodings other than UTF-8, carriage returns, and control characters;
+- formatted output, forced collections, custom section patterns, and the other `libxml` options;
+- objects and `NAN` in the data, more than 128 levels, and every error.
+
+Rust recognizes most of these cases first, and leaves the document to PHP before any effect. This costs 0.1 to 0.5 µs for a small document and up to 2% for the 100 rows above. A text with thousands of sections costs 6% more. A document whose error is in the middle is read up to there by Rust, then again by PHP.
+
+A random comparison of 900,000 calls with difficult names, texts, options and broken documents found no difference in the results, errors and warnings. Rust handled about 20% of them, since most were unusual on purpose. It ran with libxml 2.9.13. The [tests](tests/XmlDocumentTest.php) run on both backends.
