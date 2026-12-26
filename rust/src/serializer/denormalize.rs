@@ -20,7 +20,6 @@ const PATH: &str = "deserialization_path";
 // Serializer shares this list of errors by reference with the whole graph.
 const ERRORS: &str = "not_normalizable_value_exceptions";
 const INVALID: &str = r"Symfony\Component\Serializer\Exception\NotNormalizableValueException";
-const DATES: &str = r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer";
 const UNION: &str = "_union_member";
 const TYPE: &str = r"Symfony\Component\TypeInfo\Type\";
 
@@ -92,8 +91,8 @@ struct Choices {
     extra: Option<bool>,
 }
 
-struct Denormalizer<'a> {
-    base: Run<'a>,
+struct Denormalizer {
+    base: Run,
     json: bool,
     xml: bool,
     // XML and CSV, where an empty string can mean null.
@@ -169,7 +168,7 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
     plain.then_some(result)
 }
 
-impl Denormalizer<'_> {
+impl Denormalizer {
     // Follow the order in which denormalize() completes its context.
     fn prepare(&mut self) -> PhpResult {
         if self.ready {
@@ -183,7 +182,7 @@ impl Denormalizer<'_> {
             .is_some_and(|array| array.get("cache_key").is_none())
         {
             let key = scoped(
-                self.base.normalizer,
+                &self.base.normalizer,
                 "getCacheKey",
                 vec![&self.base.format, &context],
             )?;
@@ -298,7 +297,7 @@ impl Denormalizer<'_> {
         }
         self.prepare()?;
         let nested = scoped(
-            self.base.normalizer,
+            &self.base.normalizer,
             "getNestedAttributes",
             vec![&name, &self.context],
         )?;
@@ -306,7 +305,7 @@ impl Denormalizer<'_> {
     }
 
     fn allows(&self, class: &Zval, attribute: &Zval, context: &Zval) -> PhpResult<bool> {
-        let normalizer = self.base.normalizer;
+        let normalizer = &self.base.normalizer;
         let allowed = scoped(
             normalizer,
             "getAllowedAttributes",
@@ -329,7 +328,7 @@ impl Denormalizer<'_> {
 
     // Whether the metadata adds no option for this attribute.
     fn plain(&self, class: &Zval, attribute: &Zval, context: &Zval) -> PhpResult<bool> {
-        let normalizer = self.base.normalizer;
+        let normalizer = &self.base.normalizer;
         let metadata = scoped(normalizer, "getAttributeMetadata", vec![class, attribute])?;
         if metadata.is_null() {
             return Ok(true);
@@ -415,7 +414,7 @@ impl Denormalizer<'_> {
             let allowed = self.allows(&name, &attribute, &context)?;
             let mut form = None;
             if allowed {
-                let kind = scoped(self.base.normalizer, "getType", vec![&name, &attribute])?;
+                let kind = scoped(&self.base.normalizer, "getType", vec![&name, &attribute])?;
                 let declared = call(parameter, c"gettype", [])?;
                 let declared = if declared.is_null() {
                     String::new()
@@ -482,7 +481,7 @@ impl Denormalizer<'_> {
 
     fn build(&mut self, class: &str, entry: &ClassEntry, key: &Zval) -> PhpResult<Option<Zval>> {
         self.prepare()?;
-        let normalizer = self.base.normalizer;
+        let normalizer = &copy(&self.base.normalizer);
         let context = copy(&self.context);
         let format = copy(&self.base.format);
         let name = text(class)?;
@@ -754,7 +753,7 @@ impl Denormalizer<'_> {
                 copy(normalizer),
             ));
         }
-        (value.is_array() && same(normalizer, self.base.normalizer))
+        (value.is_array() && same(normalizer, &self.base.normalizer))
             .then(|| Step::Nested(copy(value), class.to_owned()))
     }
 
@@ -866,7 +865,7 @@ impl Denormalizer<'_> {
             }
             let context = self.attribute_context(&write.attribute, false)?;
             let result = scoped(
-                self.base.normalizer,
+                &self.base.normalizer,
                 "setAttributeValue",
                 vec![
                     &object,
@@ -886,7 +885,7 @@ impl Denormalizer<'_> {
         let mut context = copy(&self.context);
         put(&mut context, "object_to_populate", object)?;
         call(
-            self.base.normalizer,
+            &self.base.normalizer,
             c"denormalize",
             [copy(data), text(class)?, copy(&self.base.format), context],
         )

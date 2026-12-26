@@ -183,6 +183,10 @@ class Serializer implements SerializerInterface, NormalizerInterface, Denormaliz
                 return new \ArrayObject();
             }
 
+            if (\is_array($data) && 1 < \count($data) && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_normalize_list') && null !== $normalized = symfony_rust_normalize_list($this, $data, $format, $context)) {
+                return $normalized;
+            }
+
             $normalized = [];
             foreach ($data as $key => $val) {
                 $normalized[$key] = $this->normalize($val, $format, $context);

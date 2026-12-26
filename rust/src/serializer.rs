@@ -6,7 +6,7 @@ use ext_php_rs::ffi::{
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::ffi::{CStr, c_char};
 
 use crate::registry::{copy, insert, pending_exception};
@@ -14,14 +14,21 @@ use crate::values::{Layout, declared_field, lookup_string, packed, slot, visit};
 
 mod csv;
 mod denormalize;
+mod getter;
 
 const OBJECT: &str = r"Symfony\Component\Serializer\Normalizer\ObjectNormalizer";
 const SERIALIZER: &str = r"Symfony\Component\Serializer\Serializer";
+const METADATA: &str = r"Symfony\Component\Serializer\Mapping\AttributeMetadata";
+const ACCESSOR: &str = r"Symfony\Component\PropertyAccess\PropertyAccessor";
+const DATES: &str = r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer";
 const COUNTERS: &str = "circular_reference_limit_counters";
 // Leave deeper graphs to PHP, which checks its own stack limit.
 const DEPTH: usize = 64;
 
 thread_local! {
+    static DATES_LAYOUT: Cell<Layout<1>> = const { Cell::new(Layout::EMPTY) };
+    // The lists that are being normalized, one inside the other.
+    static LISTS: Cell<usize> = const { Cell::new(0) };
     static SERIALIZER_LAYOUT: Cell<Layout<4>> = const { Cell::new(Layout::EMPTY) };
     // The properties of the normalizer that each value needs.
     static OWN_SLOTS: Cell<(*const ClassEntry, [usize; 3])> =
@@ -29,6 +36,8 @@ thread_local! {
 }
 
 pub(crate) fn reset() {
+    DATES_LAYOUT.set(Layout::EMPTY);
+    LISTS.set(0);
     SERIALIZER_LAYOUT.set(Layout::EMPTY);
     OWN_SLOTS.set((std::ptr::null(), [0; 3]));
 }
@@ -222,6 +231,7 @@ fn default_options(options: &ZendHashTable) -> bool {
     })
 }
 
+#[derive(Default)]
 struct Options {
     groups: String,
     skip_null: bool,
@@ -294,50 +304,99 @@ fn factory(value: &Zval) -> bool {
         || is(value, &[SHARED]) && declared_field(value, SHARED, "decorated").is_some_and(cached)
 }
 
-struct Run<'a> {
-    normalizer: &'a Zval,
+// PHP asks the normalizers about these objects, then reads their items.
+fn traversable(value: &Zval) -> bool {
+    let class = value.dereference().object().map(|object| object.ce);
+    // SAFETY: A live object keeps its class.
+    class.is_some_and(|class| unsafe { (*class).get_iterator.is_some() })
+}
+
+enum Answer {
+    // PHP has not seen this type yet.
+    Unknown,
+    Nobody,
+    Normalizer(Zval),
+}
+
+struct Run {
+    // Null until a list has its first object.
+    normalizer: Zval,
     serializer: Zval,
     accessor: Zval,
     format: Zval,
     context: Zval,
     options: Options,
+    // Whether the plans handle all the options.
+    planned: bool,
     // Objects and attributes from the root to the current value.
     path: Vec<(i64, Option<Zval>)>,
     scalars: [Option<bool>; 6],
+    // The cache key of the context, before the attributes of the path.
+    cache_key: OnceCell<Zval>,
     // The buffer for the keys of plans.
     key: Vec<u8>,
     // The arrays around the current value.
     depth: usize,
 }
 
-impl<'a> Run<'a> {
-    fn open(normalizer: &'a Zval, format: &Zval, context: &Zval, options: Options) -> Option<Self> {
+impl Run {
+    fn open(normalizer: &Zval, format: &Zval, context: &Zval, options: Options) -> Option<Self> {
         if !is(normalizer, &[OBJECT]) {
             return None;
         }
         let [serializer, accessor, _] = own(normalizer)?;
         let (serializer, accessor) = (copy(serializer), copy(accessor));
-        (is(&serializer, &[SERIALIZER])
-            && is(
-                &accessor,
-                &[r"Symfony\Component\PropertyAccess\PropertyAccessor"],
-            ))
-        .then(|| Self {
-            normalizer,
+        (is(&serializer, &[SERIALIZER]) && is(&accessor, &[ACCESSOR])).then(|| Self {
+            normalizer: copy(normalizer),
             serializer,
             accessor,
             format: copy(format),
             context: copy(context),
             options,
+            planned: true,
             path: Vec::new(),
             scalars: [None; 6],
+            cache_key: OnceCell::new(),
             key: Vec::new(),
             depth: 0,
         })
     }
 
+    // A list has the services of its serializer only.
+    fn list(serializer: &Zval, format: &Zval, context: &Zval) -> Option<Self> {
+        let options = context.array().and_then(options);
+        is(serializer, &[SERIALIZER]).then(|| Self {
+            normalizer: Zval::null(),
+            serializer: copy(serializer),
+            accessor: Zval::null(),
+            format: copy(format),
+            context: copy(context),
+            planned: options.is_some(),
+            options: options.unwrap_or_default(),
+            path: Vec::new(),
+            scalars: [None; 6],
+            cache_key: OnceCell::new(),
+            key: Vec::new(),
+            depth: 0,
+        })
+    }
+
+    // Use the normalizer of the first object for the whole list.
+    fn adopt(&mut self, normalizer: &Zval) {
+        let services = is(normalizer, &[OBJECT])
+            .then(|| own(normalizer))
+            .flatten()
+            .filter(|[serializer, accessor, _]| {
+                same(serializer, &self.serializer) && is(accessor, &[ACCESSOR])
+            });
+        if let Some([_, accessor, _]) = services {
+            self.accessor = copy(accessor);
+            self.normalizer = copy(normalizer);
+        }
+    }
+
     fn field(&self, name: &'static str) -> Option<&Zval> {
-        inherited(self.normalizer, name)
+        inherited(&self.normalizer, name)
     }
 
     // The context that normalize() would hold for the current path.
@@ -348,10 +407,17 @@ impl<'a> Run<'a> {
                 .array()
                 .is_some_and(|array| array.get(name).is_some());
             if !known {
-                let value = if name == "cache_key" {
-                    scoped(self.normalizer, "getCacheKey", vec![&self.format, &context])?
-                } else {
+                let value = if name != "cache_key" {
                     Zval::from(true)
+                } else if let Some(key) = self.cache_key.get() {
+                    copy(key)
+                } else {
+                    let key = scoped(
+                        &self.normalizer,
+                        "getCacheKey",
+                        vec![&self.format, &context],
+                    )?;
+                    copy(self.cache_key.get_or_init(|| key))
                 };
                 insert(&mut context, &name.into_zval(false)?, value)?;
             }
@@ -388,7 +454,7 @@ impl<'a> Run<'a> {
             .extend_from_slice(class_name(data).map_or(b"", ZendStr::as_bytes));
         self.key.push(0);
         self.key.extend_from_slice(self.options.groups.as_bytes());
-        if let Some(plan) = own(self.normalizer)
+        if let Some(plan) = own(&self.normalizer)
             .and_then(|[_, _, plans]| plans.array())
             .and_then(|plans| find_bytes(plans, &self.key))
         {
@@ -448,6 +514,20 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
+    // Whether an attribute has no option of its own for these groups.
+    fn plain_attribute(&self, metadata: &Zval, context: &Zval) -> PhpResult<bool> {
+        if !is(metadata, &[METADATA]) {
+            return Ok(false);
+        }
+        let groups = scoped(&self.normalizer, "getGroups", vec![context])?;
+        let options = call(
+            metadata,
+            c"getnormalizationcontextforgroups",
+            [copy(&groups)],
+        )?;
+        Ok(empty(Some(&options)) && call(metadata, c"getserializedpath", [groups])?.is_null())
+    }
+
     fn build(&self, data: &Zval, name: &str) -> PhpResult<Option<Zval>> {
         if name == "stdClass" || !self.known()? {
             return Ok(None);
@@ -459,11 +539,10 @@ impl<'a> Run<'a> {
         }
         let context = self.child_context()?;
         let attributes = scoped(
-            self.normalizer,
+            &self.normalizer,
             "getAttributes",
             vec![data, &self.format, &context],
         )?;
-        let groups = scoped(self.normalizer, "getGroups", vec![&context])?;
         let converter = self.field("nameConverter").map(copy).unwrap_or_default();
         let factory = self
             .field("classMetadataFactory")
@@ -485,14 +564,11 @@ impl<'a> Run<'a> {
                 return Ok(None);
             }
             if let Some(metadata) = lookup_string(metadata, &attribute)
-                && (!is(
-                    metadata,
-                    &[r"Symfony\Component\Serializer\Mapping\AttributeMetadata"],
-                ) || !empty(Some(&call(
-                    metadata,
-                    c"getnormalizationcontextforgroups",
-                    [copy(&groups)],
-                )?)) || !call(metadata, c"getserializedpath", [copy(&groups)])?.is_null())
+                && !(is(metadata, &[METADATA])
+                    && ["normalizationContexts", "serializedPaths"]
+                        .iter()
+                        .all(|name| empty(declared_field(metadata, METADATA, name)))
+                    || self.plain_attribute(metadata, &context)?)
             {
                 return Ok(None);
             }
@@ -618,13 +694,66 @@ impl<'a> Run<'a> {
         found
     }
 
+    // The items of a list have the context of the list.
+    fn current_context(&self) -> PhpResult<Zval> {
+        if self.path.is_empty() {
+            Ok(copy(&self.context))
+        } else {
+            self.child_context()
+        }
+    }
+
     fn php(&self, value: Zval) -> PhpResult<Zval> {
-        let context = self.child_context()?;
+        self.delegate(&self.serializer, value)
+    }
+
+    fn delegate(&self, normalizer: &Zval, value: Zval) -> PhpResult<Zval> {
+        let context = self.current_context()?;
         call(
-            &self.serializer,
+            normalizer,
             c"normalize",
             [value, copy(&self.format), context],
         )
+    }
+
+    // Ask the normalizers whose answer depends on the value, as getNormalizer() does.
+    fn ask(&self, name: &[u8], value: &Zval) -> PhpResult<Answer> {
+        let known = self.cache("normalizerCache", |types| find_bytes(types, name));
+        let normalizers = self.services().and_then(|services| services[0].array());
+        let (Some(known), Some(normalizers)) = (known, normalizers) else {
+            return Ok(Answer::Unknown);
+        };
+        let mut candidates = Vec::with_capacity(known.len());
+        let complete = visit(known, |entry| {
+            let normalizer = match entry.key {
+                Some(key) => find(normalizers, key),
+                // SAFETY: The table owns the value, and no PHP code runs.
+                None => unsafe { zend_hash_index_find(normalizers, entry.index).as_ref() },
+            };
+            let supported = entry.value.dereference().bool() == Some(true);
+            candidates.extend(normalizer.map(|normalizer| (copy(normalizer), supported)));
+            normalizer.is_some()
+        });
+        if !complete {
+            return Ok(Answer::Unknown);
+        }
+        if candidates.is_empty() {
+            return Ok(Answer::Nobody);
+        }
+        let context = self.current_context()?;
+        for (normalizer, supported) in candidates {
+            if supported
+                || call(
+                    &normalizer,
+                    c"supportsnormalization",
+                    [copy(value), copy(&self.format), copy(&context)],
+                )?
+                .coerce_to_bool()
+            {
+                return Ok(Answer::Normalizer(normalizer));
+            }
+        }
+        Ok(Answer::Nobody)
     }
 
     fn value(&mut self, value: Zval) -> PhpResult<Zval> {
@@ -641,37 +770,81 @@ impl<'a> Run<'a> {
             Some(plain) => plain,
             None => matches!(self.selected(name), Some(None)),
         };
-        if !plain {
-            return self.php(value);
+        if plain {
+            self.scalars[kind] = Some(true);
+        } else {
+            match self.ask(name.as_bytes(), &value)? {
+                Answer::Unknown => return self.php(value),
+                Answer::Normalizer(normalizer) => return self.delegate(&normalizer, value),
+                Answer::Nobody => {}
+            }
         }
-        self.scalars[kind] = Some(true);
         let Some(array) = value.array() else {
             return Ok(value);
         };
-        if array.is_empty()
-            || !self
-                .services()
-                .and_then(|[_, _, _, context]| context.array())
-                .is_some_and(ZendHashTable::is_empty)
-        {
-            return self.php(copy(&value));
+        if array.is_empty() {
+            return if self.empty_as_object() {
+                self.php(value)
+            } else {
+                Ok(value)
+            };
         }
         // Leave deeper arrays to PHP too, which does not use the native stack.
         if self.depth >= DEPTH {
             return self.php(copy(&value));
         }
         self.depth += 1;
+        let result = self.items(array);
+        self.depth -= 1;
+        result
+    }
+
+    fn empty_as_object(&self) -> bool {
+        const NAME: &[u8] = b"empty_array_as_object";
+        let defaults = self.services().and_then(|services| services[3].array());
+        [self.context.array(), defaults]
+            .into_iter()
+            .flatten()
+            .filter_map(|options| find_bytes(options, NAME))
+            .find(|value| !value.is_null())
+            .is_some_and(Zval::coerce_to_bool)
+    }
+
+    // The caller owns the array, which roots the table while PHP code runs.
+    fn items(&mut self, array: &ZendHashTable) -> PhpResult<Zval> {
         let mut result = array_of(array.len());
         let mut error = Ok(());
-        // The owned value roots the table while its items run PHP code.
         visit(array, |entry| {
             error = self
                 .value(copy(entry.value))
                 .and_then(|item| add(&mut result, entry.key, entry.index, item));
             error.is_ok()
         });
-        self.depth -= 1;
         error.map(|()| result)
+    }
+
+    // The format of a date whose normalizer has no other option to apply.
+    fn date_format(&self, normalizer: &Zval, value: &Zval) -> Option<Zval> {
+        if !is(normalizer, &[DATES]) || !is(value, &["DateTimeImmutable", "DateTime"]) {
+            return None;
+        }
+        let context = self.context.array()?;
+        let [defaults] = DATES_LAYOUT.with(|layout| {
+            Layout::read(layout, normalizer, DATES.as_bytes(), ["defaultContext"])
+        })?;
+        let defaults = defaults.array()?;
+        let option = |name: &str| {
+            find_bytes(context, name.as_bytes())
+                .filter(|value| !value.is_null())
+                .or_else(|| find_bytes(defaults, name.as_bytes()))
+                .filter(|value| !value.is_null())
+        };
+        if option("datetime_timezone").is_some() || option("datetime_cast").is_some() {
+            return None;
+        }
+        option("datetime_format")
+            .filter(|format| format.is_string())
+            .map(copy)
     }
 
     fn object(&mut self, value: Zval) -> PhpResult<Zval> {
@@ -680,13 +853,21 @@ impl<'a> Run<'a> {
             .and_then(|known| self.select(known))
             .flatten()
             .map(copy);
-        let Some(normalizer) = selected else {
-            return self.php(value);
+        let normalizer = match selected {
+            Some(normalizer) => normalizer,
+            None if traversable(&value) => return self.php(value),
+            None => match self.ask(class_name(&value).map_or(b"", ZendStr::as_bytes), &value)? {
+                Answer::Normalizer(normalizer) => normalizer,
+                Answer::Unknown | Answer::Nobody => return self.php(value),
+            },
         };
+        if let Some(format) = self.date_format(&normalizer, &value) {
+            return call(&value, c"format", [format]);
+        }
         if is(
             &normalizer,
             &[
-                r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer",
+                DATES,
                 r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer",
             ],
         ) {
@@ -697,12 +878,18 @@ impl<'a> Run<'a> {
                 [value, copy(&self.format), copy(&self.context)],
             );
         }
-        if same(&normalizer, self.normalizer)
+        if !self.planned {
+            return self.delegate(&normalizer, value);
+        }
+        if self.normalizer.is_null() {
+            self.adopt(&normalizer);
+        }
+        if same(&normalizer, &self.normalizer)
             && let Some(result) = self.apply(&value)?
         {
             return Ok(result);
         }
-        self.php(value)
+        self.delegate(&normalizer, value)
     }
 
     // Read every attribute before normalizing the first one, as PHP does.
@@ -725,6 +912,7 @@ impl<'a> Run<'a> {
             return Ok(None);
         };
         let mut values = Vec::with_capacity(rows.len() / 3);
+        let mut undecided = false;
         for row in rows.as_chunks::<3>().0 {
             let slot = row[0]
                 .zend_str()
@@ -733,9 +921,11 @@ impl<'a> Run<'a> {
                     // SAFETY: The value is copied before any PHP code runs.
                     unsafe { symfony_zend_public_slot(data.dereference(), name).as_ref() }
                 });
+            let slot = slot.or_else(|| getter::read(data, row[2].long()?));
             let value = if let Some(slot) = slot {
                 copy(slot)
             } else {
+                undecided |= row[2].bool() == Some(false);
                 match call(&self.accessor, c"getvalue", [copy(data), copy(&row[0])]) {
                     Ok(value) => value,
                     Err(error) => {
@@ -748,6 +938,9 @@ impl<'a> Run<'a> {
                 }
             };
             values.push((row, value));
+        }
+        if undecided {
+            self.refine(data, rows)?;
         }
         self.path.push((id, None));
         let mut result = array_of(values.len());
@@ -762,6 +955,31 @@ impl<'a> Run<'a> {
         }
         self.path.pop();
         Ok(Some(result))
+    }
+
+    // Remember the properties behind the getters that the accessor has chosen.
+    fn refine(&self, data: &Zval, rows: &[Zval]) -> PhpResult {
+        let mut plan = array_of(rows.len());
+        let mut changed = false;
+        for row in rows.as_chunks::<3>().0 {
+            let reading = if row[2].bool() == Some(false)
+                && let Some(reading) = getter::decide(&self.accessor, data, &row[0])
+            {
+                changed = true;
+                reading
+            } else {
+                copy(&row[2])
+            };
+            for value in [copy(&row[0]), copy(&row[1]), reading] {
+                crate::listener_array(&mut plan)?.push(value)?;
+            }
+        }
+        if changed {
+            let mut key = Zval::new();
+            key.set_zend_string(ZendStr::new(&self.key, false));
+            self.store(&key, plan)?;
+        }
+        Ok(())
     }
 
     fn counted(&self, id: i64) -> bool {
@@ -810,7 +1028,46 @@ pub fn symfony_rust_normalize_object(
     }
 }
 
+struct Nested;
+
+impl Drop for Nested {
+    fn drop(&mut self) {
+        LISTS.set(LISTS.get().saturating_sub(1));
+    }
+}
+
+/// Normalize the items of an array that no normalizer supports as a whole.
+/// Null leaves it to PHP, before any user code has run.
+#[php_function]
+pub fn symfony_rust_normalize_list(
+    serializer: &Zval,
+    data: &Zval,
+    format: &Zval,
+    context: &Zval,
+) -> PhpResult<Option<Zval>> {
+    // The arguments of the call root the array.
+    let Some(array) = data.array().filter(|array| !array.is_empty()) else {
+        return Ok(None);
+    };
+    // PHP reads the items of these objects without another call.
+    if !visit(array, |entry| !traversable(entry.value)) {
+        return Ok(None);
+    }
+    // PHP continues very deep values, because it does not use the native stack.
+    if LISTS.get() >= DEPTH {
+        return Ok(None);
+    }
+    let Some(mut run) = Run::list(serializer, format, context) else {
+        return Ok(None);
+    };
+    LISTS.set(LISTS.get() + 1);
+    let _nested = Nested;
+    run.items(array).map(Some)
+}
+
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = module.function(wrap_function!(symfony_rust_normalize_object));
+    let module = module
+        .function(wrap_function!(symfony_rust_normalize_object))
+        .function(wrap_function!(symfony_rust_normalize_list));
     csv::register(denormalize::register(module))
 }

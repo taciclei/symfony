@@ -28,6 +28,33 @@ Messenger adds its own option to each JSON message, which used to leave the whol
 | Date and nested object, three stamps, encode | 19.92 | 20.33 | 8.62 |
 | Date and nested object, three stamps, decode | 52.33 | 52.54 | 18.79 |
 
+## Lists, dates and getters
+
+`Serializer::normalize()` hands an array of two items or more to Rust, which keeps the normalizer, the context and the plans for all its items. Dates with a format and no other option go to `DateTimeInterface::format()` without `DateTimeNormalizer`. When a public getter only returns a property, as in `return $this->name;`, Rust [reads the property](src/serializer/getter.rs). It calls the getter when the value does not have the declared type, when the property is unset, uninitialized, lazy or hooked, and when the method does anything else. A profiler or debugger does not see the getters that Rust skips.
+
+Original Symfony and the extension, lowest of three processes with 40 rounds each, µs:
+
+| `normalize()` | PHP | Extension |
+| --- | ---: | ---: |
+| 100 objects with two getters, one of them computed | 331.1 | 37.8 |
+| 100 objects with two public properties | 318.6 | 15.2 |
+| 100 objects with a date | 260.7 | 67.4 |
+| 100 dates | 47.3 | 32.1 |
+| 100 dates in another time zone | 69.3 | 63.7 |
+| 100 enumeration cases | 16.7 | 9.3 |
+| 100 objects with a custom normalizer | 16.0 | 8.8 |
+| 1,000 integers | 135.6 | 12.0 |
+| 2 integers | 0.44 | 0.27 |
+| 2 `ArrayObject` | 1.12 | 1.15 |
+
+PHP keeps arrays with an iterator among their items, which cost 0.03 µs more than before. The first object of a class in a new normalizer costs 28.2 µs instead of 26.3, and the second one already makes up for it (29.4 instead of 31.1 for both).
+
+In the requests above, the list of 30 products now takes 87.7 µs, against 109.5 before this change and 565.6 in PHP (median of three runs, 5th percentile of 2,000 requests). The other requests did not change.
+
+A random comparison of 440,000 calls with inherited, shadowed, hooked, lazy and mistyped properties, several kinds of dates and custom normalizers found no difference with PHP. The [tests](tests/NormalizedListTest.php) run on both backends.
+
+## Limits
+
 Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, date and JSON options. PHP keeps callbacks, the maximum depth, nested paths, discriminator maps, attribute contexts, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
 
 A plan stays valid for the life of the normalizer. Changing the metadata of a class after its first normalization has no effect on the plan.

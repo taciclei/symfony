@@ -59,6 +59,35 @@ final class ApiProduct
     }
 }
 
+final class ApiCustomer
+{
+    private bool $active = true;
+
+    public function __construct(private int $id, private string $name, private ?DateTimeImmutable $created)
+    {
+    }
+
+    public function getId(): int
+    {
+        return $this->id;
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+
+    public function getCreated(): ?DateTimeImmutable
+    {
+        return $this->created;
+    }
+
+    public function isActive(): bool
+    {
+        return $this->active;
+    }
+}
+
 final class ApiLine
 {
     public function __construct(
@@ -106,11 +135,17 @@ if ('serializer' === $group) {
         $rows[] = ['id' => $i, 'name' => 'Product '.$i, 'price' => $i * 1.25, 'active' => 0 === $i % 2, 'stock' => ['paris' => $i, 'lyon' => 100 - $i]];
     }
     $csv = $serializer->encode($rows, 'csv');
+    $customers = [];
+    for ($i = 0; $i < 20; ++$i) {
+        $customers[] = new ApiCustomer($i, 'Customer '.$i, new DateTimeImmutable('@'.(1767225600 + $i)));
+    }
     $cases = [
         'csvEncode100' => [10, static fn () => $serializer->encode($rows, 'csv')],
         'csvDecode100' => [10, static fn () => $serializer->decode($csv, 'csv')],
         'serializeObject' => [1, static fn () => $serializer->serialize($products[0], 'json')],
         'serializeList20' => [10, static fn () => $serializer->serialize($products, 'json')],
+        'normalizeGetters20' => [10, static fn () => $serializer->normalize($customers, 'json')],
+        'normalizeValues100' => [10, static fn () => $serializer->normalize($rows, 'json')],
         'serializeArrays20' => [10, static fn () => $serializer->serialize(array_fill(0, 20, ['a' => 1, 'b' => ['c' => 'd']]), 'json')],
         'deserializeObject' => [1, static fn () => $serializer->deserialize($order, ApiOrder::class, 'json')],
         'deserializeList20' => [10, static fn () => $serializer->deserialize($lines, ApiLine::class.'[]', 'json')],
