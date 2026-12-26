@@ -25,6 +25,7 @@ use Symfony\Component\Mime\Header\UnstructuredHeader;
 use Symfony\Component\Mime\Part\DataPart;
 use Symfony\Component\Mime\Part\Multipart\FormDataPart;
 use Symfony\Component\Mime\Part\TextPart;
+use Symfony\Component\ObjectMapper\Attribute\Map;
 use Symfony\Component\ObjectMapper\Metadata\EnumMappingMetadataFactory;
 use Symfony\Component\ObjectMapper\Metadata\PropertyTypeMappingMetadataFactory;
 use Symfony\Component\ObjectMapper\Metadata\ReflectionClassMetadataFactory as MapperClassMetadataFactory;
@@ -409,6 +410,70 @@ if ('serializer' === $group) {
         }
     }
 
+    final class ApiArticleInput
+    {
+        public string $title = 'Article';
+        public string $summary = 'A short summary.';
+        public float $price = 9.9;
+        public int $stock = 3;
+        public bool $active = true;
+    }
+
+    final class ApiArticleEntity
+    {
+        private string $title;
+        private string $summary;
+        private float $price;
+        private int $stock;
+        private bool $active;
+
+        public function setTitle(string $title): static
+        {
+            $this->title = $title;
+
+            return $this;
+        }
+
+        public function setSummary(string $summary): static
+        {
+            $this->summary = $summary;
+
+            return $this;
+        }
+
+        public function setPrice(float $price): static
+        {
+            $this->price = $price;
+
+            return $this;
+        }
+
+        public function setStock(int $stock): static
+        {
+            $this->stock = $stock;
+
+            return $this;
+        }
+
+        public function setActive(bool $active): static
+        {
+            $this->active = $active;
+
+            return $this;
+        }
+    }
+
+    final class ApiRenamedArticle
+    {
+        #[Map(target: 'title')]
+        public string $name = 'Article';
+        #[Map(target: 'summary')]
+        public string $description = 'A short summary.';
+        public float $price = 9.9;
+        public int $stock = 3;
+        public bool $active = true;
+    }
+
     // The services of FrameworkBundle, without their cache.
     $metadata = new PropertyTypeMappingMetadataFactory(new EnumMappingMetadataFactory(new ReflectionObjectMapperMetadataFactory()));
     $classes = new MapperClassMetadataFactory($metadata);
@@ -418,11 +483,15 @@ if ('serializer' === $group) {
     $article = new ApiArticle();
     $record = new ApiArticleRecord();
     $output = new ApiArticleOutput();
+    $input = new ApiArticleInput();
+    $renamed = new ApiRenamedArticle();
     $cases = [
         'getters' => [1, static fn () => $mapper->map($article, ApiArticleOutput::class)],
         'gettersToConstructor' => [1, static fn () => $mapper->map($article, ApiArticleRecord::class)],
         'properties' => [1, static fn () => $mapper->map($record, ApiArticleOutput::class)],
         'existingObject' => [1, static fn () => $mapper->map($record, $output)],
+        'setters' => [1, static fn () => $mapper->map($input, ApiArticleEntity::class)],
+        'renamed' => [1, static fn () => $mapper->map($renamed, ApiArticleOutput::class)],
         'list100' => [100, static fn () => array_map(static fn () => $mapper->map($article, ApiArticleOutput::class), range(1, 100))],
     ];
 }

@@ -3574,3 +3574,7 @@ function symfony_rust_object_mapper_arguments(#[SensitiveParameter] object $sour
 function symfony_rust_object_mapper_write(object $target, #[SensitiveParameter] array $values): int
 {
 }
+
+function symfony_rust_object_mapper_set(object $target, #[SensitiveParameter] array $values, array $delegated, array $metadata, ?object $accessor): int
+{
+}

@@ -86,7 +86,7 @@ pub(crate) fn find<'a>(table: &'a ZendHashTable, key: &ZendStr) -> Option<&'a Zv
         .map(Zval::dereference)
 }
 
-fn find_bytes<'a>(table: &'a ZendHashTable, key: &[u8]) -> Option<&'a Zval> {
+pub(crate) fn find_bytes<'a>(table: &'a ZendHashTable, key: &[u8]) -> Option<&'a Zval> {
     // SAFETY: Both are live. The table owns the value, and no PHP code runs.
     unsafe { zend_hash_str_find(table, key.as_ptr().cast(), key.len()).as_ref() }
         .map(Zval::dereference)
