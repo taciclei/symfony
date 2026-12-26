@@ -457,7 +457,7 @@ fn insert(table: &mut ZendHashTable, key: &[u8], value: Zval) -> bool {
     std::str::from_utf8(key).is_ok_and(|key| table.insert(key, value).is_ok())
 }
 
-fn decode(json: &Zval) -> Option<Zval> {
+pub(crate) fn decode(json: &Zval) -> Option<Zval> {
     let json = json.zend_str()?.as_bytes();
     let mut document = Zval::new();
     // SAFETY: The text is live during the call. Decoding creates only arrays,

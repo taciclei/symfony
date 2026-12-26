@@ -143,7 +143,32 @@ final class Splitter
      */
     private static function createBoundaries($stream, int $offset, ?int $length, bool $dict, ?array $nested, ?\Generator $scan = null): \Iterator
     {
+        $read = 0;
+
         if (null === $scan) {
+            if (null !== $length && $length <= self::CHUNK_LENGTH && null === $nested && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_json_boundaries')) {
+                $contents = (string) stream_get_contents($stream, $length, $offset);
+
+                // consumers may stop early, so that the first batches are small
+                for ($limit = 8; null !== $elements = symfony_rust_json_boundaries($contents, $offset, $dict, $read, $limit); $limit *= 8) {
+                    if ($dict) {
+                        for ($i = 0; isset($elements[$i]); $i += 2) {
+                            ++$read;
+                            yield $elements[$i] => $elements[1 + $i];
+                        }
+                    } else {
+                        foreach ($elements as $element) {
+                            ++$read;
+                            yield $element;
+                        }
+                    }
+
+                    if ($read < $limit) {
+                        return;
+                    }
+                }
+            }
+
             $scan = self::scan($stream, $offset, $length, $nested);
 
             // the stream may have changed since it has been peeked
@@ -153,7 +178,9 @@ final class Splitter
         }
 
         for ($scan->next(); $scan->valid(); $scan->next()) {
-            if ($dict) {
+            if ($read > 0) {
+                --$read;
+            } elseif ($dict) {
                 yield $scan->key() => $scan->current();
             } else {
                 yield $scan->current();
@@ -206,6 +233,8 @@ final class Splitter
         $valueStart = 0;
         $tracker = null !== $nested ? self::createTracker($nested) : null;
         $element = [];
+        // consumers may stop early, so that the first batches are small
+        $nativeLimit = null === $tracker ? 4 : 0;
 
         foreach (null !== ($skipped = $tracker['skipped'] ?? null) ? self::getChunksAround($stream, $offset, $length, $skipped[0], $skipped[1]) : self::getChunks($stream, $offset, $length) as $chunkOffset => $chunk) {
             $chunkLength = \strlen($chunk);
@@ -288,6 +317,25 @@ final class Splitter
                         break;
                     }
                 } elseif (1 === $depth) {
+                    // Rust splits the complete elements after the first one, and PHP handles the end of the chunk
+                    if ($nativeLimit && self::EXPECT_VALUE === $expected && !$dict && $chunkLength - $i > 64) {
+                        if (!\defined('SYMFONY_RUST_ABI_1') || !\function_exists('symfony_rust_json_split')) {
+                            $nativeLimit = 0;
+                        } elseif (null !== $split = symfony_rust_json_split($chunk, $i, $chunkOffset, $nativeLimit)) {
+                            [$i, $boundaries] = $split;
+                            $nativeLimit = min(256, 2 * $nativeLimit);
+
+                            foreach ($boundaries as $boundary) {
+                                yield null => $boundary;
+                            }
+
+                            continue;
+                        } elseif ($chunkLength - $i > self::CHUNK_LENGTH / 2) {
+                            // the elements are larger than a chunk
+                            $nativeLimit = 0;
+                        }
+                    }
+
                     $span = strcspn($chunk, '"{}[],:', $i);
 
                     if ($span && ($whitespaces = strspn($chunk, self::WHITESPACES, $i, $span)) < $span) {

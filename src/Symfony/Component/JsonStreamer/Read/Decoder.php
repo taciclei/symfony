@@ -134,6 +134,10 @@ final class Decoder
 
     private static function containsDuplicateKeys(string $contents, mixed $data): bool
     {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_json_duplicate_keys') && null !== $result = symfony_rust_json_duplicate_keys($contents, $data)) {
+            return $result;
+        }
+
         // as the JSON is valid, every string followed by a colon is a key, and strings that are not are skipped whole
         // on failure, preg_match_all() returns false, so duplicated keys are assumed
         return preg_match_all('/"(?:[^"\\\\]++|\\\\.)*+"(?:\s*+:|(*SKIP)(*FAIL))/', $contents) !== self::countKeys($data);
