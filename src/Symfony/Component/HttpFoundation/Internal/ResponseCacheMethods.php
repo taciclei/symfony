@@ -22,7 +22,7 @@ if (!trait_exists(ResponseCacheMethods::class, false)) {
          */
         public function isImmutable(): bool
         {
-            return $this->readCacheFlagScoped(true);
+            return \defined('SYMFONY_RUST_ABI_1') ? $this->readCacheFlagScoped(true) : $this->headers->hasCacheControlDirective('immutable');
         }
 
         /**
@@ -37,7 +37,11 @@ if (!trait_exists(ResponseCacheMethods::class, false)) {
          */
         public function mustRevalidate(): bool
         {
-            return $this->readCacheFlagScoped(false);
+            if (\defined('SYMFONY_RUST_ABI_1')) {
+                return $this->readCacheFlagScoped(false);
+            }
+
+            return $this->headers->hasCacheControlDirective('must-revalidate') || $this->headers->hasCacheControlDirective('proxy-revalidate');
         }
     }
 }

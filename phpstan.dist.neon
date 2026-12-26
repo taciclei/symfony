@@ -41,6 +41,10 @@ parameters:
         -
             message: '#^Method Symfony\\Component\\ErrorHandler\\ErrorRenderer\\HtmlErrorRenderer\:\:\w+\(\) is unused\.$#'
             path: src/Symfony/Component/ErrorHandler/ErrorRenderer/HtmlErrorRenderer.php
+        # the symfony_rust extension calls these private methods when it leaves a request to PHP
+        -
+            message: '#^Method Symfony\\Component\\HttpFoundation\\Request\:\:(check|read)\w+Scoped\(\) is unused\.$#'
+            path: src/Symfony/Component/HttpFoundation/Request.php
         # the $groups argument is declared on the final AttributeMetadata, and left commented
         # out on the interface so implementers are not forced to add it
         -

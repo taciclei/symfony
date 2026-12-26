@@ -2616,7 +2616,14 @@ class Request
             }
         }
 
-        return null !== $this->getSubRequestTrustedHeaderSet() || (self::$trustedProxies && IpUtils::checkIp($this->server->get('REMOTE_ADDR', ''), self::$trustedProxies));
+        // same condition as in getSubRequestTrustedHeaderSet(), without the call since this method is called many times per request
+        if ('127.0.0.1' === $this->server->get('REMOTE_ADDR') && $this->server->has(self::SUB_REQUEST_TRUSTED_HEADER_SET)) {
+            $this->server->get(self::SUB_REQUEST_TRUSTED_HEADER_SET);
+
+            return true;
+        }
+
+        return self::$trustedProxies && IpUtils::checkIp($this->server->get('REMOTE_ADDR', ''), self::$trustedProxies);
     }
 
     /**
