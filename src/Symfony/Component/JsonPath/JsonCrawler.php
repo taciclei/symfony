@@ -144,6 +144,13 @@ final class JsonCrawler implements JsonCrawlerInterface
             throw new JsonCrawlerException($this->query, \sprintf('the query is longer than %d bytes', self::MAX_QUERY_LENGTH));
         }
 
+        // Rust returns null, before any effect, for the queries and the documents that it leaves to PHP.
+        if (\is_string($this->raw) && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_json_path')
+            && 'UTF-8' === mb_internal_encoding() && null !== $nodes = symfony_rust_json_path($this->query, $this->raw, null === $this->functionsProvider && !$this->functionsMetadata)
+        ) {
+            return $nodes;
+        }
+
         try {
             return $this->normalizeStorage($this->evaluate(\is_string($query) ? new JsonPath($query) : $query));
         } finally {

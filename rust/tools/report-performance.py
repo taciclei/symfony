@@ -68,7 +68,8 @@ for name, component in (("dispatcher", "EventDispatcher"), ("foundation", "HttpF
                         ("container", "DependencyInjection")):
     SUITES[name + "-calls"] = Suite(component, "component-calls", ("--group", name), 10000)
 for name, component in (("serializer", "Serializer"), ("validator", "Validator"),
-                        ("property", "PropertyAccess"), ("yaml", "Yaml")):
+                        ("property", "PropertyAccess"), ("yaml", "Yaml"),
+                        ("json-path", "JsonPath")):
     SUITES[name + "-calls"] = Suite(component, "api-calls", ("--group", name), 10000)
 SUITES["json-controller"] = Suite("JSON controller", "json-controller")
 SUITES["bundle"] = Suite("FrameworkBundle", "bundle", (), 64)

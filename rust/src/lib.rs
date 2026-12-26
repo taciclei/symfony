@@ -14,6 +14,7 @@ mod generic_event;
 mod http_foundation;
 mod http_kernel;
 mod http_status;
+mod json_path;
 mod property_access;
 mod registry;
 mod relative_path;
@@ -183,5 +184,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
     let module = http_kernel::register(module);
     let module = yaml::register(module);
     let module = validator::register(module);
+    let module = json_path::register(module);
     http_foundation::register(module)
 }
