@@ -30,12 +30,12 @@ Medians from the [performance report](PERFORMANCE.md#object-mapper-calls), on an
 
 | Mapping, in µs | PHP | Extension |
 | --- | ---: | ---: |
-| 8 getters and a date to public properties | 11.60 | 1.57 |
-| The same, to a constructor | 19.98 | 1.69 |
-| 8 public properties and a date | 4.82 | 0.67 |
-| The same, into an existing object | 4.67 | 2.03 |
-| 5 public properties to setters | 5.00 | 2.32 |
-| 5 public properties, 2 of them renamed | 3.09 | 0.62 |
-| List of 100 objects with 8 getters and a date | 1,161 | 157 |
+| 8 getters and a date to public properties | 11.62 | 1.59 |
+| The same, to a constructor | 19.98 | 1.73 |
+| 8 public properties and a date | 4.79 | 0.68 |
+| The same, into an existing object | 4.66 | 2.01 |
+| 5 public properties to setters | 4.92 | 2.31 |
+| 5 public properties, 2 of them renamed | 3.04 | 0.62 |
+| List of 100 objects with 8 getters and a date | 1,163 | 156 |
 
 The port also stores the values without a small array for each property, which saves up to 23% without the extension.
