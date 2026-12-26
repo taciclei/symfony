@@ -213,6 +213,7 @@ impl Seen {
 }
 
 struct Proof<'a> {
+    groups: Groups<'a>,
     metadata: &'a ZendHashTable,
     validators: &'a ZendHashTable,
     known: &'a mut Vec<constraints::Known>,
@@ -280,7 +281,7 @@ impl Proof<'_> {
         if !sequence.is_null()
             || provider.bool()?
             || !matches!(traversal.long()?, IMPLICIT | NONE)
-            || !of_default_group(constraints)?.is_empty()
+            || !self.groups.select(constraints, |_| false)?
         {
             return None;
         }
@@ -325,8 +326,11 @@ impl Proof<'_> {
             )
         })?;
         let value = property_value(object, name)?;
-        for constraint in of_default_group(constraints)? {
-            self.constraint(constraint.dereference(), value)?;
+        let selected = self.groups;
+        if !selected.select(constraints, |constraint| {
+            self.constraint(constraint.dereference(), value).is_some()
+        })? {
+            return None;
         }
         if cascading.long()? & CASCADE == 0 || value.is_null() {
             return Some(());
@@ -389,15 +393,62 @@ impl Proof<'_> {
     }
 }
 
-/// The constraints that Constraint::DEFAULT_GROUP selects.
-fn of_default_group(groups: &Zval) -> Option<&[Zval]> {
-    let groups = groups.array()?;
-    if groups.is_empty() {
-        return Some(&[]);
+/// The groups that every object of a call is validated in.
+#[derive(Clone, Copy)]
+enum Groups<'a> {
+    /// Constraint::DEFAULT_GROUP.
+    Default,
+    /// One name, or a list of names.
+    Named(&'a [Zval]),
+}
+
+impl<'a> Groups<'a> {
+    /// None for a sequence and for the names that PHP treats differently.
+    fn read(groups: &'a Zval) -> Option<Self> {
+        let names = match groups.array() {
+            Some(names) => packed(names)?,
+            None if groups.is_null() => return Some(Self::Default),
+            None => std::slice::from_ref(groups),
+        };
+        // PHP uses the default group instead of an empty list or name, warns
+        // about "*" and turns numeric names into integer keys.
+        (!names.is_empty()
+            && names.iter().all(|name| {
+                name.dereference().zend_str().is_some_and(|name| {
+                    !matches!(
+                        name.as_bytes().first(),
+                        None | Some(b'*' | b'-' | b'0'..=b'9')
+                    )
+                })
+            }))
+        .then_some(Self::Named(names))
     }
-    match groups.get("Default") {
-        Some(constraints) => packed(constraints.dereference().array()?),
-        None => Some(&[]),
+
+    /// Whether all the constraints of these groups pass the test.
+    fn select(self, constraints: &Zval, mut test: impl FnMut(&Zval) -> bool) -> Option<bool> {
+        let constraints = constraints.array()?;
+        if constraints.is_empty() {
+            return Some(true);
+        }
+        let mut all = |constraints: Option<&Zval>| match constraints {
+            Some(constraints) => Some(
+                packed(constraints.dereference().array()?)?
+                    .iter()
+                    .all(&mut test),
+            ),
+            None => Some(true),
+        };
+        match self {
+            Self::Default => all(constraints.get("Default")),
+            Self::Named(names) => {
+                for name in names {
+                    if !all(lookup_string(constraints, name.dereference()))? {
+                        return Some(false);
+                    }
+                }
+                Some(true)
+            }
+        }
     }
 }
 
@@ -457,7 +508,13 @@ fn has_initializers(initializers: &Zval) -> Option<bool> {
 }
 
 /// Return the objects that PHP has to initialize before a second proof.
-fn prove(validator: &Zval, value: &Zval, initialized: &Zval) -> Option<Option<Vec<Zval>>> {
+fn prove(
+    validator: &Zval,
+    value: &Zval,
+    initialized: &Zval,
+    groups: &Zval,
+) -> Option<Option<Vec<Zval>>> {
+    let groups = Groups::read(groups.dereference())?;
     let value = value.dereference();
     let [contexts, metadata, validators, initializers] = VALIDATOR_LAYOUT.with(|cache| {
         Layout::read(
@@ -484,6 +541,7 @@ fn prove(validator: &Zval, value: &Zval, initialized: &Zval) -> Option<Option<Ve
     let initialize = has_initializers(initializers)? && initialized.is_none();
     let (matched, functions, visited) = CONSTRAINTS.with_borrow_mut(|known| {
         let mut proof = Proof {
+            groups,
             metadata: loaded_metadata(metadata)?,
             validators: created_validators(validators)?,
             known,
@@ -530,9 +588,19 @@ fn prove(validator: &Zval, value: &Zval, initialized: &Zval) -> Option<Option<Ve
 }
 
 #[php_function]
-pub fn symfony_rust_validates(validator: &Zval, value: &Zval, initialized: &Zval) -> Zval {
+pub fn symfony_rust_validates(
+    validator: &Zval,
+    value: &Zval,
+    initialized: &Zval,
+    groups: Option<&Zval>,
+) -> Zval {
     let mut result = Zval::new();
-    match prove(validator, value, initialized) {
+    match prove(
+        validator,
+        value,
+        initialized,
+        groups.unwrap_or(&Zval::new()),
+    ) {
         None => result.set_bool(false),
         Some(None) => result.set_bool(true),
         Some(Some(objects)) => {

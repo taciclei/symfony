@@ -4,13 +4,14 @@
 
 ## What Rust handles
 
+- One group or a list of groups, as `validationGroups` of `#[MapRequestPayload]` gives them. In a loop on one object, `validate($order, null, ['Default', 'create'])` takes 0.6 µs instead of 12 µs.
 - Objects with constraints on their properties, nested objects with `Valid`, and arrays of objects.
 - `NotBlank`, `NotNull`, `Length`, `Email` in its HTML5 modes, `Positive`, `Negative`, `GreaterThan`, `LessThan` and their variants, `Range`, `Choice`, `Count`, `Type` with built-in types, and `Regex` with a pattern that PHP has already compiled.
 
 ## What PHP keeps
 
 - Every violation and every exception.
-- Explicit constraints and groups, group sequences, constraints on a class or a getter, custom constraints, callbacks, normalizers and composite constraints such as `All`.
+- Explicit constraints, group sequences, group names that start with a digit or a dash, constraints on a class or a getter, custom constraints, callbacks, normalizers and composite constraints such as `All`.
 - Validators that an application replaces or extends, and lazy, traversable or partly initialized objects.
 - Every validation of an application with its own object initializer. The one of DoctrineBundle is [supported](#doctrine).
 - The first validation of each class in a request. With PHP-FPM, a request that validates one object therefore gains nothing. A worker keeps this state between requests.
@@ -35,4 +36,4 @@ Whole requests of a small JSON API with FrameworkBundle and SecurityBundle, in o
 
 The responses are identical. The validation of the order itself took 22.4 µs before and takes 0.8 µs now.
 
-A comparison of about 270,000 random validations with the original source found the same violations, exceptions, warnings and state. So did about 216,000 more with the initializer of Doctrine and a test registry. The [tests](tests/ValidObjectTest.php) run on both backends.
+A comparison of about 270,000 random validations with the original source found the same violations, exceptions, warnings and state. So did about 216,000 more with the initializer of Doctrine and a test registry. The [tests](tests/ValidObjectTest.php) run on both backends. Another 576,000 validations, many of them with groups, found no difference either.

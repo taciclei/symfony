@@ -84,7 +84,7 @@ class RecursiveValidator implements ValidatorInterface
     public function validate(mixed $value, Constraint|array|null $constraints = null, string|GroupSequence|array|null $groups = null): ConstraintViolationListInterface
     {
         // Rust returns false, before any effect, unless the value is certainly valid.
-        if (null === $constraints && null === $groups && \defined('SYMFONY_RUST_ABI_1') && $valid = isCertainlyValid($this, $value, null)) {
+        if (null === $constraints && \defined('SYMFONY_RUST_ABI_1') && $valid = isCertainlyValid($this, $value, null, $groups)) {
             if (true !== $valid) {
                 // An initializer can change the objects, so check them again.
                 foreach ($valid as $object) {
@@ -92,7 +92,7 @@ class RecursiveValidator implements ValidatorInterface
                         $initializer->initialize($object);
                     }
                 }
-                $valid = isCertainlyValid($this, $value, $valid);
+                $valid = isCertainlyValid($this, $value, $valid, $groups);
             }
             if ($valid) {
                 return new ConstraintViolationList();
