@@ -994,6 +994,22 @@ The largest is `FilesystemAdapter::doFetch()`, 1.5 to 4.9%, which waits for the
 file system. Every other function takes less than 0.6%, spread over more than a
 hundred methods that call application code.
 
+### API Platform normalization (2026-12-26)
+
+The same demo in one process that stays in memory, with PHP 8.5.6 and all
+components of this branch. Medians of five runs, in ms:
+
+| Page | Original Symfony | Extension | Handwritten PHP normalizer |
+| --- | ---: | ---: | ---: |
+| 30 reviews | 5.21 | 4.92 | 1.82 |
+| 30 books for an administrator | 3.76 | 3.65 | 1.99 |
+
+The handwritten normalizer replaced only the item normalizer of API Platform for
+two classes, and gave the same responses. It takes 6 to 20 µs per page, so a port
+to Rust could save at most about 1% more. The time goes into metadata that API
+Platform reads again for each object. Generated PHP code in API Platform would
+remove it. A port is not planned.
+
 ### Short-lived objects
 
 A form with 20 fields took 8% longer with the extension, because it creates one
