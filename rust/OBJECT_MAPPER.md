@@ -23,4 +23,14 @@ The [added tests](tests/ObjectMapperCopyTest.php) run on both backends. A local 
 
 ## Measurements
 
-RESULTS
+Medians from the [performance report](PERFORMANCE.md#object-mapper-calls), on an Apple silicon machine with PHP 8.5.6:
+
+| Mapping of 8 properties, in µs | PHP | Extension |
+| --- | ---: | ---: |
+| Getters to public properties | 10.15 | 2.30 |
+| Getters to a constructor | 17.66 | 4.06 |
+| Public properties to public properties | 4.07 | 1.46 |
+| The same, into an existing object | 3.94 | 1.43 |
+| List of 100 objects with getters | 1,025 | 228 |
+
+The port also stores the values without a small array for each property, which saves up to 23% without the extension.
