@@ -78,6 +78,13 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
      */
     private array $propertyMetadata = [];
 
+    /**
+     * The property names of the pairs that Rust can copy in one call, or false once it could not.
+     *
+     * @var array<class-string, array<class-string, list<string>|false>>
+     */
+    private array $plainPairs = [];
+
     public function __construct(
         private readonly ObjectMapperMetadataFactoryInterface $metadataFactory = new PropertyTypeMappingMetadataFactory(new EnumMappingMetadataFactory(new ReflectionObjectMapperMetadataFactory())),
         private readonly ?PropertyAccessorInterface $propertyAccessor = null,
@@ -99,6 +106,18 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
         if (\is_object($target) && isset($this->pendingConstruction[$target])) {
             unset($this->pendingConstruction[$target]);
             $constructTarget = true;
+        }
+
+        if (\is_string($target) && $names = $this->plainPairs[$source::class][$target] ?? false) {
+            if (null !== $mapped = symfony_rust_object_mapper_copy($source, $target, $names, $this->propertyMetadata[$source::class][$target], $this->propertyAccessor)) {
+                if ($this->objectMap) {
+                    $this->objectMap[$source] = $mapped;
+                }
+
+                return $mapped;
+            }
+
+            $this->plainPairs[$source::class][$target] = false;
         }
 
         if ($this->objectMap) {
@@ -377,6 +396,10 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
         }
 
         if ($written === \count($mapToProperties)) {
+            if ($written && !$mappingToObject && !$classMetadata['hasConstructor'] && !isset($this->plainPairs[$source::class][$target]) && $target === $mappedTarget::class) {
+                $this->plainPairs[$source::class][$target] = \function_exists('symfony_rust_object_mapper_copy') && !array_any([...$classMetadata['classMappings'], ...$classMetadata['classMappingsFromTarget']], static fn (Mapping $m): bool => null !== $m->if || null !== $m->transform) ? $names : false;
+            }
+
             return $mappedTarget;
         }
 

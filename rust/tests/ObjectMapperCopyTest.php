@@ -80,6 +80,33 @@ final class ObjectMapperCopyTest extends TestCase
         }
     }
 
+    public function testPairThatChanges()
+    {
+        $mapper = new ObjectMapper();
+        for ($i = 0; $i < 3; ++$i) {
+            self::assertSame('Ada', $mapper->map(new CopySource(), CopyTarget::class)->name);
+        }
+
+        // An uninitialized property needs PHP, and the next calls still work.
+        $partial = new CopySource();
+        unset($partial->name);
+        self::assertSame(['id' => 1, 'price' => 1.5, 'tags' => ['a']], get_object_vars($mapper->map($partial, CopyTarget::class)));
+        $first = $mapper->map(new CopySource(), CopyTarget::class);
+        $second = $mapper->map(new CopySource(), CopyTarget::class);
+        self::assertNotSame($first, $second);
+        self::assertEquals($first, $second);
+    }
+
+    public function testNativeObject()
+    {
+        $native = \function_exists('symfony_rust_object_mapper_copy');
+        $source = new CopySource();
+        self::assertNull($native ? symfony_rust_object_mapper_copy($source, CopyTarget::class, ['id'], [], null) : null);
+        self::assertNull($native ? symfony_rust_object_mapper_copy($source, \Countable::class, [], [], null) : null);
+        self::assertNull($native ? symfony_rust_object_mapper_copy($source, 'Missing', [], [], null) : null);
+        self::assertEquals(new CopyTarget(), $native ? symfony_rust_object_mapper_copy($source, CopyTarget::class, [], [], null) : new CopyTarget());
+    }
+
     public function testNativeCopy()
     {
         $source = new CopySource();

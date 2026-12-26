@@ -6,12 +6,14 @@ use crate::registry::copy;
 use crate::serializer::{find, getter};
 use crate::values::{declared_field, dense_buckets, lookup_string, packed, slot};
 use ext_php_rs::boxed::ZBox;
+use ext_php_rs::convert::IntoZval;
 use ext_php_rs::ffi::{
     ZEND_ACC_PRIVATE, ZEND_ACC_PUBLIC, ZEND_ACC_STATIC, zend_class_entry, zend_hash_str_find,
     zend_property_info, zend_type,
 };
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
+use ext_php_rs::zend::ClassEntry;
 use std::ffi::c_void;
 
 const ACCESSOR: &str = r"Symfony\Component\PropertyAccess\PropertyAccessor";
@@ -58,6 +60,8 @@ const DELEGATED: i64 = 4;
 const READONLY: u32 = 1 << 7;
 const VIRTUAL: u32 = 1 << 9;
 const SET_VISIBILITY: u32 = 7 << 10;
+/// Interfaces, traits, enumerations and abstract classes.
+const NOT_INSTANTIABLE: u32 = 1 | 1 << 1 | 1 << 4 | 1 << 6 | 1 << 28;
 /// The mark of a single class name.
 const CLASS_NAME: u32 = 1 << 24;
 /// The states of a property without a value.
@@ -502,6 +506,71 @@ pub fn symfony_rust_object_mapper_set(
     set_properties(target, values, delegated, metadata, accessor).unwrap_or(0)
 }
 
+fn copy_object(
+    source: &Zval,
+    target: &str,
+    names: &Zval,
+    metadata: &Zval,
+    accessor: &Zval,
+) -> Option<Zval> {
+    let source = Source::new(source, accessor)?;
+    let names = packed(names.dereference().array()?)?;
+    let all = metadata.dereference().array()?;
+    // No PHP code runs while these values are borrowed.
+    let mut values: Vec<(&ZendStr, &Zval)> = Vec::with_capacity(names.len());
+    let mut renamed: Vec<(&ZendStr, &Zval)> = Vec::new();
+    for name in names {
+        let metadata = Metadata::new(all, name)?;
+        let mappings = metadata.get(MAPPINGS).array()?;
+        if mappings.is_empty() {
+            let value = source.implicit(name, &metadata)?;
+            if value.is_object() || !metadata.get(TARGET_WRITABLE).is_true() {
+                return None;
+            }
+            values.push((name.dereference().zend_str()?, value));
+        } else {
+            let property = source.renamed(mappings)?;
+            if property.setter.is_some() {
+                return None;
+            }
+            renamed.push((property.target.zend_str()?, property.value));
+        }
+    }
+    let entry = ClassEntry::try_find(target)?;
+    // SAFETY: The union has the function that creates objects, if any.
+    let custom = unsafe { entry.__bindgen_anon_2.create_object.is_some() };
+    if entry.ce_flags & NOT_INSTANTIABLE != 0 || custom || !entry.destructor.is_null() {
+        return None;
+    }
+    let mut result = ZendObject::new(entry).into_zval(false).ok()?;
+    let object = result.object_mut()?;
+    for (name, value) in &renamed {
+        assign(object, entry, name, value)?;
+    }
+    for (name, value) in values {
+        if !renamed
+            .iter()
+            .any(|(other, _)| other.as_bytes() == name.as_bytes())
+        {
+            assign(object, entry, name, value)?;
+        }
+    }
+    Some(result)
+}
+
+/// Create an object without a constructor and copy all its properties, or
+/// return null before any effect when PHP must handle one of them.
+#[php_function]
+pub fn symfony_rust_object_mapper_copy(
+    source: &Zval,
+    target: &str,
+    names: &Zval,
+    metadata: &Zval,
+    accessor: &Zval,
+) -> Zval {
+    copy_object(source, target, names, metadata, accessor).unwrap_or_else(Zval::null)
+}
+
 fn insert(table: &mut ZBox<ZendHashTable>, name: &Zval, value: Zval) -> Option<()> {
     let mut value = std::mem::ManuallyDrop::new(value);
     // SAFETY: The new table takes the value, and shares the name.
@@ -521,4 +590,5 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_object_mapper_arguments))
         .function(wrap_function!(symfony_rust_object_mapper_write))
         .function(wrap_function!(symfony_rust_object_mapper_set))
+        .function(wrap_function!(symfony_rust_object_mapper_copy))
 }

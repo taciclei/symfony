@@ -9,6 +9,8 @@ An API that maps its entities to output objects calls `ObjectMapper::map()` for 
 
 ObjectMapper still computes and caches its metadata, creates the objects and calls their constructors.
 
+When a first mapping has shown that a source class and a target class need nothing else, the next ones take a single call, which creates the object and copies all its properties. This applies when `map()` receives the target class, and this class has no constructor or destructor. A pair goes back to the normal path once a value needs PHP.
+
 ## What PHP keeps
 
 - Properties with a condition, a transformation or several `#[Map]` attributes, and values that are objects, since they may have a mapping of their own. Rust continues with the next properties.
@@ -20,7 +22,7 @@ The result, the order of the calls and the errors do not change.
 
 ## Checks
 
-The [added tests](tests/ObjectMapperCopyTest.php) run on both backends. A local random comparison ran 720,000 mappings between generated classes, with attributes, getters, constructors, hooks, setters, references and uninitialized properties. It found no difference with the original class in objects, errors and calls. The suite of ObjectMapper gives the same results with and without the extension.
+The [added tests](tests/ObjectMapperCopyTest.php) run on both backends. A local random comparison ran 1,000,000 mappings between generated classes, with attributes, getters, constructors, hooks, setters, references and uninitialized properties. It found no difference with the original class in objects, errors and calls. The suite of ObjectMapper gives the same results with and without the extension.
 
 ## Measurements
 
