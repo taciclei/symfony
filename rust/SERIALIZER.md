@@ -32,7 +32,7 @@ Rust handles the built-in metadata factories and name converters, and the `group
 
 A plan stays valid for the life of the normalizer. Changing the metadata of a class after its first normalization has no effect on the plan.
 
-[Denormalization](src/serializer/denormalize.rs) checks all the values of an object before it creates anything. It handles constructor parameters, and scalar, array, date, enumeration and nested object types that match or that [text can be converted to](#forms-query-strings-xml-and-csv), as well as arrays of dates, enumerations and objects. PHP builds the other objects from the start: variadic constructors, default values that are objects other than enumeration cases, missing arguments, unions, unusual type conversions, collection classes, nested arrays of objects, and objects with an invalid value. The XML and CSV encoders also stay in PHP. Setters still go through `setAttributeValue()`.
+[Denormalization](src/serializer/denormalize.rs) checks all the values of an object before it creates anything. It handles constructor parameters, and scalar, array, date, enumeration and nested object types that match or that [text can be converted to](#forms-query-strings-xml-and-csv), as well as arrays of dates, enumerations and objects. PHP builds the other objects from the start: variadic constructors, default values that are objects other than enumeration cases, missing arguments, unions, unusual type conversions, collection classes, nested arrays of objects, and objects with an invalid value. The XML encoder also stays in PHP. [CSV documents](#csv-documents) have their own code. Setters still go through `setAttributeValue()`.
 
 An immutable object with seven constructor parameters, one of them an object, takes 47.4 microseconds in PHP and 5.6 with Rust (200 objects, lowest of 25 rounds).
 
@@ -94,4 +94,30 @@ Complete `HttpKernel::handle()` calls (lowest of 3,000 calls in one process, µs
 | XML | 2,027.8 | 737.5 | 442.2 |
 | CSV | 1,678.0 | 500.9 | 102.0 |
 
+These values are older than the [CSV decoder in Rust](#csv-documents).
+
 A random comparison of 2.4 million calls with difficult text found no difference with PHP. The [tests](tests/TextDenormalizationTest.php) run on both backends. As above, PHP handles the first object of each class.
+
+## CSV documents
+
+`CsvEncoder` writes and reads a whole document in [one call to Rust](src/serializer/csv.rs). The time of 1,000 rows with six columns, and of the same rows with an address and two tags (20th percentile of 200 calls, median of 7 alternating runs, µs):
+
+| 1,000 rows | PHP | Extension |
+| --- | ---: | ---: |
+| Encode, simple columns | 745 | 184 |
+| Decode, simple columns | 1,110 | 212 |
+| Encode, nested values | 1,289 | 309 |
+| Decode, nested values | 1,789 | 364 |
+
+A document of one row also gains, from 1.3 to 0.9 µs to encode and from 1.4 to 0.8 µs to decode. Rust prepares nothing per class, so the first call of a process has this gain too.
+
+PHP still handles:
+
+- objects, resources and `NAN` in the data, and keys that hide a nested value;
+- text that is not UTF-8, a carriage return without a line feed, and a system locale that is neither ASCII nor UTF-8 for other text;
+- headers that are the parent of another header, or nested more than 128 levels;
+- every invalid option and every error.
+
+Rust finds this before it writes anything, and leaves the document to PHP. This costs up to 3% more in the measured cases. It also stops before the memory limit, so that PHP reports the error.
+
+Random calls with difficult text and options gave the same results, errors and warnings as the original source: 416,000 with the final version, and about 1.6 million during its development, some with other locales and `precision` settings. The [tests](tests/CsvDocumentTest.php) run on both backends.

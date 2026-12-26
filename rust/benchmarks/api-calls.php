@@ -17,6 +17,7 @@ use Symfony\Component\Messenger\Transport\Serialization\Serializer as MessengerS
 use Symfony\Component\PropertyAccess\PropertyAccess;
 use Symfony\Component\PropertyAccess\PropertyPath;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
+use Symfony\Component\Serializer\Encoder\CsvEncoder;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
@@ -88,7 +89,7 @@ if ('serializer' === $group) {
         new DateTimeNormalizer(),
         new ArrayDenormalizer(),
         new ObjectNormalizer(new ClassMetadataFactory(new AttributeLoader()), null, null, new ReflectionExtractor()),
-    ], [new JsonEncoder()]);
+    ], [new JsonEncoder(), new CsvEncoder()]);
     $products = [];
     for ($i = 0; $i < 20; ++$i) {
         $products[] = new ApiProduct($i, 'Product '.$i, new ApiPrice($i * 100, 'EUR'), new DateTimeImmutable('@'.(1767225600 + $i)), ['new', 'tag'.$i]);
@@ -100,7 +101,14 @@ if ('serializer' === $group) {
     $stamped = $envelope->with(new BusNameStamp('messages'), new DelayStamp(100));
     $encoded = $messenger->encode($envelope);
     $encodedStamps = $messenger->encode($stamped);
+    $rows = [];
+    for ($i = 0; $i < 100; ++$i) {
+        $rows[] = ['id' => $i, 'name' => 'Product '.$i, 'price' => $i * 1.25, 'active' => 0 === $i % 2, 'stock' => ['paris' => $i, 'lyon' => 100 - $i]];
+    }
+    $csv = $serializer->encode($rows, 'csv');
     $cases = [
+        'csvEncode100' => [10, static fn () => $serializer->encode($rows, 'csv')],
+        'csvDecode100' => [10, static fn () => $serializer->decode($csv, 'csv')],
         'serializeObject' => [1, static fn () => $serializer->serialize($products[0], 'json')],
         'serializeList20' => [10, static fn () => $serializer->serialize($products, 'json')],
         'serializeArrays20' => [10, static fn () => $serializer->serialize(array_fill(0, 20, ['a' => 1, 'b' => ['c' => 'd']]), 'json')],
