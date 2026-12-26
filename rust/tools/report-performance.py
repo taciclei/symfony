@@ -22,6 +22,8 @@ REPORT = RUST / "PERFORMANCE.md"
 BASELINE = json.loads((RUST / "baseline.json").read_text())["commit"]
 REPO = "https://github.com/taciclei/symfony/commit/"
 MODES = ("php", "rust")
+# These runners also time the branch without the extension.
+THREE_WAY = ("component-calls", "api-calls")
 
 
 class Suite(NamedTuple):
@@ -65,12 +67,15 @@ for name, option, iterations, rounds in (
 for name, component in (("dispatcher", "EventDispatcher"), ("foundation", "HttpFoundation"),
                         ("container", "DependencyInjection")):
     SUITES[name + "-calls"] = Suite(component, "component-calls", ("--group", name), 10000)
+for name, component in (("serializer", "Serializer"), ("validator", "Validator"),
+                        ("property", "PropertyAccess"), ("yaml", "Yaml")):
+    SUITES[name + "-calls"] = Suite(component, "api-calls", ("--group", name), 10000)
 SUITES["json-controller"] = Suite("JSON controller", "json-controller")
 SUITES["bundle"] = Suite("FrameworkBundle", "bundle", (), 64)
 
 
 def backends(spec):
-    return (*MODES, "fallback") if spec.runner == "component-calls" else MODES
+    return (*MODES, "fallback") if spec.runner in THREE_WAY else MODES
 
 
 def valid_series(values, rounds):
@@ -169,7 +174,7 @@ def render(records):
         index.append(f"| [{name}](#{name}) | {data['date']} | {revision} | "
                      f"{sum(r.saved > 0 for r in rows)}/{len(rows)} | "
                      f"{statistics.median(r.saved for r in rows):+.2f}% |")
-        compare = spec.runner == "component-calls"
+        compare = spec.runner in THREE_WAY
         extra = " Branch PHP (ns) |" if compare else ""
         unit, scale = ("ms", 1_000_000) if name == "bundle" else ("ns", 1)
         details.extend([
@@ -215,9 +220,10 @@ def render(records):
         "Each case uses the median time per operation for each backend across alternating rounds with OPcache. "
         "Time saved is `100 × (1 − Rust median / PHP median)`. Faster pairs count rounds in which the extension "
         "took less time. Ties count toward the total only. Small differences can reflect system noise.", "",
-        "The [public call benchmarks](benchmarks/component-calls.php) also time the same branch without the extension "
+        "The public call benchmarks of [components](benchmarks/component-calls.php) and [JSON APIs](benchmarks/api-calls.php) also time the same branch without the extension "
         "in the Branch PHP column. The percentages still compare the extension with the pinned PHP source. "
         "In HttpFoundation, `sessionGet` reads Request::getSession() and `sessionAttributeGet` reads Session::get(). "
+        "The Serializer cases include the messages of Messenger. "
         "Each private range iteration creates a request. Each streaming iteration sends 1,000 rows to an output buffer.", "",
         "The summary gives each case equal weight. It estimates neither application traffic nor total time saved. "
         "Controls and slower cases stay in the report. The iteration budget can be scaled by the workload. "

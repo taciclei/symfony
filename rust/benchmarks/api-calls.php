@@ -1,0 +1,174 @@
+<?php
+
+/*
+ * This file is part of the Symfony package.
+ *
+ * (c) Fabien Potencier <fabien@symfony.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Stamp\BusNameStamp;
+use Symfony\Component\Messenger\Stamp\DelayStamp;
+use Symfony\Component\Messenger\Transport\Serialization\Serializer as MessengerSerializer;
+use Symfony\Component\PropertyAccess\PropertyAccess;
+use Symfony\Component\PropertyAccess\PropertyPath;
+use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
+use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
+use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
+use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
+use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
+use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
+use Symfony\Component\Serializer\Serializer;
+use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Validation;
+use Symfony\Component\Yaml\Yaml;
+
+require dirname(__DIR__).'/test-runtime/vendor/autoload.php';
+
+[, $mode, $directory, $group, $iterations] = $argv;
+if (('rust' === $mode) !== extension_loaded('symfony_rust') || !(opcache_get_status(false)['opcache_enabled'] ?? false)) {
+    throw new RuntimeException('Unexpected extension or OPcache state.');
+}
+if ('php' === $mode) {
+    spl_autoload_register(static function (string $class) use ($directory): void {
+        $prefix = 'Symfony\\Component\\';
+        if (str_starts_with($class, $prefix) && is_file($file = $directory.'/'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php')) {
+            require $file;
+        }
+    }, true, true);
+}
+
+final class ApiPrice
+{
+    public function __construct(public readonly int $amount, public readonly string $currency)
+    {
+    }
+}
+
+final class ApiProduct
+{
+    /** @param string[] $tags */
+    public function __construct(public readonly int $id, public readonly string $name, public readonly ApiPrice $price, public readonly DateTimeImmutable $created, public readonly array $tags)
+    {
+    }
+}
+
+final class ApiLine
+{
+    public function __construct(
+        #[Assert\NotBlank]
+        #[Assert\Length(max: 20)]
+        public readonly string $sku,
+        #[Assert\Positive]
+        public readonly int $quantity,
+    ) {
+    }
+}
+
+final class ApiOrder
+{
+    public function __construct(
+        #[Assert\NotBlank]
+        #[Assert\Email]
+        public readonly string $email,
+        #[Assert\Valid]
+        public readonly ApiLine $line,
+    ) {
+    }
+}
+
+$cases = [];
+if ('serializer' === $group) {
+    $serializer = new Serializer([
+        new DateTimeNormalizer(),
+        new ArrayDenormalizer(),
+        new ObjectNormalizer(new ClassMetadataFactory(new AttributeLoader()), null, null, new ReflectionExtractor()),
+    ], [new JsonEncoder()]);
+    $products = [];
+    for ($i = 0; $i < 20; ++$i) {
+        $products[] = new ApiProduct($i, 'Product '.$i, new ApiPrice($i * 100, 'EUR'), new DateTimeImmutable('@'.(1767225600 + $i)), ['new', 'tag'.$i]);
+    }
+    $order = '{"email":"ada@example.com","line":{"sku":"A-1","quantity":2}}';
+    $lines = json_encode(array_fill(0, 20, ['sku' => 'A-1', 'quantity' => 2]));
+    $messenger = new MessengerSerializer($serializer);
+    $envelope = new Envelope(new ApiLine('A-1', 2));
+    $stamped = $envelope->with(new BusNameStamp('messages'), new DelayStamp(100));
+    $encoded = $messenger->encode($envelope);
+    $encodedStamps = $messenger->encode($stamped);
+    $cases = [
+        'serializeObject' => [1, static fn () => $serializer->serialize($products[0], 'json')],
+        'serializeList20' => [10, static fn () => $serializer->serialize($products, 'json')],
+        'serializeArrays20' => [10, static fn () => $serializer->serialize(array_fill(0, 20, ['a' => 1, 'b' => ['c' => 'd']]), 'json')],
+        'deserializeObject' => [1, static fn () => $serializer->deserialize($order, ApiOrder::class, 'json')],
+        'deserializeList20' => [10, static fn () => $serializer->deserialize($lines, ApiLine::class.'[]', 'json')],
+        'messageEncode' => [1, static fn () => $messenger->encode($envelope)],
+        'messageDecode' => [1, static fn () => $messenger->decode($encoded)],
+        'messageStampsEncode' => [1, static fn () => $messenger->encode($stamped)],
+        'messageStampsDecode' => [1, static fn () => $messenger->decode($encodedStamps)],
+    ];
+} elseif ('validator' === $group) {
+    $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
+    $valid = new ApiOrder('ada@example.com', new ApiLine('A-1', 2));
+    $invalid = new ApiOrder('ada', new ApiLine('', -1));
+    $list = array_map(static fn (int $i) => new ApiOrder('ada@example.com', new ApiLine('A-'.$i, $i)), range(1, 20));
+    $constraints = [new Assert\NotBlank(), new Assert\Email()];
+    $cases = [
+        'validObject' => [1, static fn () => $validator->validate($valid)],
+        'validList20' => [10, static fn () => $validator->validate($list)],
+        'validListConstraint20' => [10, static fn () => $validator->validate($list, new Assert\Valid())],
+        'validGroups' => [1, static fn () => $validator->validate($valid, null, ['Default', 'create'])],
+        'invalidObject' => [1, static fn () => $validator->validate($invalid)],
+        'validValue' => [1, static fn () => $validator->validate('ada@example.com', $constraints)],
+    ];
+} elseif ('yaml' === $group) {
+    $services = "services:\n    _defaults:\n        autowire: true\n        autoconfigure: true\n";
+    for ($i = 0; $i < 20; ++$i) {
+        $services .= "    App\\Service\\Handler$i:\n        arguments: ['@logger', '%kernel.project_dir%/var', { debug: true, level: $i }]\n        tags: [{ name: app.handler, priority: $i }]\n";
+    }
+    $quoted = "title: \"Caf\\u00e9\"\ntext: |\n    first line\n    second line\nitems:\n    - 'one'\n    - \"two\"\n    - 3.5\n";
+    $data = Yaml::parse($services);
+    $cases = [
+        'parseServices20' => [20, static fn () => Yaml::parse($services)],
+        'parseText' => [2, static fn () => Yaml::parse($quoted)],
+        'parseInline' => [1, static fn () => Yaml::parse('{ name: app, priority: 10, tags: [a, b] }')],
+        'dumpServices20' => [20, static fn () => Yaml::dump($data, 4)],
+    ];
+} elseif ('property' === $group) {
+    $accessor = PropertyAccess::createPropertyAccessor();
+    $product = new ApiProduct(1, 'Product', new ApiPrice(100, 'EUR'), new DateTimeImmutable('@0'), ['new', 'sale']);
+    $nested = ['items' => [['name' => 'first'], ['name' => 'second']]];
+    $cases = [
+        'readProperty' => [1, static fn () => $accessor->getValue($product, 'name')],
+        'readNested' => [1, static fn () => $accessor->getValue($product, 'price.currency')],
+        'readIndex' => [1, static fn () => $accessor->getValue($nested, '[items][1][name]')],
+        'parsePath' => [1, static fn () => new PropertyPath('items[1].price.amount')],
+    ];
+}
+
+$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class][$group];
+if (!str_starts_with((new ReflectionClass($probe))->getFileName(), $directory.'/')) {
+    throw new RuntimeException('Unexpected source of '.$probe.'.');
+}
+
+$results = $outputs = [];
+foreach ($cases as $name => [$scale, $call]) {
+    $count = max(1, intdiv((int) $iterations, $scale));
+    $expected = $call();
+    for ($i = -100; $i < $count; ++$i) {
+        if (0 === $i) {
+            $start = hrtime(true);
+        }
+        $result = $call();
+    }
+    $results[$name] = (hrtime(true) - $start) / $count;
+    if ($result != $expected) {
+        throw new LogicException('Unstable result of '.$name.'.');
+    }
+    // The violations are compared as text: their objects refer to the whole validation.
+    $outputs[$name] = hash('xxh128', $result instanceof Stringable ? (string) $result : serialize($result));
+}
+echo json_encode(['timings' => $results, 'outputs' => $outputs], JSON_THROW_ON_ERROR);
