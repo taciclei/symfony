@@ -46,6 +46,11 @@ class BinaryUtil
     private const TIME_OFFSET_COM1 = "\xfe\x4d\xe2\x2d\xec\x7e\xbf\xff";
     private const TIME_OFFSET_COM2 = "\xfe\x4d\xe2\x2d\xec\x7e\xc0\x00";
 
+    /**
+     * Whether the symfony_rust extension can convert the identifiers.
+     */
+    public static ?bool $useRust = null;
+
     public static function toBase(string $bytes, array $map): string
     {
         $base = \strlen($alphabet = $map['']);
@@ -53,7 +58,7 @@ class BinaryUtil
 
         if (\PHP_INT_SIZE >= 8) {
             // Dividing 32-bit limbs by the largest power of the base below 2^31 yields several digits per division
-            for ($power = $base, $n = 1; $power * $base < 0x80000000; ++$n) {
+            for ([$power, $n] = 58 === $base ? [58 ** 5, 5] : [$base, 1]; $power * $base < 0x80000000; ++$n) {
                 $power *= $base;
             }
 
@@ -114,7 +119,7 @@ class BinaryUtil
 
         if (\PHP_INT_SIZE >= 8) {
             // Reading the digits by chunks that fit in 31 bits means one multiplication of the 32-bit limbs per chunk
-            for ($power = $base, $n = 1; $power * $base < 0x80000000; ++$n) {
+            for ([$power, $n] = 58 === $base ? [58 ** 5, 5] : [$base, 1]; $power * $base < 0x80000000; ++$n) {
                 $power *= $base;
             }
 

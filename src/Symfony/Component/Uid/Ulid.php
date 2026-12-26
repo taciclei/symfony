@@ -100,7 +100,10 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
         if (36 === \strlen($ulid) && preg_match('{^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$}Di', $ulid)) {
             $ulid = hex2bin(str_replace('-', '', $ulid));
         } elseif (22 === \strlen($ulid) && 22 === strspn($ulid, BinaryUtil::BASE58[''])) {
-            $ulid = str_pad(BinaryUtil::fromBase($ulid, BinaryUtil::BASE58), 16, "\0", \STR_PAD_LEFT);
+            if (!(BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) || null === $converted = symfony_rust_uid_convert($ulid, 16)) {
+                $converted = str_pad(BinaryUtil::fromBase($ulid, BinaryUtil::BASE58), 16, "\0", \STR_PAD_LEFT);
+            }
+            $ulid = $converted;
         }
 
         if (16 !== \strlen($ulid)) {
@@ -129,11 +132,15 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
 
     public function toBinary(): string
     {
+        if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($this->uid, 16)) {
+            return $converted;
+        }
+
         $ulid = strtr($this->uid, 'ABCDEFGHJKMNPQRSTVWXYZ', 'abcdefghijklmnopqrstuv');
 
         if (\PHP_INT_SIZE >= 8) {
             // 12 base-32 digits make 60 bits, which base_convert() handles exactly and which make 15 hex digits
-            $ulid = \sprintf('%02s%015s%015s', base_convert(substr($ulid, 0, 2), 32, 16), base_convert(substr($ulid, 2, 12), 32, 16), base_convert(substr($ulid, 14), 32, 16));
+            $ulid = str_pad(base_convert(substr($ulid, 0, 2), 32, 16), 2, '0', \STR_PAD_LEFT).str_pad(base_convert(substr($ulid, 2, 12), 32, 16), 15, '0', \STR_PAD_LEFT).str_pad(base_convert(substr($ulid, 14), 32, 16), 15, '0', \STR_PAD_LEFT);
         } else {
             $ulid = \sprintf('%02s%05s%05s%05s%05s%05s%05s',
                 base_convert(substr($ulid, 0, 2), 32, 16),
@@ -318,11 +325,15 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
 
     private static function binaryToBase32(string $ulid): string
     {
+        if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($ulid, 26)) {
+            return $converted;
+        }
+
         $ulid = bin2hex($ulid);
 
         if (\PHP_INT_SIZE >= 8) {
             // 15 hex digits make 60 bits, which base_convert() handles exactly and which make 12 base-32 digits
-            $ulid = \sprintf('%02s%012s%012s', base_convert(substr($ulid, 0, 2), 16, 32), base_convert(substr($ulid, 2, 15), 16, 32), base_convert(substr($ulid, 17), 16, 32));
+            $ulid = str_pad(base_convert(substr($ulid, 0, 2), 16, 32), 2, '0', \STR_PAD_LEFT).str_pad(base_convert(substr($ulid, 2, 15), 16, 32), 12, '0', \STR_PAD_LEFT).str_pad(base_convert(substr($ulid, 17), 16, 32), 12, '0', \STR_PAD_LEFT);
         } else {
             $ulid = \sprintf('%02s%04s%04s%04s%04s%04s%04s',
                 base_convert(substr($ulid, 0, 2), 16, 32),

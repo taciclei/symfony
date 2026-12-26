@@ -3596,3 +3596,7 @@ function symfony_rust_object_mapper_copy(#[SensitiveParameter] object $source, s
 function symfony_rust_object_mapper_construct(#[SensitiveParameter] object $source, array $parameters, array $names, array $metadata, ?object $accessor, array $dates): ?array
 {
 }
+
+function symfony_rust_uid_convert(string $uid, int $length): ?string
+{
+}
