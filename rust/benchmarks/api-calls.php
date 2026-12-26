@@ -10,6 +10,7 @@
  */
 
 use Symfony\Component\JsonPath\JsonCrawler;
+use Symfony\Component\JsonStreamer\JsonStreamReader;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Stamp\BusNameStamp;
 use Symfony\Component\Messenger\Stamp\DelayStamp;
@@ -26,6 +27,7 @@ use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
 use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
+use Symfony\Component\TypeInfo\Type;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Validation;
 use Symfony\Component\Yaml\Yaml;
@@ -58,6 +60,21 @@ final class ApiProduct
     public function __construct(public readonly int $id, public readonly string $name, public readonly ApiPrice $price, public readonly DateTimeImmutable $created, public readonly array $tags)
     {
     }
+}
+
+final class ApiStock
+{
+    public int $id;
+    public string $name;
+    public ApiCity $city;
+    /** @var list<string> */
+    public array $tags;
+}
+
+final class ApiCity
+{
+    public string $name;
+    public int $quantity;
 }
 
 final class ApiCustomer
@@ -217,9 +234,45 @@ if ('serializer' === $group) {
         'descendant100' => [40, $find($catalog, '$..paris')],
         'filterMatch100' => [40, $find($catalog, '$.items[?match(@.name, "Product 1.*")].id')],
     ];
+} elseif ('json-streamer' === $group) {
+    // The generated readers depend on the sources, so that each process writes its own.
+    $readers = sys_get_temp_dir().'/sf-json-readers-'.getmypid();
+    register_shutdown_function(static function () use ($readers): void {
+        array_map(unlink(...), glob($readers.'/*'));
+        rmdir($readers);
+    });
+    $reader = JsonStreamReader::create(streamReadersDir: $readers);
+    $stream = static function (int $count, int $flags = 0) {
+        $items = [];
+        for ($i = 0; $i < $count; ++$i) {
+            $items[] = ['id' => $i, 'name' => 'Product '.$i, 'city' => ['name' => 'Paris', 'quantity' => $i], 'tags' => ['new', 'tag'.$i]];
+        }
+        fwrite($stream = fopen('php://memory', 'w+'), json_encode($items, $flags));
+
+        return $stream;
+    };
+    $list = Type::list(Type::object(ApiStock::class));
+    $iterable = Type::iterable(Type::object(ApiStock::class), Type::int(), true);
+    $read = static function (mixed $input, Type $type) use ($reader): Closure {
+        return static function () use ($reader, $input, $type): array {
+            $names = [];
+            foreach ($reader->read($input, $type) as $item) {
+                $names[] = $item->name;
+            }
+
+            return $names;
+        };
+    };
+    $cases = [
+        'listOf1' => [1, $read($stream(1), $list)],
+        'listOf20' => [10, $read($stream(20), $list)],
+        'listOf1000' => [200, $read($stream(1000), $list)],
+        'indentedList1000' => [200, $read($stream(1000, \JSON_PRETTY_PRINT), $list)],
+        'iterable1000' => [200, $read($stream(1000), $iterable)],
+    ];
 }
 
-$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class][$group];
+$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class, 'json-streamer' => JsonStreamReader::class][$group];
 if (!str_starts_with((new ReflectionClass($probe))->getFileName(), $directory.'/')) {
     throw new RuntimeException('Unexpected source of '.$probe.'.');
 }

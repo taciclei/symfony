@@ -3516,3 +3516,15 @@ function symfony_rust_xml_decode(#[SensitiveParameter] string $data, array $cont
 function symfony_rust_xml_encode(#[SensitiveParameter] array $data, array $context, array $defaults): ?string
 {
 }
+
+function symfony_rust_json_boundaries(#[SensitiveParameter] string $contents, int $offset, bool $isDict, int $skip, int $limit): ?array
+{
+}
+
+function symfony_rust_json_duplicate_keys(#[SensitiveParameter] string $contents, #[SensitiveParameter] mixed $data): ?bool
+{
+}
+
+function symfony_rust_json_split(#[SensitiveParameter] string $chunk, int $position, int $offset, int $limit): ?array
+{
+}
