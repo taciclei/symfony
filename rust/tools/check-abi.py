@@ -52,6 +52,8 @@ def main():
         return
     sources = {str(path.relative_to(ROOT)): path.read_text(errors="replace")
                for path in (ROOT / "src/Symfony").rglob("*.php") if "Tests" not in path.parts}
+    if not any(current["marker"] in content for content in sources.values()):
+        raise SystemExit("The PHP code of Symfony is missing.")
     if found := problems(json.loads(RECORD.read_text()), current, sources):
         raise SystemExit("\n".join(found))
     print(f"{current['marker']}: {len(current['functions'])} functions are compatible.")
