@@ -23,6 +23,10 @@ final class Rfc2231Encoder implements EncoderInterface
      */
     public function encodeString(string $string, ?string $charset = 'utf-8', int $firstLineOffset = 0, int $maxLineLength = 0): string
     {
+        if (null !== $charset && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_mime_parameter') && null !== $encoded = symfony_rust_mime_parameter($string, $charset, $firstLineOffset, $maxLineLength)) {
+            return $encoded;
+        }
+
         $lines = [];
         $lineCount = 0;
         $lines[] = '';
