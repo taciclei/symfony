@@ -108,6 +108,40 @@ final class ObjectMapperCopyTest extends TestCase
         }
     }
 
+    public function testConstructors()
+    {
+        $mapper = new ObjectMapper();
+        $date = new \DateTimeImmutable('2026-01-01');
+        for ($i = 0; $i < 6; ++$i) {
+            foreach ([null, $date] as $at) {
+                $result = $mapper->map(new CopyArguments('5', $at), CopyValidated::class);
+                self::assertSame([5, 'x', $at], [$result->number, $result->title, $result->at]);
+            }
+
+            try {
+                $mapper->map(new CopyArguments('-1', $date), CopyValidated::class);
+                self::fail('The constructor must refuse the number.');
+            } catch (\DomainException $e) {
+                self::assertSame('Negative number.', $e->getMessage());
+            }
+
+            try {
+                $mapper->map(new CopyArguments('five', $date), CopyValidated::class);
+                self::fail('The type is wrong.');
+            } catch (\TypeError $e) {
+                self::assertStringContainsString('Argument #2 ($number) must be of type int, string given, called in ', $e->getMessage());
+            }
+        }
+    }
+
+    public function testNativeArguments()
+    {
+        $native = \function_exists('symfony_rust_object_mapper_construct');
+        self::assertSame([], $native ? symfony_rust_object_mapper_construct(new CopySource(), [], [], [], null, []) : []);
+        self::assertNull($native ? symfony_rust_object_mapper_construct(new CopySource(), ['id' => []], [], [], null, []) : null);
+        self::assertNull($native ? symfony_rust_object_mapper_construct(new CopySource(), ['id' => []], ['id'], [], null, []) : null);
+    }
+
     public function testNativeObject()
     {
         $native = \function_exists('symfony_rust_object_mapper_copy');
@@ -217,6 +251,31 @@ class CopyNullableDateTarget
     public int $id;
     public ?\DateTimeInterface $at;
     public string $name;
+}
+
+class CopyArguments
+{
+    public string $title = 'x';
+
+    public function __construct(
+        #[Map(target: 'number')]
+        public string $id,
+        public ?\DateTimeImmutable $at,
+    ) {
+    }
+}
+
+final readonly class CopyValidated
+{
+    public function __construct(
+        public string $title,
+        public int $number,
+        public ?\DateTimeInterface $at = null,
+    ) {
+        if (0 > $number) {
+            throw new \DomainException('Negative number.');
+        }
+    }
 }
 
 class CopyDateTarget

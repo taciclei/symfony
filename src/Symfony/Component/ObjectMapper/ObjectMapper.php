@@ -79,9 +79,9 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
     private array $propertyMetadata = [];
 
     /**
-     * The property names of the pairs that Rust can copy in one call, or false once it could not.
+     * The property names of the pairs that Rust can copy in one call, with the parameters of the constructor when it receives all of them, or false for the other pairs.
      *
-     * @var array<class-string, array<class-string, list<string>|false>>
+     * @var array<class-string, array<class-string, array{list<string>, ?array<string, ConstructorParameterMetadata>}|false>>
      */
     private array $plainPairs = [];
 
@@ -120,8 +120,22 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
             $constructTarget = true;
         }
 
-        if (\is_string($target) && $names = $this->plainPairs[$source::class][$target] ?? false) {
-            $mapped = symfony_rust_object_mapper_copy($source, $target, $names, $this->propertyMetadata[$source::class][$target], $this->propertyAccessor, $this->plainDates[$source::class][$target] ?? []);
+        if ($this->plainPairs && \is_string($target) && $pair = $this->plainPairs[$source::class][$target] ?? false) {
+            [$names, $parameters] = $pair;
+            $mapped = null;
+            if (null === $parameters) {
+                $mapped = symfony_rust_object_mapper_copy($source, $target, $names, $this->propertyMetadata[$source::class][$target], $this->propertyAccessor, $this->plainDates[$source::class][$target] ?? []);
+            } elseif (null !== $arguments = symfony_rust_object_mapper_construct($source, $parameters, $names, $this->propertyMetadata[$source::class][$target], $this->propertyAccessor, $this->plainDates[$source::class][$target] ?? [])) {
+                try {
+                    /** @var \ReflectionClass<T> $targetClass */
+                    $targetClass = $this->getReflectionClass($target);
+                    $mapped = $targetClass->newInstanceWithoutConstructor();
+                    $mapped->__construct(...$arguments);
+                } catch (\ReflectionException $e) {
+                    throw new MappingException($e->getMessage(), $e->getCode(), $e);
+                }
+            }
+
             if (null !== $mapped) {
                 if ($this->objectMap) {
                     $this->objectMap[$source] = $mapped;
@@ -131,12 +145,8 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
             }
 
             // the normal path can add the pair again, for instance when a date replaces null
-            $failures = $this->plainPairFailures[$source::class][$target] = 1 + ($this->plainPairFailures[$source::class][$target] ?? 0);
-            if ($failures < 4) {
-                unset($this->plainPairs[$source::class][$target]);
-            } else {
-                $this->plainPairs[$source::class][$target] = false;
-            }
+            $this->plainPairFailures[$source::class][$target] = 1 + ($this->plainPairFailures[$source::class][$target] ?? 0);
+            unset($this->plainPairs[$source::class][$target]);
         }
 
         if ($this->objectMap) {
@@ -406,7 +416,7 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
         }
 
         $written = 0;
-        if ($useRust && 1 < \count($mapToProperties)) {
+        if ($useRust && $mapToProperties) {
             if (!$accessorProperties) {
                 $written = \function_exists('symfony_rust_object_mapper_write') ? symfony_rust_object_mapper_write($mappedTarget, $mapToProperties) : 0;
             } elseif (\function_exists('symfony_rust_object_mapper_set')) {
@@ -415,8 +425,8 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
         }
 
         if ($written === \count($mapToProperties)) {
-            if ($written && !$mappingToObject && !$classMetadata['hasConstructor'] && !isset($this->plainPairs[$source::class][$targetName]) && $targetName === $mappedTarget::class && $targetName === $target) {
-                $this->plainPairs[$source::class][$targetName] = $this->isPlainPair($source, $targetName, $classMetadata, $implicitValues) ? $names : false;
+            if ($useRust && !$mappingToObject && !isset($this->plainPairs[$source::class][$targetName]) && $targetName === $mappedTarget::class && $targetName === $target) {
+                $this->plainPairs[$source::class][$targetName] = $this->isPlainPair($source, $targetName, $classMetadata, $implicitValues, (bool) $written) ? [$names, $written ? null : $classMetadata['constructorParameters']] : false;
             }
 
             return $mappedTarget;
@@ -461,11 +471,25 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
     /**
      * Tells whether Rust can create and fill the next objects of these classes in one call, and remembers their dates.
      *
-     * @param array{classMappings: Mapping[], classMappingsFromTarget: Mapping[], ...} $classMetadata
-     * @param array<string, mixed>                                                     $values
+     * @param class-string                                                                                                                                                 $target
+     * @param array{classMappings: Mapping[], classMappingsFromTarget: Mapping[], hasConstructor: bool, constructorParameters: array<string, ConstructorParameterMetadata>, ...} $classMetadata
+     * @param array<string, mixed>                                                                                                                                         $values
      */
-    private function isPlainPair(object $source, string $target, array $classMetadata, array $values): bool
+    private function isPlainPair(object $source, string $target, array $classMetadata, array $values, bool $assigned): bool
     {
+        if (4 <= ($this->plainPairFailures[$source::class][$target] ?? 0)) {
+            return false;
+        }
+
+        // all the values are either assigned or arguments
+        if ($assigned ? $classMetadata['hasConstructor'] : !$classMetadata['constructorParameters']) {
+            return false;
+        }
+
+        if (!$assigned && (!\function_exists('symfony_rust_object_mapper_construct') || method_exists($target, '__destruct') || array_any($classMetadata['constructorParameters'], static fn (array $parameter): bool => $parameter['variadic'] ?? false))) {
+            return false;
+        }
+
         if (!\function_exists('symfony_rust_object_mapper_copy') || array_any([...$classMetadata['classMappings'], ...$classMetadata['classMappingsFromTarget']], static fn (Mapping $m): bool => null !== $m->if || null !== $m->transform)) {
             return false;
         }

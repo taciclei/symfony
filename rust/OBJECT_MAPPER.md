@@ -9,20 +9,20 @@ An API that maps its entities to output objects calls `ObjectMapper::map()` for 
 
 ObjectMapper still computes and caches its metadata, creates the objects and calls their constructors.
 
-When a first mapping has shown that a source class and a target class need nothing else, the next ones take a single call, which creates the object and copies all its properties. This applies when `map()` receives the target class, and this class has no constructor or destructor. Dates are copied too, once the metadata factory has answered that this property has no mapping for them. A pair goes back to the normal path when a value needs PHP, and stays there after four times.
+When a first mapping has shown that a source class and a target class need nothing else, the next ones take a single call, which creates the object and copies all its properties. When the constructor of the target class receives all the properties, as in most `readonly` classes, Rust returns its arguments and PHP calls it. This applies when `map()` receives the target class, and this class has no destructor. Dates are copied too, once the metadata factory has answered that this property has no mapping for them. A pair goes back to the normal path when a value needs PHP, and stays there after four times.
 
 ## What PHP keeps
 
 - Properties with a condition, a transformation or several `#[Map]` attributes, and values that are objects, since they may have a mapping of their own. Rust continues with the next properties.
 - Getters with other code, magic methods, property hooks, lazy objects and custom property accessors.
 - Setters with other code, adders and removers, conversions between types, and former values that are objects or nonempty arrays, since releasing these can run a destructor.
-- Objects with one or two properties, for which a call would not pay off.
+- Constructors that receive only some of the properties, which keep separate calls for their arguments and the other properties.
 
 The result, the order of the calls and the errors do not change.
 
 ## Checks
 
-The [added tests](tests/ObjectMapperCopyTest.php) run on both backends. A local random comparison ran 1,300,000 mappings between generated classes, with attributes, getters, constructors, hooks, setters, references and uninitialized properties. It found no difference with the original class in objects, errors and calls. The suite of ObjectMapper gives the same results with and without the extension.
+The [added tests](tests/ObjectMapperCopyTest.php) run on both backends. A local random comparison ran 1,800,000 mappings between generated classes, with attributes, getters, constructors, hooks, setters, references and uninitialized properties. It found no difference with the original class in objects, errors and calls. The suite of ObjectMapper gives the same results with and without the extension.
 
 ## Measurements
 
