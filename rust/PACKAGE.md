@@ -71,6 +71,22 @@ sudo install -m 0755 symfony-server/symfony-server /usr/local/bin/symfony-server
 
 The [server](server/README.md) works with and without the extension. Keep it behind a web server.
 
+### PHP-FPM
+
+PHP-FPM starts the application again for each request, which often takes longer than the work that Rust speeds up. Set `opcache.preload` to the `config/preload.php` file of the application first: Symfony writes the list of classes that it loads. Restart PHP-FPM after each deployment.
+
+These are complete requests to a small JSON API without a database, on an Apple Silicon Mac with one PHP-FPM process (medians of 1,500 requests, ms):
+
+| Request | PHP | Extension | PHP, preloaded | Extension, preloaded |
+| --- | ---: | ---: | ---: | ---: |
+| List of 30 products | 2.71 | 2.27 | 1.74 | 1.36 |
+| One product, from the cache | 1.68 | 1.62 | 0.83 | 0.82 |
+| New order | 2.11 | 2.06 | 1.12 | 1.13 |
+| Invalid order | 2.22 | 2.19 | 1.24 | 1.25 |
+| Missing token | 0.90 | 0.87 | 0.35 | 0.35 |
+
+With preloading, only the list gains from the extension. A process that keeps the application in memory, as with FrankenPHP or [the server](server/README.md), gains on all of them.
+
 ### Go back
 
 Remove the `extension` line and restart PHP: Symfony then uses its PHP code. Restore the previous `composer.json` and `composer.lock` to return to the official packages. Packages made by [export-native.py](README.md#native-composer-package) require the extension, so replace them before you remove it.

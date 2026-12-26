@@ -29,5 +29,9 @@ unsafe_op_in_unsafe_fn = "deny"
 undocumented_unsafe_blocks = "deny"
 
 # Stripping can misalign the string pool and make dyld reject the library.
+# PHP-FPM runs most functions only once per request, from cold caches.
+# Optimizing the whole library together saves time there and in workers.
 [profile.release]
+codegen-units = 1
+lto = "fat"
 strip = false

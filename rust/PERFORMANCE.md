@@ -24,8 +24,8 @@ The JSON controller spans several components. The FrameworkBundle workload inclu
 
 | Workload | Faster / measured | Slower | Median time saved | Worst | Best |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [JSON controller](#json-controller) | 4/4 | 0 | +40.00% | +39.33% | +41.59% |
-| [FrameworkBundle](#bundle) | 2/6 | 4 | -1.61% | -9.55% | +14.59% |
+| [JSON controller](#json-controller) | 4/4 | 0 | +40.89% | +39.31% | +45.65% |
+| [FrameworkBundle](#bundle) | 2/6 | 4 | -1.18% | -10.44% | +15.38% |
 
 ## How to read the results
 
@@ -94,8 +94,8 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [property-calls](#property-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +31.75% |
 | [yaml-calls](#yaml-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +47.23% |
 | [json-path-calls](#json-path-calls) | 2026-12-26 | [`c5ca051027`](https://github.com/taciclei/symfony/commit/c5ca051027d633e21f9a897b4e668b45d86361b6) | 7/8 | +67.62% |
-| [json-controller](#json-controller) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 4/4 | +40.00% |
-| [bundle](#bundle) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 2/6 | -1.61% |
+| [json-controller](#json-controller) | 2026-12-26 | [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) | 4/4 | +40.89% |
+| [bundle](#bundle) | 2026-12-26 | [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) | 2/6 | -1.18% |
 
 ## Measurements
 
@@ -3277,34 +3277,34 @@ JsonPath · 2026-12-26 · [`c5ca051027`](https://github.com/taciclei/symfony/com
 
 ### json-controller
 
-JSON controller · 2026-12-25 · [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/json-controller.json)
+JSON controller · 2026-12-26 · [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/json-controller.json)
 
 <details>
 <summary>All 4 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| invalid | 22,504.717 | 13,653.834 | +39.33% | 11/11 |
-| float | 21,750.417 | 13,109.683 | +39.73% | 11/11 |
-| item | 21,843.134 | 13,044.850 | +40.28% | 11/11 |
-| list | 33,497.883 | 19,566.017 | +41.59% | 11/11 |
+| invalid | 22,935.616 | 13,918.734 | +39.31% | 11/11 |
+| float | 22,252.633 | 13,255.117 | +40.43% | 11/11 |
+| item | 22,522.017 | 13,208.350 | +41.35% | 11/11 |
+| list | 34,355.917 | 18,671.866 | +45.65% | 11/11 |
 
 </details>
 
 ### bundle
 
-FrameworkBundle · 2026-12-25 · [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 64 iteration budget · [Samples](performance/bundle.json)
+FrameworkBundle · 2026-12-26 · [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 64 iteration budget · [Samples](performance/bundle.json)
 
 <details>
 <summary>All 6 cases, slowest relative results first</summary>
 
 | Case | PHP (ms) | With Rust (ms) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| fpm_boot | 0.140 | 0.153 | -9.55% | 3/11 |
-| warm_boot | 17.178 | 18.385 | -7.03% | 0/11 |
-| cold_ten_requests | 49.449 | 50.833 | -2.80% | 1/11 |
-| cold_boot | 192.360 | 193.155 | -0.41% | 7/11 |
-| warm_ten_requests | 0.915 | 0.795 | +13.18% | 11/11 |
-| fpm_ten_requests | 1.014 | 0.866 | +14.59% | 11/11 |
+| fpm_boot | 0.138 | 0.152 | -10.44% | 2/11 |
+| warm_boot | 18.751 | 19.884 | -6.05% | 0/11 |
+| cold_ten_requests | 53.891 | 55.073 | -2.19% | 3/11 |
+| cold_boot | 209.446 | 209.775 | -0.16% | 5/11 |
+| warm_ten_requests | 1.000 | 0.862 | +13.79% | 11/11 |
+| fpm_ten_requests | 0.992 | 0.840 | +15.38% | 11/11 |
 
 </details>
