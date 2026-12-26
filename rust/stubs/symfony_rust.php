@@ -3562,3 +3562,15 @@ function symfony_rust_error_trace(#[SensitiveParameter] array $trace, array $mod
 function symfony_rust_json_split_dict(#[SensitiveParameter] string $chunk, int $position, int $offset, int $limit): ?array
 {
 }
+
+function symfony_rust_object_mapper_read(#[SensitiveParameter] object $source, array $names, int $start, array $metadata, ?object $accessor): ?array
+{
+}
+
+function symfony_rust_object_mapper_arguments(#[SensitiveParameter] object $source, array $parameters, array $metadata, ?object $accessor): array
+{
+}
+
+function symfony_rust_object_mapper_write(object $target, #[SensitiveParameter] array $values): int
+{
+}
