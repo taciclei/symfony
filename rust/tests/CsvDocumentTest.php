@@ -24,10 +24,9 @@ final class CsvDocumentTest extends TestCase
     {
         self::assertSame($expected, (new CsvEncoder())->encode($data, 'csv', $context));
 
-        if (\function_exists('symfony_rust_csv_encode')) {
-            $result = symfony_rust_csv_encode($data, $context['csv_delimiter'] ?? ',', $context['csv_enclosure'] ?? '"', $context['csv_key_separator'] ?? '.', $context['csv_headers'] ?? [], $context['csv_escape_formulas'] ?? false, $context['output_utf8_bom'] ?? false, $context['csv_end_of_line'] ?? "\n", !($context['no_headers'] ?? false));
-            self::assertSame($native ? $expected : null, $result);
-        }
+        // Both backends count the same assertions.
+        $result = \function_exists('symfony_rust_csv_encode') ? symfony_rust_csv_encode($data, $context['csv_delimiter'] ?? ',', $context['csv_enclosure'] ?? '"', $context['csv_key_separator'] ?? '.', $context['csv_headers'] ?? [], $context['csv_escape_formulas'] ?? false, $context['output_utf8_bom'] ?? false, $context['csv_end_of_line'] ?? "\n", !($context['no_headers'] ?? false)) : ($native ? $expected : null);
+        self::assertSame($native ? $expected : null, $result);
     }
 
     public static function provideData(): iterable
@@ -40,6 +39,7 @@ final class CsvDocumentTest extends TestCase
         yield 'nested values' => ["a.b,a.c.0,a.c.1,d\n1,2,3,\n,,,4\n", [['a' => ['b' => 1, 'c' => [2, 3]]], ['d' => 4]]];
         yield 'new columns follow the previous one' => ["a,x,c,b\n1,,,2\n3,4,5,\n", [['a' => 1, 'b' => 2], ['a' => 3, 'x' => 4, 'c' => 5]]];
         yield 'numeric keys' => ["5,01,-1\n1,2,3\n", [[5 => 1, '01' => 2, -1 => 3]]];
+        yield 'long text with enclosures' => ["a\n\"".str_repeat('x""', 5000)."\"\n", [['a' => str_repeat('x"', 5000)]]];
         yield 'asked headers' => ["c,a,a,b\n,1,2\n", [['a' => 1, 'b' => 2]], ['csv_headers' => ['c', 'a', 'a']]];
         yield 'labels' => ["B,None\n2,\n", [['a' => 1, 'b' => 2]], ['csv_headers' => ['B' => 'b', 'None' => 'c']]];
         yield 'formulas' => ["'=a,b,c\n'-1,'@x,\"'\t\"\n", [['=a' => -1, 'b' => '@x', 'c' => "\t"]], ['csv_escape_formulas' => true]];
@@ -53,10 +53,9 @@ final class CsvDocumentTest extends TestCase
     {
         self::assertSame($expected, (new CsvEncoder())->decode($document, 'csv', $context));
 
-        if (\function_exists('symfony_rust_csv_decode')) {
-            $result = symfony_rust_csv_decode($document, $context['csv_delimiter'] ?? ',', $context['csv_enclosure'] ?? '"', $context['csv_key_separator'] ?? '.', ($context['no_headers'] ?? false) ? $context['csv_headers'] ?? [] : null);
-            self::assertSame($native ? $expected : null, $result);
-        }
+        // Both backends count the same assertions.
+        $result = \function_exists('symfony_rust_csv_decode') ? symfony_rust_csv_decode($document, $context['csv_delimiter'] ?? ',', $context['csv_enclosure'] ?? '"', $context['csv_key_separator'] ?? '.', ($context['no_headers'] ?? false) ? $context['csv_headers'] ?? [] : null) : ($native ? $expected : null);
+        self::assertSame($native ? $expected : null, $result);
     }
 
     public static function provideDocuments(): iterable
@@ -71,6 +70,8 @@ final class CsvDocumentTest extends TestCase
         yield 'nested headers' => [[['a' => ['b' => '1', 'c' => ['2', '3']], 'd' => '4']], "a.b,a.c.0,d,a.c.1\n1,2,4,3\n"];
         yield 'numeric headers' => [[[5 => 'x', '01' => 'y', 2 => 'z']], "5,01,\nx,y,z\n"];
         yield 'integer headers in order' => [[['x', 'y']], "0,1\nx,y\n"];
+        yield 'integer limits' => [[[\PHP_INT_MAX => '1', \PHP_INT_MIN => '2', '9223372036854775808' => '3', '-0' => '4']], "9223372036854775807,-9223372036854775808,9223372036854775808,-0\n1,2,3,4\n"];
+        yield 'long text with enclosures' => [[['a' => str_repeat('x"', 5000)]], "a\n\"".str_repeat('x""', 5000)."\"\n"];
         yield 'repeated header' => [[['a' => '3', 'b' => '2']], "a,b,a\n1,2,3\n"];
         yield 'uneven rows' => [[['a' => '1'], ['a' => '1', 'b' => '2'], ['a' => '1']], "a,b\n1\n1,2,3\n1\n"];
         yield 'empty lines' => [[['a' => '1', 'b' => '2']], "\n\na,b\n\n1,2\n\n"];

@@ -111,12 +111,7 @@ fn integer(key: &[u8]) -> Option<i64> {
     if !canonical {
         return None;
     }
-    // PHP keeps the smallest integer as a text.
-    std::str::from_utf8(key)
-        .ok()?
-        .parse()
-        .ok()
-        .filter(|&index| index != i64::MIN)
+    std::str::from_utf8(key).ok()?.parse().ok()
 }
 
 // Reading
@@ -239,11 +234,15 @@ impl<'a> Reader<'a> {
         if field.doubled {
             let mut text = Vec::with_capacity(field.text.len());
             let mut rest = field.text;
-            while let Some(position) = memchr(self.enclosure, rest) {
-                text.extend_from_slice(&rest[..=position]);
-                rest = &rest[position + 2..];
+            while let Some((&byte, next)) = rest.split_first() {
+                text.push(byte);
+                // The reader checked that each enclosure has its double.
+                rest = if byte == self.enclosure {
+                    &next[1..]
+                } else {
+                    next
+                };
             }
-            text.extend_from_slice(rest);
             text.extend_from_slice(field.tail);
             return string(&text);
         }
@@ -863,6 +862,32 @@ impl Text {
         self.extend(&[byte]);
     }
 
+    /// Write each enclosure of the text twice.
+    fn extend_doubled(&mut self, text: &[u8], enclosure: u8) {
+        let first = memchr(enclosure, text).unwrap_or(text.len());
+        self.extend(&text[..first]);
+        for part in text[first..].chunks(1 << 12) {
+            if self.buffer.capacity - self.length < 2 * part.len() {
+                self.grow(2 * part.len());
+                if self.failed {
+                    return;
+                }
+            }
+            // SAFETY: Each byte takes at most two bytes of the capacity that
+            // was just checked, and the bytes come from another string.
+            unsafe {
+                let start = (&raw mut (*self.buffer.string).val).cast::<u8>();
+                let mut end = start.add(self.length);
+                for &byte in part {
+                    end.write(byte);
+                    end.add(1).write(byte);
+                    end = end.add(1 + usize::from(byte == enclosure));
+                }
+                self.length = end.offset_from_unsigned(start);
+            }
+        }
+    }
+
     fn as_bytes(&self) -> &[u8] {
         if self.buffer.string.is_null() {
             return &[];
@@ -966,13 +991,7 @@ impl Output {
             }
             self.text.push(b'\'');
         }
-        let mut rest = text;
-        while let Some(position) = memchr(self.enclosure, rest) {
-            self.text.extend(&rest[..=position]);
-            self.text.push(self.enclosure);
-            rest = &rest[position + 1..];
-        }
-        self.text.extend(rest);
+        self.text.extend_doubled(text, self.enclosure);
         self.text.push(self.enclosure);
     }
 
@@ -1286,6 +1305,7 @@ mod tests {
         assert_eq!(Some(-12), integer(b"-12"));
         assert_eq!(Some(0), integer(b"0"));
         assert_eq!(Some(i64::MAX), integer(b"9223372036854775807"));
+        assert_eq!(Some(i64::MIN), integer(b"-9223372036854775808"));
         for key in [
             "",
             "-",
@@ -1293,7 +1313,7 @@ mod tests {
             "01",
             "1a",
             "9223372036854775808",
-            "-9223372036854775808",
+            "-9223372036854775809",
         ] {
             assert_eq!(None, integer(key.as_bytes()), "{key}");
         }

@@ -120,4 +120,4 @@ PHP still handles:
 
 Rust finds this before it writes anything, and leaves the document to PHP. This costs up to 3% more in the measured cases. It also stops before the memory limit, so that PHP reports the error.
 
-Random calls with difficult text and options gave the same results, errors and warnings as the original source: 416,000 with the final version, and about 1.6 million during its development, some with other locales and `precision` settings. The [tests](tests/CsvDocumentTest.php) run on both backends.
+Random calls with difficult text and options gave the same results, errors and warnings as the original source: 320,000 with the final version, and about 2 million during its development, some with other locales and `precision` settings. The [tests](tests/CsvDocumentTest.php) run on both backends.
