@@ -27,6 +27,7 @@ mod runtime;
 mod scoped;
 mod serializer;
 mod subscriber;
+mod uid;
 mod validator;
 mod values;
 mod wrapped;
@@ -193,5 +194,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
     let module = mime::register(module);
     let module = error_handler::register(module);
     let module = object_mapper::register(module);
+    let module = uid::register(module);
     http_foundation::register(module)
 }

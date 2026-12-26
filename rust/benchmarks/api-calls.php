@@ -46,6 +46,8 @@ use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
 use Symfony\Component\TypeInfo\Type;
+use Symfony\Component\Uid\Ulid;
+use Symfony\Component\Uid\Uuid;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Validation;
 use Symfony\Component\Yaml\Yaml;
@@ -507,9 +509,25 @@ if ('serializer' === $group) {
         'renamed' => [1, static fn () => $mapper->map($renamed, ApiArticleOutput::class)],
         'list100' => [100, static fn () => array_map(static fn () => $mapper->map($article, ApiArticleOutput::class), range(1, 100))],
     ];
+} elseif ('uid' === $group) {
+    $uuid = Uuid::fromString('01890a5d-ac96-774b-bcce-b302099a8057');
+    $ulid = Ulid::fromString('01H45T3B4PEX5VSKNK084SN02Q');
+    $base58 = $uuid->toBase58();
+    $binary = $uuid->toBinary();
+    $rows = array_map(static fn (int $i): string => hash('xxh128', (string) $i, true), range(1, 100));
+    $cases = [
+        'uuidToBase58' => [1, static fn () => $uuid->toBase58()],
+        'uuidFromBase58' => [1, static fn () => Uuid::fromBase58($base58)],
+        'uuidToBase32' => [1, static fn () => $uuid->toBase32()],
+        'uuidFromBinary' => [1, static fn () => Uuid::fromBinary($binary)],
+        'ulidToBinary' => [1, static fn () => $ulid->toBinary()],
+        'ulidToRfc4122' => [1, static fn () => $ulid->toRfc4122()],
+        'ulidFromBinary' => [1, static fn () => Ulid::fromBinary($binary)],
+        'list100' => [100, static fn () => array_map(static fn (string $row) => Ulid::fromBinary($row)->toBase58(), $rows)],
+    ];
 }
 
-$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class, 'json-streamer' => JsonStreamReader::class, 'mime' => Headers::class, 'error' => FlattenException::class, 'object-mapper' => ObjectMapper::class][$group];
+$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class, 'json-streamer' => JsonStreamReader::class, 'mime' => Headers::class, 'error' => FlattenException::class, 'object-mapper' => ObjectMapper::class, 'uid' => Uuid::class][$group];
 if (!str_starts_with((new ReflectionClass($probe))->getFileName(), $directory.'/')) {
     throw new RuntimeException('Unexpected source of '.$probe.'.');
 }

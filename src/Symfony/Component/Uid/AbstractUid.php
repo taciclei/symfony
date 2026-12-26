@@ -105,7 +105,13 @@ abstract class AbstractUid implements \JsonSerializable, \Stringable, HashableIn
      */
     public function toBase58(): string
     {
-        return strtr(\sprintf('%022s', BinaryUtil::toBase($this->toBinary(), BinaryUtil::BASE58)), '0', '1');
+        $uid = $this->toBinary();
+
+        if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uid, 22)) {
+            return $converted;
+        }
+
+        return strtr(\sprintf('%022s', BinaryUtil::toBase($uid, BinaryUtil::BASE58)), '0', '1');
     }
 
     /**
@@ -119,11 +125,17 @@ abstract class AbstractUid implements \JsonSerializable, \Stringable, HashableIn
      */
     public function toBase32(): string
     {
-        $uid = bin2hex($this->toBinary());
+        $uid = $this->toBinary();
+
+        if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uid, 26)) {
+            return $converted;
+        }
+
+        $uid = bin2hex($uid);
 
         if (\PHP_INT_SIZE >= 8) {
             // 15 hex digits make 60 bits, which base_convert() handles exactly and which make 12 base-32 digits
-            $uid = \sprintf('%02s%012s%012s', base_convert(substr($uid, 0, 2), 16, 32), base_convert(substr($uid, 2, 15), 16, 32), base_convert(substr($uid, 17), 16, 32));
+            $uid = str_pad(base_convert(substr($uid, 0, 2), 16, 32), 2, '0', \STR_PAD_LEFT).str_pad(base_convert(substr($uid, 2, 15), 16, 32), 12, '0', \STR_PAD_LEFT).str_pad(base_convert(substr($uid, 17), 16, 32), 12, '0', \STR_PAD_LEFT);
         } else {
             $uid = \sprintf('%02s%04s%04s%04s%04s%04s%04s',
                 base_convert(substr($uid, 0, 2), 16, 32),
@@ -152,8 +164,14 @@ abstract class AbstractUid implements \JsonSerializable, \Stringable, HashableIn
      */
     public function toRfc4122(): string
     {
+        $uuid = $this->toBinary();
+
+        if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uuid, 36)) {
+            return $converted;
+        }
+
         // don't use uuid_unparse(), it's slower
-        $uuid = bin2hex($this->toBinary());
+        $uuid = bin2hex($uuid);
         $uuid = substr_replace($uuid, '-', 8, 0);
         $uuid = substr_replace($uuid, '-', 13, 0);
         $uuid = substr_replace($uuid, '-', 18, 0);

@@ -26,7 +26,7 @@ SYSTEM_LIBRARIES = {
 }
 # Short runs of the public calls: which code runs matters more than how often.
 TRAINING = [
-    *(("api-calls.php", group) for group in ("serializer", "validator", "yaml", "property", "json-path", "json-streamer", "mime", "error", "object-mapper")),
+    *(("api-calls.php", group) for group in ("serializer", "validator", "yaml", "property", "json-path", "json-streamer", "mime", "error", "object-mapper", "uid")),
     *(("component-calls.php", group) for group in ("dispatcher", "container", "foundation")),
     ("json-controller.php",),
 ]
