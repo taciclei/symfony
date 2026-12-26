@@ -24,4 +24,10 @@ Local random comparisons with the original code found no difference: 300,000 tex
 
 Medians from the [performance report](PERFORMANCE.md#mime-calls), in µs, on an Apple silicon machine with PHP 8.5.6:
 
-RESULTS
+| Call | PHP | Extension |
+| --- | ---: | ---: |
+| Three headers and a short text | 13.8 | 8.4 |
+| The same with an accented subject of 40 characters | 33.6 | 14.0 |
+| One header with 20 references | 11.0 | 0.9 |
+| The parts of a form with 20 fields | 194 | 143 |
+| The parts of a form with a file whose name has accents | 22.7 | 17.5 |
