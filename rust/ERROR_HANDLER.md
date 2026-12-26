@@ -18,4 +18,15 @@ The [added tests](tests/ErrorResponseTest.php) run on both backends. A local ran
 
 Medians from the [performance report](PERFORMANCE.md#error-calls), in µs, on an Apple silicon machine with PHP 8.5.6:
 
-RESULTS
+| Call | PHP | Extension |
+| --- | ---: | ---: |
+| `setTrace()` with 5 frames | 1.42 | 1.06 |
+| `setTrace()` with 50 frames | 11.94 | 7.61 |
+| `logKernelException()` | 1.95 | 0.72 |
+
+In the small JSON API of [the serializer page](SERIALIZER.md):
+
+| Whole request (median of 3 runs, µs) | Extension before | Extension now |
+| --- | ---: | ---: |
+| Missing page (404) | 80.0 | 77.0 |
+| Invalid data (422) | 122.8 | 118.5 |
