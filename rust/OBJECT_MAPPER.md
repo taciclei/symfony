@@ -9,7 +9,7 @@ An API that maps its entities to output objects calls `ObjectMapper::map()` for 
 
 ObjectMapper still computes and caches its metadata, creates the objects and calls their constructors.
 
-When a first mapping has shown that a source class and a target class need nothing else, the next ones take a single call, which creates the object and copies all its properties. This applies when `map()` receives the target class, and this class has no constructor or destructor. A pair goes back to the normal path once a value needs PHP.
+When a first mapping has shown that a source class and a target class need nothing else, the next ones take a single call, which creates the object and copies all its properties. This applies when `map()` receives the target class, and this class has no constructor or destructor. Dates are copied too, once the metadata factory has answered that this property has no mapping for them. A pair goes back to the normal path when a value needs PHP, and stays there after four times.
 
 ## What PHP keeps
 

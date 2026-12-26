@@ -341,6 +341,17 @@ if ('serializer' === $group) {
         private bool $active = true;
         private ?string $code = 'A-12';
         private array $tags = ['new', 'sale'];
+        private DateTimeImmutable $createdAt;
+
+        public function __construct()
+        {
+            $this->createdAt = new DateTimeImmutable('2026-01-01');
+        }
+
+        public function getCreatedAt(): DateTimeImmutable
+        {
+            return $this->createdAt;
+        }
 
         public function getId(): int
         {
@@ -393,6 +404,7 @@ if ('serializer' === $group) {
         public bool $active;
         public ?string $code;
         public array $tags;
+        public DateTimeImmutable $createdAt;
     }
 
     final class ApiArticleRecord
@@ -406,6 +418,7 @@ if ('serializer' === $group) {
             public readonly bool $active = true,
             public readonly ?string $code = 'A-12',
             public readonly array $tags = ['new', 'sale'],
+            public readonly DateTimeImmutable $createdAt = new DateTimeImmutable('2026-01-01'),
         ) {
         }
     }

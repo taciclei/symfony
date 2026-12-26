@@ -3579,6 +3579,6 @@ function symfony_rust_object_mapper_set(object $target, #[SensitiveParameter] ar
 {
 }
 
-function symfony_rust_object_mapper_copy(#[SensitiveParameter] object $source, string $target, array $names, array $metadata, ?object $accessor): ?object
+function symfony_rust_object_mapper_copy(#[SensitiveParameter] object $source, string $target, array $names, array $metadata, ?object $accessor, array $dates): ?object
 {
 }

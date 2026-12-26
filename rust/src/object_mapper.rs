@@ -367,6 +367,15 @@ pub fn symfony_rust_object_mapper_arguments(
     arguments(source, parameters, metadata, accessor).unwrap_or_default()
 }
 
+/// Whether the value is a date of PHP, and not of a child class.
+fn is_date(value: &Zval) -> bool {
+    // SAFETY: Live objects keep their class, and classes their name.
+    value
+        .object()
+        .and_then(|object| unsafe { (*object.ce).name.as_ref() })
+        .is_some_and(|class| matches!(class.as_bytes(), b"DateTimeImmutable" | b"DateTime"))
+}
+
 /// Whether PHP would accept the value for a type without converting it.
 fn accepts(expected: &zend_type, value: &Zval) -> bool {
     // The upper bits of an argument are not types.
@@ -385,6 +394,8 @@ fn accepts(expected: &zend_type, value: &Zval) -> bool {
             let expected = expected.ptr.cast::<ZendStr>().as_ref();
             let class = (*object.ce).name.as_ref();
             expected.map(ZendStr::as_bytes) == class.map(ZendStr::as_bytes)
+                || expected.is_some_and(|name| name.as_bytes() == b"DateTimeInterface")
+                    && is_date(value)
         })
 }
 
@@ -512,10 +523,12 @@ fn copy_object(
     names: &Zval,
     metadata: &Zval,
     accessor: &Zval,
+    dates: &Zval,
 ) -> Option<Zval> {
     let source = Source::new(source, accessor)?;
     let names = packed(names.dereference().array()?)?;
     let all = metadata.dereference().array()?;
+    let dates = dates.dereference().array()?;
     // No PHP code runs while these values are borrowed.
     let mut values: Vec<(&ZendStr, &Zval)> = Vec::with_capacity(names.len());
     let mut renamed: Vec<(&ZendStr, &Zval)> = Vec::new();
@@ -524,7 +537,9 @@ fn copy_object(
         let mappings = metadata.get(MAPPINGS).array()?;
         if mappings.is_empty() {
             let value = source.implicit(name, &metadata)?;
-            if value.is_object() || !metadata.get(TARGET_WRITABLE).is_true() {
+            if value.is_object() && (!is_date(value) || lookup_string(dates, name).is_none())
+                || !metadata.get(TARGET_WRITABLE).is_true()
+            {
                 return None;
             }
             values.push((name.dereference().zend_str()?, value));
@@ -559,7 +574,8 @@ fn copy_object(
 }
 
 /// Create an object without a constructor and copy all its properties, or
-/// return null before any effect when PHP must handle one of them.
+/// return null before any effect when PHP must handle one of them. The last
+/// argument has the names of the properties whose dates have no mapping.
 #[php_function]
 pub fn symfony_rust_object_mapper_copy(
     source: &Zval,
@@ -567,8 +583,9 @@ pub fn symfony_rust_object_mapper_copy(
     names: &Zval,
     metadata: &Zval,
     accessor: &Zval,
+    dates: &Zval,
 ) -> Zval {
-    copy_object(source, target, names, metadata, accessor).unwrap_or_else(Zval::null)
+    copy_object(source, target, names, metadata, accessor, dates).unwrap_or_else(Zval::null)
 }
 
 fn insert(table: &mut ZBox<ZendHashTable>, name: &Zval, value: Zval) -> Option<()> {
