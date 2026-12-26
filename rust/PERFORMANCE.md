@@ -18,6 +18,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [Yaml](#yaml-calls) | 3/4 | 1 | +47.23% | -1.88% | +96.45% |
 | [JsonPath](#json-path-calls) | 7/8 | 1 | +67.62% | -1.04% | +86.78% |
 | [JsonStreamer](#json-streamer-calls) | 5/5 | 0 | +53.99% | +24.77% | +55.83% |
+| [Mime](#mime-calls) | 5/5 | 0 | +39.03% | +23.03% | +91.40% |
 
 ## Application workloads
 
@@ -96,6 +97,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [yaml-calls](#yaml-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +47.23% |
 | [json-path-calls](#json-path-calls) | 2026-12-26 | [`c5ca051027`](https://github.com/taciclei/symfony/commit/c5ca051027d633e21f9a897b4e668b45d86361b6) | 7/8 | +67.62% |
 | [json-streamer-calls](#json-streamer-calls) | 2026-12-26 | [`b2384864a9`](https://github.com/taciclei/symfony/commit/b2384864a97981c8a23112dece993200f50a975f) | 5/5 | +53.99% |
+| [mime-calls](#mime-calls) | 2026-12-26 | [`6b32f4167b`](https://github.com/taciclei/symfony/commit/6b32f4167b7077aa0900fdc5917845ffe814011d) | 5/5 | +39.03% |
 | [json-controller](#json-controller) | 2026-12-26 | [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) | 4/4 | +40.89% |
 | [bundle](#bundle) | 2026-12-26 | [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) | 2/6 | -1.18% |
 
@@ -3299,6 +3301,23 @@ JsonStreamer · 2026-12-26 · [`b2384864a9`](https://github.com/taciclei/symfony
 | indentedList1000 | 11,524,024.160 | 11,568,695.000 | 5,302,273.340 | +53.99% | 11/11 |
 | iterable1000 | 10,993,202.500 | 11,198,309.180 | 4,978,238.340 | +54.72% | 11/11 |
 | listOf1000 | 11,180,510.000 | 11,166,520.840 | 4,938,071.660 | +55.83% | 11/11 |
+
+</details>
+
+### mime-calls
+
+Mime · 2026-12-26 · [`6b32f4167b`](https://github.com/taciclei/symfony/commit/6b32f4167b7077aa0900fdc5917845ffe814011d) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/mime-calls.json)
+
+<details>
+<summary>All 5 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| formFile | 22,742.729 | 22,886.925 | 17,504.596 | +23.03% | 11/11 |
+| form20 | 193,655.250 | 195,491.500 | 143,143.625 | +26.08% | 11/11 |
+| headers | 13,820.596 | 13,892.425 | 8,426.904 | +39.03% | 11/11 |
+| headersAccents | 33,585.475 | 33,574.304 | 13,950.629 | +58.46% | 11/11 |
+| longHeader | 10,978.046 | 10,973.117 | 944.604 | +91.40% | 11/11 |
 
 </details>
 

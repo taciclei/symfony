@@ -86,6 +86,24 @@ final class ParameterizedHeader extends UnstructuredHeader
         return $body;
     }
 
+    public function toString(): string
+    {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_mime_header')) {
+            $parameters = [];
+            foreach ($this->parameters as $name => $value) {
+                if (null !== $value) {
+                    $parameters[] = $this->createParameter($name, $value);
+                }
+            }
+
+            if (null !== $header = symfony_rust_mime_header($this->getName(), parent::getBodyAsString(), $parameters, $this->getMaxLineLength())) {
+                return $header;
+            }
+        }
+
+        return parent::toString();
+    }
+
     /**
      * Generate a list of all tokens in the final header.
      *

@@ -16,6 +16,7 @@ mod http_kernel;
 mod http_status;
 mod json_path;
 mod json_streamer;
+mod mime;
 mod property_access;
 mod registry;
 mod relative_path;
@@ -187,5 +188,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
     let module = validator::register(module);
     let module = json_path::register(module);
     let module = json_streamer::register(module);
+    let module = mime::register(module);
     http_foundation::register(module)
 }

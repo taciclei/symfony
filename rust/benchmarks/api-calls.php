@@ -15,6 +15,11 @@ use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Stamp\BusNameStamp;
 use Symfony\Component\Messenger\Stamp\DelayStamp;
 use Symfony\Component\Messenger\Transport\Serialization\Serializer as MessengerSerializer;
+use Symfony\Component\Mime\Header\Headers;
+use Symfony\Component\Mime\Header\UnstructuredHeader;
+use Symfony\Component\Mime\Part\DataPart;
+use Symfony\Component\Mime\Part\Multipart\FormDataPart;
+use Symfony\Component\Mime\Part\TextPart;
 use Symfony\Component\PropertyAccess\PropertyAccess;
 use Symfony\Component\PropertyAccess\PropertyPath;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
@@ -270,9 +275,28 @@ if ('serializer' === $group) {
         'indentedList1000' => [200, $read($stream(1000, \JSON_PRETTY_PRINT), $list)],
         'iterable1000' => [200, $read($stream(1000), $iterable)],
     ];
+} elseif ('mime' === $group) {
+    $date = new DateTimeImmutable('@1767225600');
+    // Addresses need a package that this runtime does not have.
+    $headers = static function (string $subject) use ($date): string {
+        $headers = (new Headers())->addTextHeader('Subject', $subject)->addTextHeader('MIME-Version', '1.0')->addDateHeader('Date', $date);
+
+        return $headers->toString().(new TextPart('Your order is ready.'))->toString();
+    };
+    $references = new UnstructuredHeader('X-References', implode(' ', array_map(static fn (int $i) => 'order-'.$i.'@example.com', range(1, 20))));
+    // The boundary of a form is random, so that only the parts are compared.
+    $parts = static fn (FormDataPart $form) => implode("\n", array_map(static fn (TextPart $part) => $part->toString(), $form->getParts()));
+    $fields = array_combine(array_map(static fn (int $i) => 'field'.$i, range(1, 20)), array_fill(0, 20, 'value'));
+    $cases = [
+        'headers' => [1, static fn () => $headers('Order 12')],
+        'headersAccents' => [1, static fn () => $headers('Votre commande a été expédiée à Montréal')],
+        'longHeader' => [1, static fn () => $references->toString()],
+        'form20' => [10, static fn () => $parts(new FormDataPart($fields))],
+        'formFile' => [1, static fn () => $parts(new FormDataPart(['name' => 'Ada', 'file' => new DataPart('content', 'résumé.txt', 'text/plain')]))],
+    ];
 }
 
-$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class, 'json-streamer' => JsonStreamReader::class][$group];
+$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class, 'json-streamer' => JsonStreamReader::class, 'mime' => Headers::class][$group];
 if (!str_starts_with((new ReflectionClass($probe))->getFileName(), $directory.'/')) {
     throw new RuntimeException('Unexpected source of '.$probe.'.');
 }

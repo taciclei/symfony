@@ -3528,3 +3528,22 @@ function symfony_rust_json_duplicate_keys(#[SensitiveParameter] string $contents
 function symfony_rust_json_split(#[SensitiveParameter] string $chunk, int $position, int $offset, int $limit): ?array
 {
 }
+
+/**
+ * @param list<string> $parameters
+ */
+function symfony_rust_mime_header(string $name, #[SensitiveParameter] string $body, #[SensitiveParameter] array $parameters, int $maxLineLength): ?string
+{
+}
+
+function symfony_rust_mime_plain(#[SensitiveParameter] string $text): bool
+{
+}
+
+function symfony_rust_mime_qp(#[SensitiveParameter] string $string, string $charset, int $firstLineOffset, int $maxLineLength, bool $isHeader): ?string
+{
+}
+
+function symfony_rust_mime_parameter(#[SensitiveParameter] string $string, string $charset, int $firstLineOffset, int $maxLineLength): ?string
+{
+}
