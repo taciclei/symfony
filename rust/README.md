@@ -708,7 +708,7 @@ A newer revision of the same PR cancels the previous run.
 
 ## Extension lifecycle and rollback
 
-The extension registers `SYMFONY_RUST_ABI_1` once during module startup. PHP checks for this marker before selecting native helpers in all six components. A pre-marker binary leaves these calls on the PHP implementation, including compiler pass discovery. A previously loaded binary may still provide its own internal traits. Install the matching build and restart PHP to replace them. Change the marker in Rust and the PHP guards together for an incompatible ABI change. Guard new optional entry points with `function_exists()` within the same ABI.
+The extension registers `SYMFONY_RUST_ABI_1` once during module startup. PHP checks for this marker before selecting native helpers in all six components. A pre-marker binary leaves these calls on the PHP implementation, including compiler pass discovery. A previously loaded binary may still provide its own internal traits. Install the matching build and restart PHP to replace them. Change the marker in Rust and the PHP guards together for an incompatible ABI change. Guard new optional entry points with `function_exists()` within the same ABI. The [compatibility check](tools/check-abi.py) compares the functions with [those recorded](abi.json) for the marker.
 
 The [runtime check](tools/check-runtime.py) accepts `--previous-extension` with a pre-marker binary built for the same PHP version. It tests container compilation with the compiler helper unavailable.
 

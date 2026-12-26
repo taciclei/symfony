@@ -26,7 +26,7 @@ CC=/usr/bin/cc cargo build --release --locked --manifest-path rust/server/Cargo.
 rust/server/target/release/symfony-server --listen unix:/run/app.sock --workers 8 worker.php
 ```
 
-Load the extension with `--php-arg -d --php-arg extension=/path/to/libsymfony_rust.so`. `--help` lists the other options. Environment variables must be set before the server starts.
+The [release archives](../PACKAGE.md#server) contain the same program. Load the extension with `--php-arg -d --php-arg extension=/path/to/symfony_rust.so`. `--help` lists the other options. Environment variables must be set before the server starts.
 
 Put a web server in front for TLS, HTTP/2, static files and slow clients. With Caddy:
 
@@ -48,11 +48,11 @@ example.org {
 
 The matcher keeps PHP sources and directories away from the file server.
 
-Requests from a Unix socket have the address `127.0.0.1`. Trust that proxy in Symfony with `framework.trusted_proxies: '127.0.0.1'` and the `x-forwarded-for`, `x-forwarded-host` and `x-forwarded-proto` headers. Do not expose the server itself to the Internet.
+Requests from a Unix socket have the address `127.0.0.1`. Trust that proxy in Symfony with `framework.trusted_proxies: '127.0.0.1'` and the `x-forwarded-for`, `x-forwarded-host` and `x-forwarded-proto` headers. Do not expose the server itself to the Internet. The web server must be able to write to the socket: run both in one group and start the server with `umask 0007`.
 
 ## Behavior
 
-- A worker that exits, throws outside the kernel or sends an invalid header produces a 502. A worker without a response after `--timeout` seconds produces a 504. Another process replaces it in both cases. If every worker stays busy for that long, the answer is a 503.
+- A worker that exits, throws outside the kernel or sends an invalid header produces a 502. A worker without a response after `--timeout` seconds, 30 by default, produces a 504. Another process replaces it in both cases. If every worker stays busy for that long, the answer is a 503.
 - `kernel.terminate` runs after the client has its response and before the worker takes another request.
 - Streamed responses are forwarded in blocks of 16 KiB, and server-sent events one by one. If the client leaves a stream, its worker is stopped and replaced. If a stream fails, the connection is cut so the client can tell.
 - SIGTERM and SIGINT stop new connections, then wait for responses and terminate listeners.

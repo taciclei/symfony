@@ -208,7 +208,7 @@ def render(records):
                 "Doctrine and Twig in PHP. It measures boot and ten requests separately in cold CLI, "
                 "warm CLI and persistent PHP-FPM. The FPM run measures the application inside the worker.", "",
                 "| Workload | Faster / measured | Slower | Median time saved | Worst | Best |",
-                "| --- | ---: | ---: | ---: | ---: |",
+                "| --- | ---: | ---: | ---: | ---: | ---: |",
             ])
         gains = [r.saved for r in rows]
         first = next(k for k, s in SUITES.items() if s.component == component)
