@@ -588,6 +588,73 @@ pub fn symfony_rust_object_mapper_copy(
     copy_object(source, target, names, metadata, accessor, dates).unwrap_or_else(Zval::null)
 }
 
+fn plain_arguments(
+    source: &Zval,
+    parameters: &Zval,
+    names: &Zval,
+    metadata: &Zval,
+    accessor: &Zval,
+    dates: &Zval,
+) -> Option<ZBox<ZendHashTable>> {
+    let source = Source::new(source, accessor)?;
+    let parameters = dense_buckets(parameters.dereference().array()?)?;
+    let names = packed(names.dereference().array()?)?;
+    let all = metadata.dereference().array()?;
+    let dates = dates.dereference().array()?;
+    // No PHP code runs while these values are borrowed. Renamed properties win.
+    let mut values: Vec<Option<(bool, &Zval)>> = vec![None; parameters.len()];
+    for (index, name) in names.iter().enumerate() {
+        let metadata = Metadata::new(all, name)?;
+        let mappings = metadata.get(MAPPINGS).array()?;
+        let (target, value, renamed) = if mappings.is_empty() {
+            let value = source.implicit(name, &metadata)?;
+            if value.is_object() && (!is_date(value) || lookup_string(dates, name).is_none()) {
+                return None;
+            }
+            (name, value, false)
+        } else {
+            let property = source.renamed(mappings)?;
+            (property.target, property.value, true)
+        };
+        let target = target.dereference().zend_str()?;
+        // SAFETY: The array owns its keys.
+        let matches = |parameter: &ext_php_rs::ffi::Bucket| unsafe {
+            parameter
+                .key
+                .as_ref()
+                .is_some_and(|key| std::ptr::eq(key, target) || key.as_bytes() == target.as_bytes())
+        };
+        // Both are usually in the same order. Leave other properties to PHP.
+        let position = if parameters.get(index).is_some_and(matches) {
+            index
+        } else {
+            parameters.iter().position(matches)?
+        };
+        if renamed || !matches!(values[position], Some((true, _))) {
+            values[position] = Some((renamed, value));
+        }
+    }
+    let mut arguments = ZendHashTable::with_capacity(u32::try_from(values.len()).ok()?);
+    for value in values {
+        arguments.push(copy(value?.1)).ok()?;
+    }
+    Some(arguments)
+}
+
+/// Read all the arguments of a constructor that receives all the properties, in
+/// its order, or return null when PHP must handle one of them.
+#[php_function]
+pub fn symfony_rust_object_mapper_construct(
+    source: &Zval,
+    parameters: &Zval,
+    names: &Zval,
+    metadata: &Zval,
+    accessor: &Zval,
+    dates: &Zval,
+) -> Option<ZBox<ZendHashTable>> {
+    plain_arguments(source, parameters, names, metadata, accessor, dates)
+}
+
 fn insert(table: &mut ZBox<ZendHashTable>, name: &Zval, value: Zval) -> Option<()> {
     let mut value = std::mem::ManuallyDrop::new(value);
     // SAFETY: The new table takes the value, and shares the name.
@@ -608,4 +675,5 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_object_mapper_write))
         .function(wrap_function!(symfony_rust_object_mapper_set))
         .function(wrap_function!(symfony_rust_object_mapper_copy))
+        .function(wrap_function!(symfony_rust_object_mapper_construct))
 }
