@@ -80,6 +80,44 @@ final class ObjectMapperCopyTest extends TestCase
         }
     }
 
+    public function testPairThatChanges()
+    {
+        $mapper = new ObjectMapper();
+        for ($i = 0; $i < 3; ++$i) {
+            self::assertSame('Ada', $mapper->map(new CopySource(), CopyTarget::class)->name);
+        }
+
+        // An uninitialized property needs PHP, and the next calls still work.
+        $partial = new CopySource();
+        unset($partial->name);
+        self::assertSame(['id' => 1, 'price' => 1.5, 'tags' => ['a']], get_object_vars($mapper->map($partial, CopyTarget::class)));
+        $first = $mapper->map(new CopySource(), CopyTarget::class);
+        $second = $mapper->map(new CopySource(), CopyTarget::class);
+        self::assertNotSame($first, $second);
+        self::assertEquals($first, $second);
+    }
+
+    public function testDatesAndNull()
+    {
+        $mapper = new ObjectMapper();
+        $dates = [null, new \DateTimeImmutable('2026-01-01'), new \DateTime('2026-01-02'), new class('2026-01-03') extends \DateTimeImmutable {}, null];
+        for ($i = 0; $i < 4; ++$i) {
+            foreach ($dates as $date) {
+                self::assertSame(['id' => 1, 'at' => $date, 'name' => 'Ada'], get_object_vars($mapper->map(new CopyNullableDate($date), CopyNullableDateTarget::class)));
+            }
+        }
+    }
+
+    public function testNativeObject()
+    {
+        $native = \function_exists('symfony_rust_object_mapper_copy');
+        $source = new CopySource();
+        self::assertNull($native ? symfony_rust_object_mapper_copy($source, CopyTarget::class, ['id'], [], null, []) : null);
+        self::assertNull($native ? symfony_rust_object_mapper_copy($source, \Countable::class, [], [], null, []) : null);
+        self::assertNull($native ? symfony_rust_object_mapper_copy($source, 'Missing', [], [], null, []) : null);
+        self::assertEquals(new CopyTarget(), $native ? symfony_rust_object_mapper_copy($source, CopyTarget::class, [], [], null, []) : new CopyTarget());
+    }
+
     public function testNativeCopy()
     {
         $source = new CopySource();
@@ -161,6 +199,24 @@ class CopyDate
         public int $d,
     ) {
     }
+}
+
+class CopyNullableDate
+{
+    public int $id = 1;
+    public string $name = 'Ada';
+
+    public function __construct(
+        public ?\DateTimeInterface $at,
+    ) {
+    }
+}
+
+class CopyNullableDateTarget
+{
+    public int $id;
+    public ?\DateTimeInterface $at;
+    public string $name;
 }
 
 class CopyDateTarget

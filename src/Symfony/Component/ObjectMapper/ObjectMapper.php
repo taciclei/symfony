@@ -78,6 +78,25 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
      */
     private array $propertyMetadata = [];
 
+    /**
+     * The property names of the pairs that Rust can copy in one call, or false once it could not.
+     *
+     * @var array<class-string, array<class-string, list<string>|false>>
+     */
+    private array $plainPairs = [];
+
+    /**
+     * The properties of these pairs whose dates have no mapping.
+     *
+     * @var array<class-string, array<class-string, array<string, true>>>
+     */
+    private array $plainDates = [];
+
+    /**
+     * @var array<class-string, array<class-string, int>>
+     */
+    private array $plainPairFailures = [];
+
     public function __construct(
         private readonly ObjectMapperMetadataFactoryInterface $metadataFactory = new PropertyTypeMappingMetadataFactory(new EnumMappingMetadataFactory(new ReflectionObjectMapperMetadataFactory())),
         private readonly ?PropertyAccessorInterface $propertyAccessor = null,
@@ -99,6 +118,25 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
         if (\is_object($target) && isset($this->pendingConstruction[$target])) {
             unset($this->pendingConstruction[$target]);
             $constructTarget = true;
+        }
+
+        if (\is_string($target) && $names = $this->plainPairs[$source::class][$target] ?? false) {
+            $mapped = symfony_rust_object_mapper_copy($source, $target, $names, $this->propertyMetadata[$source::class][$target], $this->propertyAccessor, $this->plainDates[$source::class][$target] ?? []);
+            if (null !== $mapped) {
+                if ($this->objectMap) {
+                    $this->objectMap[$source] = $mapped;
+                }
+
+                return $mapped;
+            }
+
+            // the normal path can add the pair again, for instance when a date replaces null
+            $failures = $this->plainPairFailures[$source::class][$target] = 1 + ($this->plainPairFailures[$source::class][$target] ?? 0);
+            if ($failures < 4) {
+                unset($this->plainPairs[$source::class][$target]);
+            } else {
+                $this->plainPairs[$source::class][$target] = false;
+            }
         }
 
         if ($this->objectMap) {
@@ -377,6 +415,10 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
         }
 
         if ($written === \count($mapToProperties)) {
+            if ($written && !$mappingToObject && !$classMetadata['hasConstructor'] && !isset($this->plainPairs[$source::class][$targetName]) && $targetName === $mappedTarget::class && $targetName === $target) {
+                $this->plainPairs[$source::class][$targetName] = $this->isPlainPair($source, $targetName, $classMetadata, $implicitValues) ? $names : false;
+            }
+
             return $mappedTarget;
         }
 
@@ -414,6 +456,33 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
         }
 
         return $mappedTarget;
+    }
+
+    /**
+     * Tells whether Rust can create and fill the next objects of these classes in one call, and remembers their dates.
+     *
+     * @param array{classMappings: Mapping[], classMappingsFromTarget: Mapping[], ...} $classMetadata
+     * @param array<string, mixed>                                                     $values
+     */
+    private function isPlainPair(object $source, string $target, array $classMetadata, array $values): bool
+    {
+        if (!\function_exists('symfony_rust_object_mapper_copy') || array_any([...$classMetadata['classMappings'], ...$classMetadata['classMappingsFromTarget']], static fn (Mapping $m): bool => null !== $m->if || null !== $m->transform)) {
+            return false;
+        }
+
+        foreach ($values as $name => $value) {
+            if (!\is_object($value)) {
+                continue;
+            }
+
+            if (!\in_array($value::class, ['DateTimeImmutable', 'DateTime'], true) || $this->metadataFactory->create($value, null, ['target' => $target, 'target_property' => $name])) {
+                return false;
+            }
+
+            $this->plainDates[$source::class][$target][$name] = true;
+        }
+
+        return true;
     }
 
     /**

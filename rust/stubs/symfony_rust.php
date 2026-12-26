@@ -3578,3 +3578,14 @@ function symfony_rust_object_mapper_write(object $target, #[SensitiveParameter] 
 function symfony_rust_object_mapper_set(object $target, #[SensitiveParameter] array $values, array $delegated, array $metadata, ?object $accessor): int
 {
 }
+
+/**
+ * @template T of object
+ *
+ * @param class-string<T> $target
+ *
+ * @return T|null
+ */
+function symfony_rust_object_mapper_copy(#[SensitiveParameter] object $source, string $target, array $names, array $metadata, ?object $accessor, array $dates): ?object
+{
+}
