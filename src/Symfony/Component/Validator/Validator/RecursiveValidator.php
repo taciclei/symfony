@@ -22,8 +22,10 @@ use Symfony\Component\Validator\Context\ExecutionContextInterface;
 use Symfony\Component\Validator\Mapping\Factory\MetadataFactoryInterface;
 use Symfony\Component\Validator\Mapping\MetadataInterface;
 use Symfony\Component\Validator\ObjectInitializerInterface;
+use Symfony\Component\Validator\Violation\ConstraintViolationBuilder;
 
 use function symfony_rust_validates as isCertainlyValid;
+use function symfony_rust_violations as findViolations;
 
 /**
  * Recursive implementation of {@link ValidatorInterface}.
@@ -83,19 +85,31 @@ class RecursiveValidator implements ValidatorInterface
 
     public function validate(mixed $value, Constraint|array|null $constraints = null, string|GroupSequence|array|null $groups = null): ConstraintViolationListInterface
     {
-        // Rust returns false, before any effect, unless the value is certainly valid.
-        if (null === $constraints && \defined('SYMFONY_RUST_ABI_1') && $valid = isCertainlyValid($this, $value, null, $groups)) {
-            if (true !== $valid) {
+        // Rust returns false, before any effect, if only PHP can validate the value.
+        // An older extension does not describe the violations.
+        $describe = null === $constraints && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_violations');
+        if (null === $constraints && \defined('SYMFONY_RUST_ABI_1') && $valid = $describe && empty($this->objectInitializers) ? findViolations($this, $value, null, $groups) : isCertainlyValid($this, $value, null, $groups)) {
+            if (\is_object($valid[0] ?? null)) {
                 // An initializer can change the objects, so check them again.
                 foreach ($valid as $object) {
                     foreach ($this->objectInitializers as $initializer) {
                         $initializer->initialize($object);
                     }
                 }
-                $valid = isCertainlyValid($this, $value, $valid, $groups);
+                $valid = $describe ? findViolations($this, $value, $valid, $groups) : isCertainlyValid($this, $value, $valid, $groups);
             }
             if ($valid) {
-                return new ConstraintViolationList();
+                $violations = new ConstraintViolationList();
+                [$failures, $translator, $domain] = true === $valid ? [[], null, null] : $valid;
+                foreach ($failures as [$constraint, $message, $parameters, $path, $invalidValue, $plural, $code]) {
+                    $builder = new ConstraintViolationBuilder($violations, $constraint, $message, $parameters, $value, $path, $invalidValue, $translator, $domain);
+                    if (null !== $plural) {
+                        $builder->setPlural($plural);
+                    }
+                    $builder->setCode($code)->addViolation();
+                }
+
+                return $violations;
             }
         }
 

@@ -2,7 +2,23 @@
 use std::cmp::Ordering;
 
 /// A longer address can reach the limits of PCRE.
-const EMAIL: usize = 1000;
+pub(super) const EMAIL: usize = 1000;
+/// The characters before the "@".
+const LOCAL: [bool; 256] = {
+    let mut accepted = [false; 256];
+    let mut byte = 0;
+    while byte < 128u8 {
+        accepted[byte as usize] = byte.is_ascii_alphanumeric();
+        byte += 1;
+    }
+    let others = b".!#$%&'*+/=?^_`{|}~-";
+    let mut index = 0;
+    while index < others.len() {
+        accepted[others[index] as usize] = true;
+        index += 1;
+    }
+    accepted
+};
 /// The integers up to this one are exact as floats.
 const EXACT: u64 = 1 << 53;
 
@@ -14,9 +30,7 @@ pub(super) fn email(value: &[u8], without_domain: bool) -> bool {
     let (local, domain) = (&value[..at], &value[at + 1..]);
     value.len() <= EMAIL
         && !local.is_empty()
-        && local
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || b".!#$%&'*+/=?^_`{|}~-".contains(byte))
+        && local.iter().all(|&byte| LOCAL[usize::from(byte)])
         && (without_domain || domain.contains(&b'.'))
         && domain.split(|&byte| byte == b'.').all(|label| {
             matches!(label.len(), 1..=63)
