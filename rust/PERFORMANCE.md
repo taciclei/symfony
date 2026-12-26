@@ -16,6 +16,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [Validator](#validator-calls) | 4/6 | 2 | +47.28% | -1.99% | +96.43% |
 | [PropertyAccess](#property-calls) | 3/4 | 1 | +31.75% | -0.09% | +81.17% |
 | [Yaml](#yaml-calls) | 3/4 | 1 | +47.23% | -1.88% | +96.45% |
+| [JsonPath](#json-path-calls) | 7/8 | 1 | +67.62% | -1.04% | +86.78% |
 
 ## Application workloads
 
@@ -92,6 +93,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [validator-calls](#validator-calls) | 2026-12-26 | [`8ab4a4108d`](https://github.com/taciclei/symfony/commit/8ab4a4108dbffed932565cb9509bcbd94bcf79e6) | 4/6 | +47.28% |
 | [property-calls](#property-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +31.75% |
 | [yaml-calls](#yaml-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +47.23% |
+| [json-path-calls](#json-path-calls) | 2026-12-26 | [`c5ca051027`](https://github.com/taciclei/symfony/commit/c5ca051027d633e21f9a897b4e668b45d86361b6) | 7/8 | +67.62% |
 | [json-controller](#json-controller) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 4/4 | +40.00% |
 | [bundle](#bundle) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 2/6 | -1.61% |
 
@@ -3250,6 +3252,26 @@ Yaml · 2026-12-25 · [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/
 | dumpServices20 | 182,082.584 | 181,985.668 | 181,472.418 | +0.34% | 10/11 |
 | parseInline | 14,364.004 | 14,366.425 | 844.254 | +94.12% | 11/11 |
 | parseServices20 | 566,792.584 | 568,378.334 | 20,115.584 | +96.45% | 11/11 |
+
+</details>
+
+### json-path-calls
+
+JsonPath · 2026-12-26 · [`c5ca051027`](https://github.com/taciclei/symfony/commit/c5ca051027d633e21f9a897b4e668b45d86361b6) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/json-path-calls.json)
+
+<details>
+<summary>All 8 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| filterMatch100 | 537,123.332 | 536,652.664 | 542,734.836 | -1.04% | 4/11 |
+| itemOf100 | 80,414.250 | 80,881.250 | 75,551.000 | +6.05% | 11/11 |
+| names100 | 105,772.418 | 107,469.584 | 78,702.168 | +25.59% | 11/11 |
+| descendant100 | 206,257.500 | 207,169.168 | 85,530.664 | +58.53% | 11/11 |
+| smallDescendant | 4,508.004 | 4,530.279 | 1,050.375 | +76.70% | 11/11 |
+| smallPath | 5,300.188 | 5,352.046 | 1,033.975 | +80.49% | 11/11 |
+| filter100 | 443,117.332 | 444,865.000 | 83,480.832 | +81.16% | 11/11 |
+| filterTwice100 | 651,733.836 | 652,643.168 | 86,131.332 | +86.78% | 11/11 |
 
 </details>
 

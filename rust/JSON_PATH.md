@@ -26,7 +26,7 @@ Rust recognizes most of these queries before it decodes the text. An invalid doc
 
 The [added tests](tests/JsonPathQueryTest.php) run on both backends. The 1,968 tests of the component, with the RFC 9535 compliance suite, give the same results with and without the extension.
 
-A local comparison of 1,360,000 random queries on random documents with the original component found no difference in results or errors. Rust answered 741,000 of them. Two generators wrote these queries: one mixes valid and invalid syntax, and the other stays close to what Rust accepts.
+A local comparison of 1,560,000 random queries on random documents with the original component found no difference in results or errors. Rust answered 844,000 of them. Two generators wrote these queries: one mixes valid and invalid syntax, and the other stays close to what Rust accepts.
 
 ## Measurements
 
@@ -34,12 +34,12 @@ Median times in µs, on an Apple silicon machine with PHP 8.5.6, from the [perfo
 
 | Query | PHP | Extension |
 | --- | ---: | ---: |
-| `$.data.user.email` in a small document | 5.4 | 1.0 |
-| `$.items[42].name` in the catalog | 81 | 75 |
-| `$.items[*].name` | 107 | 79 |
-| `$..paris` | 210 | 86 |
-| `$.items[?@.price > 100].id` | 448 | 84 |
-| `$.items[?@.price > 100 && @.stock.paris < 90].name` | 655 | 87 |
-| `$.items[?match(@.name, "Product 1.*")].id`, which stays in PHP | 549 | 561 |
+| `$.data.user.email` in a small document | 5.3 | 1.0 |
+| `$.items[42].name` in the catalog | 80 | 76 |
+| `$.items[*].name` | 106 | 79 |
+| `$..paris` | 206 | 86 |
+| `$.items[?@.price > 100].id` | 443 | 83 |
+| `$.items[?@.price > 100 && @.stock.paris < 90].name` | 652 | 86 |
+| `$.items[?match(@.name, "Product 1.*")].id`, which stays in PHP | 537 | 543 |
 
 Decoding the catalog takes most of the remaining time.
