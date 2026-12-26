@@ -121,7 +121,8 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
         }
 
         if (\is_string($target) && $names = $this->plainPairs[$source::class][$target] ?? false) {
-            if (null !== $mapped = symfony_rust_object_mapper_copy($source, $target, $names, $this->propertyMetadata[$source::class][$target], $this->propertyAccessor, $this->plainDates[$source::class][$target] ?? [])) {
+            $mapped = symfony_rust_object_mapper_copy($source, $target, $names, $this->propertyMetadata[$source::class][$target], $this->propertyAccessor, $this->plainDates[$source::class][$target] ?? []);
+            if (null !== $mapped) {
                 if ($this->objectMap) {
                     $this->objectMap[$source] = $mapped;
                 }
@@ -131,7 +132,11 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
 
             // the normal path can add the pair again, for instance when a date replaces null
             $failures = $this->plainPairFailures[$source::class][$target] = 1 + ($this->plainPairFailures[$source::class][$target] ?? 0);
-            $this->plainPairs[$source::class][$target] = $failures < 4 ? null : false;
+            if ($failures < 4) {
+                unset($this->plainPairs[$source::class][$target]);
+            } else {
+                $this->plainPairs[$source::class][$target] = false;
+            }
         }
 
         if ($this->objectMap) {
@@ -410,8 +415,8 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
         }
 
         if ($written === \count($mapToProperties)) {
-            if ($written && !$mappingToObject && !$classMetadata['hasConstructor'] && !isset($this->plainPairs[$source::class][$target]) && $target === $mappedTarget::class) {
-                $this->plainPairs[$source::class][$target] = $this->isPlainPair($source, $target, $classMetadata, $implicitValues) ? $names : false;
+            if ($written && !$mappingToObject && !$classMetadata['hasConstructor'] && !isset($this->plainPairs[$source::class][$targetName]) && $targetName === $mappedTarget::class && $targetName === $target) {
+                $this->plainPairs[$source::class][$targetName] = $this->isPlainPair($source, $targetName, $classMetadata, $implicitValues) ? $names : false;
             }
 
             return $mappedTarget;
