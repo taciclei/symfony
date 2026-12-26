@@ -13,7 +13,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [Config](#config-resources) | 80/81 | 1 | +51.41% | -0.69% | +94.59% |
 | [DependencyInjection](#compile-finalization) | 495/497 | 2 | +39.50% | -0.75% | +91.62% |
 | [Serializer](#serializer-calls) | 8/9 | 1 | +78.87% | -0.00% | +86.63% |
-| [Validator](#validator-calls) | 7/8 | 1 | +90.11% | -0.94% | +96.76% |
+| [Validator](#validator-calls) | 7/8 | 1 | +89.98% | -0.57% | +96.75% |
 | [PropertyAccess](#property-calls) | 3/4 | 1 | +31.75% | -0.09% | +81.17% |
 | [Yaml](#yaml-calls) | 3/4 | 1 | +47.23% | -1.88% | +96.45% |
 | [JsonPath](#json-path-calls) | 7/8 | 1 | +67.62% | -1.04% | +86.78% |
@@ -90,7 +90,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [foundation-calls](#foundation-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 15/21 | +11.49% |
 | [container-calls](#container-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 1/1 | +22.28% |
 | [serializer-calls](#serializer-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 8/9 | +78.87% |
-| [validator-calls](#validator-calls) | 2026-12-26 | [`10bdef79d3`](https://github.com/taciclei/symfony/commit/10bdef79d36b7857db927c21cf77cc316ad966b1) | 7/8 | +90.11% |
+| [validator-calls](#validator-calls) | 2026-12-26 | [`83a9615da5`](https://github.com/taciclei/symfony/commit/83a9615da5acb78c7292d12247c99a5e944bcc82) | 7/8 | +89.98% |
 | [property-calls](#property-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +31.75% |
 | [yaml-calls](#yaml-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +47.23% |
 | [json-path-calls](#json-path-calls) | 2026-12-26 | [`c5ca051027`](https://github.com/taciclei/symfony/commit/c5ca051027d633e21f9a897b4e668b45d86361b6) | 7/8 | +67.62% |
@@ -3207,21 +3207,21 @@ Serializer · 2026-12-25 · [`3bf02c2b73`](https://github.com/taciclei/symfony/c
 
 ### validator-calls
 
-Validator · 2026-12-26 · [`10bdef79d3`](https://github.com/taciclei/symfony/commit/10bdef79d36b7857db927c21cf77cc316ad966b1) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/validator-calls.json)
+Validator · 2026-12-26 · [`83a9615da5`](https://github.com/taciclei/symfony/commit/83a9615da5acb78c7292d12247c99a5e944bcc82) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/validator-calls.json)
 
 <details>
 <summary>All 8 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| validValue | 2,810.467 | 2,811.808 | 2,836.963 | -0.94% | 5/11 |
-| validListConstraint20 | 187,422.625 | 186,241.791 | 186,094.375 | +0.71% | 10/11 |
-| invalidObject | 13,837.400 | 13,849.688 | 3,690.217 | +73.33% | 11/11 |
-| invalidField | 11,400.121 | 11,501.737 | 1,597.217 | +85.99% | 11/11 |
-| validObject | 10,387.221 | 10,347.087 | 599.692 | +94.23% | 11/11 |
-| validGroups | 11,565.900 | 11,494.658 | 612.888 | +94.70% | 11/11 |
-| invalidList20 | 198,289.708 | 197,273.750 | 9,733.541 | +95.09% | 11/11 |
-| validList20 | 186,823.500 | 184,859.167 | 6,060.125 | +96.76% | 11/11 |
+| validValue | 2,809.379 | 2,827.808 | 2,825.458 | -0.57% | 1/11 |
+| validListConstraint20 | 186,996.667 | 186,252.375 | 185,778.042 | +0.65% | 10/11 |
+| invalidObject | 13,799.413 | 13,892.217 | 3,710.550 | +73.11% | 11/11 |
+| invalidField | 11,426.992 | 11,559.208 | 1,613.650 | +85.88% | 11/11 |
+| validObject | 10,408.050 | 10,450.804 | 616.354 | +94.08% | 11/11 |
+| validGroups | 11,525.492 | 11,550.871 | 615.042 | +94.66% | 11/11 |
+| invalidList20 | 198,114.125 | 197,787.042 | 9,715.333 | +95.10% | 11/11 |
+| validList20 | 186,005.042 | 185,534.000 | 6,051.000 | +96.75% | 11/11 |
 
 </details>
 
