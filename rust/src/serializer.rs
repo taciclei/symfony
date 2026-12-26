@@ -12,6 +12,7 @@ use std::ffi::{CStr, c_char};
 use crate::registry::{copy, insert, pending_exception};
 use crate::values::{Layout, declared_field, lookup_string, packed, slot, visit};
 
+mod csv;
 mod denormalize;
 
 const OBJECT: &str = r"Symfony\Component\Serializer\Normalizer\ObjectNormalizer";
@@ -810,5 +811,6 @@ pub fn symfony_rust_normalize_object(
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    denormalize::register(module.function(wrap_function!(symfony_rust_normalize_object)))
+    let module = module.function(wrap_function!(symfony_rust_normalize_object));
+    csv::register(denormalize::register(module))
 }

@@ -73,6 +73,17 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
 
     public function encode(mixed $data, string $format, array $context = []): string
     {
+        // Rust returns null, before any effect, if only PHP can write the data.
+        if (\is_array($data) && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_csv_encode')) {
+            [$delimiter, $enclosure, $keySeparator, $headers, $escapeFormulas, $outputBom] = $this->getCsvOptions($context);
+            $endOfLine = $context[self::END_OF_LINE] ?? $this->defaultContext[self::END_OF_LINE];
+            $headerRow = !($context[self::NO_HEADERS_KEY] ?? $this->defaultContext[self::NO_HEADERS_KEY]);
+
+            if (null !== $value = symfony_rust_csv_encode($data, $delimiter, $enclosure, $keySeparator, $headers, $escapeFormulas, $outputBom, $endOfLine, $headerRow)) {
+                return $value;
+            }
+        }
+
         $handle = fopen('php://temp,', 'w+');
 
         if (!is_iterable($data)) {
@@ -162,6 +173,14 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
 
     public function decode(string $data, string $format, array $context = []): mixed
     {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_csv_decode')) {
+            [$delimiter, $enclosure, $keySeparator, $headers, , , $asCollection] = $this->getCsvOptions($context);
+
+            if (null !== $result = symfony_rust_csv_decode($data, $delimiter, $enclosure, $keySeparator, ($context[self::NO_HEADERS_KEY] ?? $this->defaultContext[self::NO_HEADERS_KEY]) ? $headers : null)) {
+                return $asCollection || !$result || isset($result[1]) ? $result : $result[0];
+            }
+        }
+
         $handle = fopen('php://temp', 'r+');
         fwrite($handle, $data);
         rewind($handle);

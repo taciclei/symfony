@@ -12,7 +12,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [HttpKernel](#kernel-events) | 119/121 | 2 | +27.49% | -4.24% | +75.39% |
 | [Config](#config-resources) | 80/81 | 1 | +51.41% | -0.69% | +94.59% |
 | [DependencyInjection](#compile-finalization) | 495/497 | 2 | +39.50% | -0.75% | +91.62% |
-| [Serializer](#serializer-calls) | 8/9 | 1 | +78.87% | -0.00% | +86.63% |
+| [Serializer](#serializer-calls) | 10/11 | 1 | +76.93% | -0.08% | +87.33% |
 | [Validator](#validator-calls) | 7/8 | 1 | +89.98% | -0.57% | +96.75% |
 | [PropertyAccess](#property-calls) | 3/4 | 1 | +31.75% | -0.09% | +81.17% |
 | [Yaml](#yaml-calls) | 3/4 | 1 | +47.23% | -1.88% | +96.45% |
@@ -89,7 +89,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [dispatcher-calls](#dispatcher-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/6 | +1.91% |
 | [foundation-calls](#foundation-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 15/21 | +11.49% |
 | [container-calls](#container-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 1/1 | +22.28% |
-| [serializer-calls](#serializer-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 8/9 | +78.87% |
+| [serializer-calls](#serializer-calls) | 2026-12-26 | [`49f11ced22`](https://github.com/taciclei/symfony/commit/49f11ced222065a3dcd81274ad9f14ea0fff756f) | 10/11 | +76.93% |
 | [validator-calls](#validator-calls) | 2026-12-26 | [`83a9615da5`](https://github.com/taciclei/symfony/commit/83a9615da5acb78c7292d12247c99a5e944bcc82) | 7/8 | +89.98% |
 | [property-calls](#property-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +31.75% |
 | [yaml-calls](#yaml-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +47.23% |
@@ -3186,22 +3186,24 @@ DependencyInjection · 2026-12-25 · [`3bf02c2b73`](https://github.com/taciclei/
 
 ### serializer-calls
 
-Serializer · 2026-12-25 · [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/serializer-calls.json)
+Serializer · 2026-12-26 · [`49f11ced22`](https://github.com/taciclei/symfony/commit/49f11ced222065a3dcd81274ad9f14ea0fff756f) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/serializer-calls.json)
 
 <details>
-<summary>All 9 cases, slowest relative results first</summary>
+<summary>All 11 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| serializeArrays20 | 15,094.417 | 15,108.542 | 15,094.584 | -0.00% | 5/11 |
-| messageStampsEncode | 11,897.704 | 11,957.042 | 5,311.271 | +55.36% | 11/11 |
-| messageEncode | 4,704.167 | 4,714.558 | 1,696.496 | +63.94% | 11/11 |
-| messageStampsDecode | 33,028.113 | 33,033.154 | 8,956.817 | +72.88% | 11/11 |
-| messageDecode | 12,561.996 | 12,428.812 | 2,654.167 | +78.87% | 11/11 |
-| serializeObject | 11,106.950 | 11,135.175 | 2,084.683 | +81.23% | 11/11 |
-| deserializeObject | 22,429.196 | 22,363.592 | 4,016.450 | +82.09% | 11/11 |
-| serializeList20 | 210,830.125 | 210,949.750 | 30,799.583 | +85.39% | 11/11 |
-| deserializeList20 | 230,580.791 | 229,887.708 | 30,820.000 | +86.63% | 11/11 |
+| serializeArrays20 | 15,129.750 | 15,102.750 | 15,141.583 | -0.08% | 7/11 |
+| messageStampsEncode | 11,914.008 | 11,863.883 | 5,144.454 | +56.82% | 11/11 |
+| messageEncode | 4,697.058 | 4,718.525 | 1,658.312 | +64.69% | 11/11 |
+| messageStampsDecode | 33,540.029 | 33,665.929 | 8,863.942 | +73.57% | 11/11 |
+| csvEncode100 | 87,152.875 | 86,814.750 | 21,530.666 | +75.30% | 11/11 |
+| csvDecode100 | 97,605.125 | 96,695.166 | 22,513.417 | +76.93% | 11/11 |
+| messageDecode | 12,799.550 | 12,620.471 | 2,582.800 | +79.82% | 11/11 |
+| serializeObject | 11,200.921 | 11,285.812 | 1,982.942 | +82.30% | 11/11 |
+| deserializeObject | 22,826.333 | 22,765.483 | 3,859.308 | +83.09% | 11/11 |
+| serializeList20 | 213,105.084 | 213,049.708 | 29,727.458 | +86.05% | 11/11 |
+| deserializeList20 | 233,786.958 | 233,399.375 | 29,612.250 | +87.33% | 11/11 |
 
 </details>
 

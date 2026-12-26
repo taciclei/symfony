@@ -3496,3 +3496,11 @@ function symfony_rust_denormalize_object(object $normalizer, mixed $data, string
 function symfony_rust_json_path(string $query, #[SensitiveParameter] string $json, bool $functions): ?array
 {
 }
+
+function symfony_rust_csv_decode(#[SensitiveParameter] string $data, mixed $delimiter, mixed $enclosure, mixed $separator, ?array $names): ?array
+{
+}
+
+function symfony_rust_csv_encode(#[SensitiveParameter] array $data, mixed $delimiter, mixed $enclosure, mixed $separator, array $headers, mixed $formulas, mixed $bom, mixed $endOfLine, bool $headerRow): ?string
+{
+}
