@@ -3488,3 +3488,7 @@ function symfony_rust_normalize_object(object $normalizer, mixed $data, ?string 
 function symfony_rust_denormalize_object(object $normalizer, mixed $data, string $class, ?string $format, array $context): ?object
 {
 }
+
+function symfony_rust_json_path(string $query, #[SensitiveParameter] string $json, bool $functions): ?array
+{
+}

@@ -9,6 +9,7 @@
  * file that was distributed with this source code.
  */
 
+use Symfony\Component\JsonPath\JsonCrawler;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Stamp\BusNameStamp;
 use Symfony\Component\Messenger\Stamp\DelayStamp;
@@ -147,9 +148,27 @@ if ('serializer' === $group) {
         'readIndex' => [1, static fn () => $accessor->getValue($nested, '[items][1][name]')],
         'parsePath' => [1, static fn () => new PropertyPath('items[1].price.amount')],
     ];
+} elseif ('json-path' === $group) {
+    $user = '{"data":{"user":{"email":"ada@example.com","roles":["admin","editor"]}}}';
+    $items = [];
+    for ($i = 0; $i < 100; ++$i) {
+        $items[] = ['id' => $i, 'name' => 'Product '.$i, 'price' => $i * 1.5, 'tags' => ['new', 'tag'.$i], 'stock' => ['paris' => $i, 'lyon' => 100 - $i]];
+    }
+    $catalog = json_encode(['items' => $items]);
+    $find = static fn (string $json, string $query) => static fn () => (new JsonCrawler($json))->find($query);
+    $cases = [
+        'smallPath' => [1, $find($user, '$.data.user.email')],
+        'smallDescendant' => [1, $find($user, '$..email')],
+        'itemOf100' => [20, $find($catalog, '$.items[42].name')],
+        'names100' => [20, $find($catalog, '$.items[*].name')],
+        'filter100' => [40, $find($catalog, '$.items[?@.price > 100].id')],
+        'filterTwice100' => [40, $find($catalog, '$.items[?@.price > 100 && @.stock.paris < 90].name')],
+        'descendant100' => [40, $find($catalog, '$..paris')],
+        'filterMatch100' => [40, $find($catalog, '$.items[?match(@.name, "Product 1.*")].id')],
+    ];
 }
 
-$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class][$group];
+$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class][$group];
 if (!str_starts_with((new ReflectionClass($probe))->getFileName(), $directory.'/')) {
     throw new RuntimeException('Unexpected source of '.$probe.'.');
 }

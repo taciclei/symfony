@@ -13,8 +13,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = Path("src/Symfony/Component")
-GROUPS = ("serializer", "validator", "yaml", "property")
-COMPONENTS = ("Messenger", "PropertyAccess", "PropertyInfo", "Serializer", "TypeInfo", "Validator", "Yaml")
+GROUPS = ("serializer", "validator", "yaml", "property", "json-path")
+COMPONENTS = ("JsonPath", "Messenger", "PropertyAccess", "PropertyInfo", "Serializer", "TypeInfo", "Validator", "Yaml")
 
 
 def measure(args, directory, mode):
