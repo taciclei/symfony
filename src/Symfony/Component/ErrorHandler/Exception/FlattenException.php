@@ -304,7 +304,7 @@ class FlattenException
     public function setTrace(array $trace, ?string $file, ?int $line): static
     {
         $this->trace = [];
-        $this->trace[] = [
+        $this->trace[] = $model = [
             'namespace' => '',
             'short_class' => '',
             'class' => '',
@@ -314,6 +314,13 @@ class FlattenException
             'line' => $line,
             'args' => [],
         ];
+
+        if ($trace && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_error_trace') && null !== $flattened = symfony_rust_error_trace($trace, $model)) {
+            $this->trace = $flattened;
+
+            return $this;
+        }
+
         foreach ($trace as $entry) {
             $class = '';
             $namespace = '';

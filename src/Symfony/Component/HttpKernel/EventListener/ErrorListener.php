@@ -231,6 +231,10 @@ class ErrorListener implements EventSubscriberInterface
      */
     private function getInheritedAttribute(string $class, string $attribute): ?object
     {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_error_plain_class') && symfony_rust_error_plain_class($class)) {
+            return null;
+        }
+
         $class = new \ReflectionClass($class);
         $interfaces = [];
         $attributeReflector = null;

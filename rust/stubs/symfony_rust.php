@@ -3547,3 +3547,14 @@ function symfony_rust_mime_qp(#[SensitiveParameter] string $string, string $char
 function symfony_rust_mime_parameter(#[SensitiveParameter] string $string, string $charset, int $firstLineOffset, int $maxLineLength): ?string
 {
 }
+
+/**
+ * @param class-string $class
+ */
+function symfony_rust_error_plain_class(string $class): bool
+{
+}
+
+function symfony_rust_error_trace(#[SensitiveParameter] array $trace, array $model): ?array
+{
+}
