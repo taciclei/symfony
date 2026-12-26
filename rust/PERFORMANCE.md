@@ -17,6 +17,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [PropertyAccess](#property-calls) | 3/4 | 1 | +31.75% | -0.09% | +81.17% |
 | [Yaml](#yaml-calls) | 3/4 | 1 | +47.23% | -1.88% | +96.45% |
 | [JsonPath](#json-path-calls) | 7/8 | 1 | +67.62% | -1.04% | +86.78% |
+| [JsonStreamer](#json-streamer-calls) | 5/5 | 0 | +53.99% | +24.77% | +55.83% |
 
 ## Application workloads
 
@@ -94,6 +95,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [property-calls](#property-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +31.75% |
 | [yaml-calls](#yaml-calls) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 3/4 | +47.23% |
 | [json-path-calls](#json-path-calls) | 2026-12-26 | [`c5ca051027`](https://github.com/taciclei/symfony/commit/c5ca051027d633e21f9a897b4e668b45d86361b6) | 7/8 | +67.62% |
+| [json-streamer-calls](#json-streamer-calls) | 2026-12-26 | [`b2384864a9`](https://github.com/taciclei/symfony/commit/b2384864a97981c8a23112dece993200f50a975f) | 5/5 | +53.99% |
 | [json-controller](#json-controller) | 2026-12-26 | [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) | 4/4 | +40.89% |
 | [bundle](#bundle) | 2026-12-26 | [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) | 2/6 | -1.18% |
 
@@ -3280,6 +3282,23 @@ JsonPath · 2026-12-26 · [`c5ca051027`](https://github.com/taciclei/symfony/com
 | smallPath | 5,300.188 | 5,352.046 | 1,033.975 | +80.49% | 11/11 |
 | filter100 | 443,117.332 | 444,865.000 | 83,480.832 | +81.16% | 11/11 |
 | filterTwice100 | 651,733.836 | 652,643.168 | 86,131.332 | +86.78% | 11/11 |
+
+</details>
+
+### json-streamer-calls
+
+JsonStreamer · 2026-12-26 · [`b2384864a9`](https://github.com/taciclei/symfony/commit/b2384864a97981c8a23112dece993200f50a975f) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/json-streamer-calls.json)
+
+<details>
+<summary>All 5 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| listOf1 | 19,165.713 | 19,482.233 | 14,417.629 | +24.77% | 11/11 |
+| listOf20 | 225,009.667 | 229,534.166 | 110,611.625 | +50.84% | 11/11 |
+| indentedList1000 | 11,524,024.160 | 11,568,695.000 | 5,302,273.340 | +53.99% | 11/11 |
+| iterable1000 | 10,993,202.500 | 11,198,309.180 | 4,978,238.340 | +54.72% | 11/11 |
+| listOf1000 | 11,180,510.000 | 11,166,520.840 | 4,938,071.660 | +55.83% | 11/11 |
 
 </details>
 

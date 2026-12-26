@@ -28,13 +28,22 @@ A local comparison of 360,000 random lists and objects, a third of them damaged,
 
 ## Measurements
 
-Lowest of 15 rounds in µs, on an Apple silicon machine with PHP 8.5.6 and CLI OPcache. The products have five properties, one of them an object and one a list. The [performance report](PERFORMANCE.md#json-streamer-calls) has other cases.
+Times in µs on an Apple silicon machine with PHP 8.5.6 and CLI OPcache. The products have a few properties, one of them an object and one a list.
+
+When all types are known, the reader decodes each product at once (lowest of 15 rounds):
 
 | Read from a stream | PHP | Extension |
 | --- | ---: | ---: |
-| 1 product | 11.9 | 11.2 |
-| 20 products | 83.6 | 55.4 |
-| 1,000 products | 3,739 | 2,191 |
-| 1,000 products as an iterable | 3,751 | 2,193 |
+| 1 product | 12.3 | 11.3 |
+| 20 products | 85.0 | 56.6 |
+| 1,000 products | 3,768 | 2,202 |
+
+When the list is an `array` without details, the reader splits each product key by key (medians from the [performance report](PERFORMANCE.md#json-streamer-calls)):
+
+| Read from a stream | PHP | Extension |
+| --- | ---: | ---: |
+| 1 product | 19.2 | 14.4 |
+| 20 products | 225 | 111 |
+| 1,000 products | 11,181 | 4,938 |
 
 `json_decode()` and the creation of the objects take most of the remaining time.
