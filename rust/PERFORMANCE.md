@@ -20,7 +20,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [JsonStreamer](#json-streamer-calls) | 6/6 | 0 | +52.97% | +25.80% | +55.84% |
 | [Mime](#mime-calls) | 5/5 | 0 | +39.03% | +23.03% | +91.40% |
 | [ErrorHandler](#error-calls) | 3/3 | 0 | +36.31% | +25.39% | +62.94% |
-| [ObjectMapper](#object-mapper-calls) | 7/7 | 0 | +80.45% | +52.57% | +86.80% |
+| [ObjectMapper](#object-mapper-calls) | 7/7 | 0 | +86.00% | +53.68% | +91.56% |
 
 ## Application workloads
 
@@ -101,7 +101,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [json-streamer-calls](#json-streamer-calls) | 2026-12-26 | [`bc425af819`](https://github.com/taciclei/symfony/commit/bc425af819f045c13c2fa2e6473d5e4d4fcd6ce3) | 6/6 | +52.97% |
 | [mime-calls](#mime-calls) | 2026-12-26 | [`6b32f4167b`](https://github.com/taciclei/symfony/commit/6b32f4167b7077aa0900fdc5917845ffe814011d) | 5/5 | +39.03% |
 | [error-calls](#error-calls) | 2026-12-26 | [`ea0944bed2`](https://github.com/taciclei/symfony/commit/ea0944bed232e3c54295ae16eb4532698ac33c87) | 3/3 | +36.31% |
-| [object-mapper-calls](#object-mapper-calls) | 2026-12-26 | [`1ce6c22bc0`](https://github.com/taciclei/symfony/commit/1ce6c22bc099629247600dd6d5b1966075435164) | 7/7 | +80.45% |
+| [object-mapper-calls](#object-mapper-calls) | 2026-12-26 | [`e415704188`](https://github.com/taciclei/symfony/commit/e4157041886302f35b7c28ca0cde9a2de2beb53a) | 7/7 | +86.00% |
 | [json-controller](#json-controller) | 2026-12-26 | [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) | 4/4 | +40.89% |
 | [bundle](#bundle) | 2026-12-26 | [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) | 2/6 | -1.18% |
 
@@ -3343,20 +3343,20 @@ ErrorHandler · 2026-12-26 · [`ea0944bed2`](https://github.com/taciclei/symfony
 
 ### object-mapper-calls
 
-ObjectMapper · 2026-12-26 · [`1ce6c22bc0`](https://github.com/taciclei/symfony/commit/1ce6c22bc099629247600dd6d5b1966075435164) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/object-mapper-calls.json)
+ObjectMapper · 2026-12-26 · [`e415704188`](https://github.com/taciclei/symfony/commit/e4157041886302f35b7c28ca0cde9a2de2beb53a) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/object-mapper-calls.json)
 
 <details>
 <summary>All 7 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| setters | 4,908.333 | 4,677.675 | 2,327.808 | +52.57% | 11/11 |
-| existingObject | 4,651.454 | 3,596.475 | 2,005.608 | +56.88% | 11/11 |
-| gettersToConstructor | 19,923.092 | 19,570.450 | 4,988.383 | +74.96% | 11/11 |
-| renamed | 3,020.833 | 2,833.500 | 590.688 | +80.45% | 11/11 |
-| properties | 4,789.142 | 3,759.617 | 647.712 | +86.48% | 11/11 |
-| getters | 11,546.904 | 10,521.517 | 1,549.562 | +86.58% | 11/11 |
-| list100 | 1,160,467.920 | 1,051,824.160 | 153,200.830 | +86.80% | 11/11 |
+| setters | 5,004.962 | 4,684.587 | 2,318.363 | +53.68% | 11/11 |
+| existingObject | 4,667.400 | 3,624.417 | 2,033.379 | +56.43% | 11/11 |
+| renamed | 3,094.450 | 2,815.508 | 617.179 | +80.06% | 11/11 |
+| properties | 4,819.600 | 3,831.308 | 674.612 | +86.00% | 11/11 |
+| getters | 11,596.329 | 10,497.538 | 1,574.396 | +86.42% | 11/11 |
+| list100 | 1,160,990.000 | 1,072,043.750 | 156,727.910 | +86.50% | 11/11 |
+| gettersToConstructor | 19,975.025 | 19,669.579 | 1,686.588 | +91.56% | 11/11 |
 
 </details>
 
