@@ -21,4 +21,13 @@ The [added tests](tests/UidConversionTest.php) run on both backends. A local ran
 
 Medians from the [performance report](PERFORMANCE.md#uid-calls), on an Apple silicon machine with PHP 8.5.6:
 
-@@T@@
+| Conversion, in µs | PHP | Extension |
+| --- | ---: | ---: |
+| UUID to base 58 | 1.60 | 0.22 |
+| UUID from base 58 | 1.39 | 0.47 |
+| UUID to base 32 | 0.49 | 0.20 |
+| UUID from binary | 0.52 | 0.40 |
+| ULID to binary | 0.39 | 0.09 |
+| ULID to RFC 4122 | 0.56 | 0.15 |
+| ULID from binary | 0.50 | 0.22 |
+| List of 100 ULIDs, from binary to base 58 | 259.99 | 34.81 |

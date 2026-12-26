@@ -21,6 +21,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [Mime](#mime-calls) | 5/5 | 0 | +39.03% | +23.03% | +91.40% |
 | [ErrorHandler](#error-calls) | 3/3 | 0 | +36.31% | +25.39% | +62.94% |
 | [ObjectMapper](#object-mapper-calls) | 7/7 | 0 | +85.86% | +53.06% | +91.33% |
+| [Uid](#uid-calls) | 8/8 | 0 | +69.99% | +22.87% | +86.61% |
 
 ## Application workloads
 
@@ -102,6 +103,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [mime-calls](#mime-calls) | 2026-12-26 | [`6b32f4167b`](https://github.com/taciclei/symfony/commit/6b32f4167b7077aa0900fdc5917845ffe814011d) | 5/5 | +39.03% |
 | [error-calls](#error-calls) | 2026-12-26 | [`ea0944bed2`](https://github.com/taciclei/symfony/commit/ea0944bed232e3c54295ae16eb4532698ac33c87) | 3/3 | +36.31% |
 | [object-mapper-calls](#object-mapper-calls) | 2026-12-26 | [`d8f2e007ae`](https://github.com/taciclei/symfony/commit/d8f2e007aefbcfd9ccb50010ac1777167244f0f9) | 7/7 | +85.86% |
+| [uid-calls](#uid-calls) | 2026-12-26 | [`c3f9a68ecd`](https://github.com/taciclei/symfony/commit/c3f9a68ecd787e73ade67f6183f103c3250590eb) | 8/8 | +69.99% |
 | [json-controller](#json-controller) | 2026-12-26 | [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) | 4/4 | +40.89% |
 | [bundle](#bundle) | 2026-12-26 | [`5ee321a0ea`](https://github.com/taciclei/symfony/commit/5ee321a0eab18e85a44636f96b3d2d84cf599984) | 2/6 | -1.18% |
 
@@ -3357,6 +3359,26 @@ ObjectMapper · 2026-12-26 · [`d8f2e007ae`](https://github.com/taciclei/symfony
 | getters | 11,616.688 | 10,484.929 | 1,585.571 | +86.35% | 11/11 |
 | list100 | 1,163,266.670 | 1,055,341.660 | 156,103.340 | +86.58% | 11/11 |
 | gettersToConstructor | 19,984.283 | 19,622.521 | 1,732.092 | +91.33% | 11/11 |
+
+</details>
+
+### uid-calls
+
+Uid · 2026-12-26 · [`c3f9a68ecd`](https://github.com/taciclei/symfony/commit/c3f9a68ecd787e73ade67f6183f103c3250590eb) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/uid-calls.json)
+
+<details>
+<summary>All 8 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| uuidFromBinary | 518.421 | 525.704 | 399.850 | +22.87% | 11/11 |
+| ulidFromBinary | 501.875 | 497.913 | 216.613 | +56.84% | 11/11 |
+| uuidToBase32 | 485.117 | 477.867 | 197.429 | +59.30% | 11/11 |
+| uuidFromBase58 | 1,394.033 | 1,396.171 | 474.483 | +65.96% | 11/11 |
+| ulidToRfc4122 | 563.433 | 566.958 | 146.421 | +74.01% | 11/11 |
+| ulidToBinary | 390.054 | 384.008 | 89.612 | +77.03% | 11/11 |
+| uuidToBase58 | 1,595.537 | 1,571.362 | 218.613 | +86.30% | 11/11 |
+| list100 | 259,994.580 | 255,155.000 | 34,811.660 | +86.61% | 11/11 |
 
 </details>
 
