@@ -20,18 +20,20 @@ The result, the order of the calls and the errors do not change.
 
 ## Checks
 
-The [added tests](tests/ObjectMapperCopyTest.php) run on both backends. A local random comparison ran 640,000 mappings between generated classes, with attributes, getters, constructors, hooks, setters, references and uninitialized properties. It found no difference with the original class in objects, errors and calls. The suite of ObjectMapper gives the same results with and without the extension.
+The [added tests](tests/ObjectMapperCopyTest.php) run on both backends. A local random comparison ran 720,000 mappings between generated classes, with attributes, getters, constructors, hooks, setters, references and uninitialized properties. It found no difference with the original class in objects, errors and calls. The suite of ObjectMapper gives the same results with and without the extension.
 
 ## Measurements
 
 Medians from the [performance report](PERFORMANCE.md#object-mapper-calls), on an Apple silicon machine with PHP 8.5.6:
 
-| Mapping of 8 properties, in µs | PHP | Extension |
+| Mapping, in µs | PHP | Extension |
 | --- | ---: | ---: |
-| Getters to public properties | 10.15 | 2.30 |
-| Getters to a constructor | 17.66 | 4.06 |
-| Public properties to public properties | 4.07 | 1.46 |
-| The same, into an existing object | 3.94 | 1.43 |
-| List of 100 objects with getters | 1,025 | 228 |
+| 8 getters to public properties | 10.36 | 2.38 |
+| 8 getters to a constructor | 17.88 | 4.20 |
+| 8 public properties to public properties | 4.07 | 1.53 |
+| The same, into an existing object | 3.96 | 1.50 |
+| 5 public properties to setters | 5.06 | 2.33 |
+| 5 public properties, 2 of them renamed | 3.10 | 1.68 |
+| List of 100 objects with 8 getters | 1,022 | 235 |
 
 The port also stores the values without a small array for each property, which saves up to 23% without the extension.
