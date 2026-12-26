@@ -22,7 +22,7 @@ The [releases](https://github.com/taciclei/symfony/releases) contain the archive
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-unzip php_symfony_rust-0.1.0_php8.5-x86_64-linux-glibc-nts.zip -d symfony-rust-extension
+unzip php_symfony_rust-0.2.0_php8.5-x86_64-linux-glibc-nts.zip -d symfony-rust-extension
 sudo install -m 0644 symfony-rust-extension/symfony_rust.so "$(php-config --extension-dir)"
 ```
 
@@ -33,7 +33,7 @@ Add `extension=symfony_rust` to an INI file that the CLI and PHP-FPM both read, 
 The extension does nothing with the official packages. Take those of this repository, which are a development version of Symfony 8.3. Clone the tag next to the application, because the source archives of GitHub lack some packages. Composer reads the version from the branch name, so create that branch:
 
 ```sh
-git clone --depth 1 --branch rust-v0.1.0 https://github.com/taciclei/symfony symfony-rust
+git clone --depth 1 --branch rust-v0.2.0 https://github.com/taciclei/symfony symfony-rust
 git -C symfony-rust switch -c 8.3
 ```
 
@@ -63,7 +63,7 @@ php -r 'require "vendor/autoload.php"; var_dump((new ReflectionMethod(Symfony\Co
 ### Server
 
 ```sh
-unzip symfony-server-0.1.0_x86_64-linux-glibc.zip -d symfony-server
+unzip symfony-server-0.2.0_x86_64-linux-glibc.zip -d symfony-server
 sudo install -m 0755 symfony-server/symfony-server /usr/local/bin/symfony-server
 ```
 
