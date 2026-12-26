@@ -126,14 +126,7 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
             if (null === $parameters) {
                 $mapped = symfony_rust_object_mapper_copy($source, $target, $names, $this->propertyMetadata[$source::class][$target], $this->propertyAccessor, $this->plainDates[$source::class][$target] ?? []);
             } elseif (null !== $arguments = symfony_rust_object_mapper_construct($source, $parameters, $names, $this->propertyMetadata[$source::class][$target], $this->propertyAccessor, $this->plainDates[$source::class][$target] ?? [])) {
-                try {
-                    /** @var \ReflectionClass<T> $targetClass */
-                    $targetClass = $this->getReflectionClass($target);
-                    $mapped = $targetClass->newInstanceWithoutConstructor();
-                    $mapped->__construct(...$arguments);
-                } catch (\ReflectionException $e) {
-                    throw new MappingException($e->getMessage(), $e->getCode(), $e);
-                }
+                $mapped = $this->construct($target, $arguments);
             }
 
             if (null !== $mapped) {
@@ -469,11 +462,33 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
     }
 
     /**
+     * @template T of object
+     *
+     * @param class-string<T> $target
+     * @param list<mixed>     $arguments
+     *
+     * @return T
+     */
+    private function construct(string $target, array $arguments): object
+    {
+        try {
+            /** @var \ReflectionClass<T> $class */
+            $class = $this->getReflectionClass($target);
+            $mapped = $class->newInstanceWithoutConstructor();
+            $mapped->__construct(...$arguments);
+        } catch (\ReflectionException $e) {
+            throw new MappingException($e->getMessage(), $e->getCode(), $e);
+        }
+
+        return $mapped;
+    }
+
+    /**
      * Tells whether Rust can create and fill the next objects of these classes in one call, and remembers their dates.
      *
-     * @param class-string                                                                                                                                                 $target
+     * @param class-string                                                                                                                                                       $target
      * @param array{classMappings: Mapping[], classMappingsFromTarget: Mapping[], hasConstructor: bool, constructorParameters: array<string, ConstructorParameterMetadata>, ...} $classMetadata
-     * @param array<string, mixed>                                                                                                                                         $values
+     * @param array<string, mixed>                                                                                                                                               $values
      */
     private function isPlainPair(object $source, string $target, array $classMetadata, array $values, bool $assigned): bool
     {
