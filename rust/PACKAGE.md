@@ -20,6 +20,8 @@ The [releases](https://github.com/taciclei/symfony/releases) contain the archive
 
 ### Extension
 
+[PIE](https://github.com/taciclei/symfony-rust#install) can install and enable the extension. To do it by hand:
+
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
 unzip php_symfony_rust-0.2.0_php8.5-x86_64-linux-glibc-nts.zip -d symfony-rust-extension
@@ -81,18 +83,4 @@ The project is experimental. An error inside a function of the extension becomes
 
 The macOS arm64 archives ran [Symfony Demo](DEVELOPMENT_PLAN.md#symfony-demo-check) with the same 60 responses as PHP. The [workflow](../.github/workflows/rust-package.yml) builds the Linux archives for x86_64 and arm64, with and without threads (`zts` and `nts`), and runs the project tests with them. For thread-safe PHP, it also sends 20,000 concurrent requests to FrankenPHP with the packaged extension and compares the responses with PHP.
 
-The extension archive has the name and content that [PIE](https://github.com/php/pie) expects for `pre-packaged-binary`. PIE 1.6.4 installed the macOS archive in a private directory, and PHP loaded the extension. That test used a local copy of the GitHub interface, because PIE needs a release and a repository with its own `composer.json` of type `php-ext`, which this one cannot have:
-
-```json
-{
-    "name": "vendor/symfony-rust",
-    "type": "php-ext",
-    "license": "MIT",
-    "require": {"php": "~8.5.0"},
-    "php-ext": {
-        "extension-name": "symfony_rust",
-        "support-zts": true,
-        "download-url-method": ["pre-packaged-binary"]
-    }
-}
-```
+The extension archive has the name and content that [PIE](https://github.com/php/pie) expects for `pre-packaged-binary`. PIE needs a repository with its own `composer.json` of type `php-ext`, which this one cannot have, so [taciclei/symfony-rust](https://github.com/taciclei/symfony-rust) describes the extension and publishes the same archives. Its [test](https://github.com/taciclei/symfony-rust/actions/workflows/install.yml) installs, loads and removes the extension with PIE 1.6.4 on Ubuntu 22.04, for x86_64 and arm64, with and without threads.
