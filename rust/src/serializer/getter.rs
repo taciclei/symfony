@@ -46,6 +46,15 @@ pub(super) fn read(data: &Zval, reading: i64) -> Option<&Zval> {
     (kind != 0 && reading >> 32 >> kind & 1 == 1).then_some(value)
 }
 
+/// Borrow the property behind the getter that the accessor has chosen.
+pub(crate) fn follow<'a>(data: &'a Zval, info: &Zval) -> Option<&'a Zval> {
+    let object = data.dereference().object()?;
+    // SAFETY: A live object keeps its class.
+    let class = unsafe { object.ce.as_ref()? };
+    let (offset, types) = resolve(object, class, info)?;
+    read(data, i64::from(offset) | i64::from(types) << 32)
+}
+
 /// Decide how to read an attribute, once the accessor has chosen its method.
 /// The number has the offset of the property and the types that the getter
 /// returns as they are. Null always leaves the attribute to the accessor.

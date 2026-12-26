@@ -25,6 +25,13 @@ use Symfony\Component\Mime\Header\UnstructuredHeader;
 use Symfony\Component\Mime\Part\DataPart;
 use Symfony\Component\Mime\Part\Multipart\FormDataPart;
 use Symfony\Component\Mime\Part\TextPart;
+use Symfony\Component\ObjectMapper\Metadata\EnumMappingMetadataFactory;
+use Symfony\Component\ObjectMapper\Metadata\PropertyTypeMappingMetadataFactory;
+use Symfony\Component\ObjectMapper\Metadata\ReflectionClassMetadataFactory as MapperClassMetadataFactory;
+use Symfony\Component\ObjectMapper\Metadata\ReflectionObjectMapperMetadataFactory;
+use Symfony\Component\ObjectMapper\Metadata\ReflectionPropertyMetadataFactory;
+use Symfony\Component\ObjectMapper\Metadata\ReflectionPropertyNameCollectionFactory;
+use Symfony\Component\ObjectMapper\ObjectMapper;
 use Symfony\Component\PropertyAccess\PropertyAccess;
 use Symfony\Component\PropertyAccess\PropertyPath;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
@@ -322,9 +329,105 @@ if ('serializer' === $group) {
             return $event->getThrowable()->getMessage();
         }],
     ];
+} elseif ('object-mapper' === $group) {
+    final class ApiArticle
+    {
+        private int $id = 12;
+        private string $title = 'Article';
+        private string $summary = 'A short summary.';
+        private float $price = 9.9;
+        private int $stock = 3;
+        private bool $active = true;
+        private ?string $code = 'A-12';
+        private array $tags = ['new', 'sale'];
+
+        public function getId(): int
+        {
+            return $this->id;
+        }
+
+        public function getTitle(): string
+        {
+            return $this->title;
+        }
+
+        public function getSummary(): string
+        {
+            return $this->summary;
+        }
+
+        public function getPrice(): float
+        {
+            return $this->price;
+        }
+
+        public function getStock(): int
+        {
+            return $this->stock;
+        }
+
+        public function isActive(): bool
+        {
+            return $this->active;
+        }
+
+        public function getCode(): ?string
+        {
+            return $this->code;
+        }
+
+        public function getTags(): array
+        {
+            return $this->tags;
+        }
+    }
+
+    final class ApiArticleOutput
+    {
+        public int $id;
+        public string $title;
+        public string $summary;
+        public float $price;
+        public int $stock;
+        public bool $active;
+        public ?string $code;
+        public array $tags;
+    }
+
+    final class ApiArticleRecord
+    {
+        public function __construct(
+            public readonly int $id = 12,
+            public readonly string $title = 'Article',
+            public readonly string $summary = 'A short summary.',
+            public readonly float $price = 9.9,
+            public readonly int $stock = 3,
+            public readonly bool $active = true,
+            public readonly ?string $code = 'A-12',
+            public readonly array $tags = ['new', 'sale'],
+        ) {
+        }
+    }
+
+    // The services of FrameworkBundle, without their cache.
+    $metadata = new PropertyTypeMappingMetadataFactory(new EnumMappingMetadataFactory(new ReflectionObjectMapperMetadataFactory()));
+    $classes = new MapperClassMetadataFactory($metadata);
+    $extractor = new ReflectionExtractor();
+    $accessor = PropertyAccess::createPropertyAccessor();
+    $mapper = new ObjectMapper($metadata, $accessor, classMetadataFactory: $classes, propertyNameCollectionFactory: new ReflectionPropertyNameCollectionFactory(), propertyMetadataFactory: new ReflectionPropertyMetadataFactory($metadata, $classes, $accessor, $extractor, $extractor));
+    $article = new ApiArticle();
+    $record = new ApiArticleRecord();
+    $output = new ApiArticleOutput();
+    $cases = [
+        'getters' => [1, static fn () => $mapper->map($article, ApiArticleOutput::class)],
+        'gettersToConstructor' => [1, static fn () => $mapper->map($article, ApiArticleRecord::class)],
+        'properties' => [1, static fn () => $mapper->map($record, ApiArticleOutput::class)],
+        'existingObject' => [1, static fn () => $mapper->map($record, $output)],
+        'list100' => [100, static fn () => array_map(static fn () => $mapper->map($article, ApiArticleOutput::class), range(1, 100))],
+    ];
 }
 
-$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class, 'json-streamer' => JsonStreamReader::class, 'mime' => Headers::class, 'error' => FlattenException::class][$group];
+$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class, 'json-streamer' => JsonStreamReader::class, 'mime' => Headers::class, 'error' => FlattenException::class, 'object-mapper' => ObjectMapper::class][$group];
 if (!str_starts_with((new ReflectionClass($probe))->getFileName(), $directory.'/')) {
     throw new RuntimeException('Unexpected source of '.$probe.'.');
 }

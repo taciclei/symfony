@@ -1,0 +1,395 @@
+//! Copies between objects, for the properties that no attribute configures.
+use crate::registry::copy;
+use crate::serializer::{find, getter};
+use crate::values::{declared_field, dense_buckets, lookup_string, packed, slot};
+use ext_php_rs::boxed::ZBox;
+use ext_php_rs::ffi::{
+    ZEND_ACC_PRIVATE, ZEND_ACC_PUBLIC, ZEND_ACC_STATIC, zend_class_entry, zend_hash_str_find,
+    zend_property_info,
+};
+use ext_php_rs::prelude::*;
+use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
+use std::ffi::c_void;
+
+const ACCESSOR: &str = r"Symfony\Component\PropertyAccess\PropertyAccessor";
+const INFO: &str = r"Symfony\Component\PropertyInfo\PropertyReadInfo";
+/// The fields of PropertyMetadataFactoryInterface, in their order.
+const FIELDS: [&[u8]; 12] = [
+    b"name",
+    b"sourceDeclared",
+    b"readability",
+    b"mergeReadability",
+    b"mappings",
+    b"targetHasProperty",
+    b"initializedKey",
+    b"sameNameMapping",
+    b"targetPropertyClass",
+    b"targetWritable",
+    b"targetAccessorWritable",
+    b"targetSetter",
+];
+const READABILITY: usize = 2;
+const MAPPINGS: usize = 4;
+const TARGET_HAS_PROPERTY: usize = 5;
+const INITIALIZED_KEY: usize = 6;
+const SAME_NAME_MAPPING: usize = 7;
+const TARGET_WRITABLE: usize = 9;
+const TARGET_SETTER: usize = 11;
+/// The cases of PropertyReadability.
+const ALWAYS: i64 = 0;
+const INITIALIZED: i64 = 2;
+const DELEGATED: i64 = 4;
+
+const READONLY: u32 = 1 << 7;
+const VIRTUAL: u32 = 1 << 9;
+const SET_VISIBILITY: u32 = 7 << 10;
+/// The mark of a single class name.
+const CLASS_NAME: u32 = 1 << 24;
+/// The states of a property without a value.
+const UNINITIALIZED: u32 = 1;
+const REINITABLE: u32 = 1 << 1;
+const LAZY: u32 = 1 << 2;
+
+unsafe extern "C" {
+    fn symfony_zend_public_slot(value: *const Zval, name: *const ZendStr) -> *const Zval;
+    fn symfony_zend_is_lazy(value: *const Zval) -> bool;
+    fn zend_std_write_property(
+        object: *mut ZendObject,
+        name: *mut ZendStr,
+        value: *mut Zval,
+        cache: *mut *mut c_void,
+    ) -> *mut Zval;
+}
+
+/// The metadata of a property, if it has the expected fields.
+struct Metadata<'a>(&'a [ext_php_rs::ffi::Bucket]);
+
+impl<'a> Metadata<'a> {
+    fn new(all: &'a ZendHashTable, name: &Zval) -> Option<Self> {
+        let fields = dense_buckets(lookup_string(all, name)?.array()?)?;
+        let known = fields.len() == FIELDS.len()
+            && fields.iter().zip(FIELDS).all(|(field, name)| {
+                // SAFETY: The array owns its keys.
+                unsafe { field.key.as_ref() }.is_some_and(|key| key.as_bytes() == name)
+            });
+        known.then_some(Self(fields))
+    }
+
+    fn get(&self, field: usize) -> &'a Zval {
+        self.0[field].val.dereference()
+    }
+}
+
+fn property<'a>(class: &'a zend_class_entry, name: &[u8]) -> Option<&'a zend_property_info> {
+    // SAFETY: The class owns the descriptors of its properties.
+    unsafe {
+        zend_hash_str_find(&class.properties_info, name.as_ptr().cast(), name.len())
+            .as_ref()?
+            .value
+            .ptr
+            .cast::<zend_property_info>()
+            .as_ref()
+    }
+}
+
+/// Whether get_mangled_object_vars() would have this key.
+fn has_value(object: &ZendObject, key: &[u8]) -> Option<bool> {
+    // SAFETY: A live object keeps its class.
+    let class = unsafe { object.ce.as_ref()? };
+    let (owner, name) = match key.strip_prefix(b"\0") {
+        Some(key) => {
+            let end = key.iter().position(|byte| *byte == 0)?;
+            (Some(&key[..end]), &key[end + 1..])
+        }
+        None => (None, key),
+    };
+    let info = property(class, name)?;
+    // SAFETY: The class of a property keeps its name.
+    let declaring = unsafe { info.ce.as_ref()?.name.as_ref()? };
+    let private = info.flags & ZEND_ACC_PRIVATE != 0;
+    if info.flags & (ZEND_ACC_STATIC | VIRTUAL) != 0
+        || private != owner.is_some_and(|owner| owner != b"*")
+        || private && owner != Some(declaring.as_bytes())
+    {
+        return None;
+    }
+    // SAFETY: The class of the object describes the slot.
+    let value = unsafe { slot(object, info.offset as usize) };
+    // SAFETY: Every value has its type.
+    Some(unsafe { value.u1.v.type_ } != 0)
+}
+
+/// An object to read, with what the accessor knows about its class.
+struct Source<'a> {
+    value: &'a Zval,
+    object: &'a ZendObject,
+    accessor: Option<&'a ZendHashTable>,
+}
+
+impl<'a> Source<'a> {
+    fn new(value: &'a Zval, accessor: &'a Zval) -> Option<Self> {
+        let value = value.dereference();
+        let object = value.object()?;
+        // SAFETY: Live objects keep their class, and classes their name.
+        let (class, owner) = unsafe {
+            if symfony_zend_is_lazy(value) {
+                return None;
+            }
+            let owner = accessor.dereference().object();
+            (
+                (*object.ce).name.as_ref()?,
+                owner.and_then(|owner| (*owner.ce).name.as_ref()),
+            )
+        };
+        let accessor = owner
+            .filter(|owner| owner.as_bytes() == ACCESSOR.as_bytes())
+            .and_then(|_| declared_field(accessor, ACCESSOR, "readPropertyCache")?.array())
+            .and_then(|known| find(known, class)?.array());
+        Some(Self {
+            value,
+            object,
+            accessor,
+        })
+    }
+
+    /// Borrow the value of a property without running PHP code.
+    fn read(&self, name: &Zval, readability: &Zval) -> Option<&'a Zval> {
+        let mut name = name.zend_str()?;
+        match readability.long()? {
+            ALWAYS | INITIALIZED => {}
+            DELEGATED => {
+                let info = find(self.accessor?, name)?;
+                if declared_field(info, INFO, "type")?.str()? == "method" {
+                    return getter::follow(self.value, info).map(Zval::dereference);
+                }
+                if declared_field(info, INFO, "type")?.str()? != "property"
+                    || declared_field(info, INFO, "visibility")?.str()? != "public"
+                {
+                    return None;
+                }
+                name = declared_field(info, INFO, "name")?.zend_str()?;
+            }
+            _ => return None,
+        }
+        // SAFETY: The object owns the slot. No PHP code runs before the copy.
+        unsafe { symfony_zend_public_slot(self.value, name).as_ref() }
+    }
+
+    /// Borrow the value to copy, if map() would copy it as it is.
+    fn implicit(&self, name: &Zval, metadata: &Metadata) -> Option<&'a Zval> {
+        if !metadata.get(MAPPINGS).array()?.is_empty()
+            || !metadata.get(TARGET_HAS_PROPERTY).is_true()
+            || !metadata.get(SAME_NAME_MAPPING).is_null()
+        {
+            return None;
+        }
+        let value = self.read(name, metadata.get(READABILITY))?;
+        let key = metadata.get(INITIALIZED_KEY);
+        (key.is_null() || has_value(self.object, key.zend_str()?.as_bytes())?).then_some(value)
+    }
+}
+
+fn read_properties(
+    source: &Zval,
+    names: &Zval,
+    start: i64,
+    metadata: &Zval,
+    accessor: &Zval,
+) -> Option<Zval> {
+    let source = Source::new(source, accessor)?;
+    let names = packed(names.dereference().array()?)?;
+    let all = metadata.dereference().array()?;
+    let start = usize::try_from(start).ok()?;
+    let mut next = start;
+    let mut object = Zval::null();
+    let mut values =
+        ZendHashTable::with_capacity(u32::try_from(names.len() - start.min(names.len())).ok()?);
+    let mut setters = ZendHashTable::new();
+    for name in names.get(start..)? {
+        let Some(metadata) = Metadata::new(all, name) else {
+            break;
+        };
+        let Some(value) = source.implicit(name, &metadata) else {
+            break;
+        };
+        next += 1;
+        if value.is_object() {
+            object = copy(value);
+            break;
+        }
+        insert(&mut values, name, copy(value))?;
+        if !metadata.get(TARGET_WRITABLE).is_true() {
+            insert(&mut setters, name, copy(metadata.get(TARGET_SETTER)))?;
+        }
+    }
+    if next == start {
+        return None;
+    }
+    let mut result = ZendHashTable::with_capacity(4);
+    result.push(i64::try_from(next).ok()?).ok()?;
+    result.push(values).ok()?;
+    result.push(setters).ok()?;
+    result.push(object).ok()?;
+    let mut value = Zval::new();
+    value.set_hashtable(result);
+    Some(value)
+}
+
+/// Read the properties of an object from a position in their names, up to the
+/// first one that PHP must handle. Return the next position, the values, the
+/// setters of those that PHP cannot assign, and the last value when it is an
+/// object, which PHP may have to map.
+#[php_function]
+pub fn symfony_rust_object_mapper_read(
+    source: &Zval,
+    names: &Zval,
+    start: i64,
+    metadata: &Zval,
+    accessor: &Zval,
+) -> Zval {
+    read_properties(source, names, start, metadata, accessor).unwrap_or_else(Zval::null)
+}
+
+fn arguments(
+    source: &Zval,
+    parameters: &Zval,
+    metadata: &Zval,
+    accessor: &Zval,
+) -> Option<ZBox<ZendHashTable>> {
+    let source = Source::new(source, accessor)?;
+    let parameters = dense_buckets(parameters.dereference().array()?)?;
+    let all = metadata.dereference().array()?;
+    let mut values = ZendHashTable::with_capacity(u32::try_from(parameters.len()).ok()?);
+    for parameter in parameters {
+        // SAFETY: The array owns its keys, which the name only borrows.
+        let name = unsafe { parameter.key.as_ref() }?;
+        let mut key = Zval::new();
+        key.set_zend_string(name.to_owned());
+        let value = Metadata::new(all, &key)
+            .and_then(|metadata| source.read(&key, metadata.get(READABILITY)));
+        let Some(value) = value else {
+            break;
+        };
+        insert(&mut values, &key, copy(value))?;
+    }
+    Some(values)
+}
+
+/// Read the arguments of a constructor, up to the first one that PHP must
+/// handle.
+#[php_function]
+pub fn symfony_rust_object_mapper_arguments(
+    source: &Zval,
+    parameters: &Zval,
+    metadata: &Zval,
+    accessor: &Zval,
+) -> ZBox<ZendHashTable> {
+    arguments(source, parameters, metadata, accessor).unwrap_or_default()
+}
+
+/// Whether PHP would store the value in the property without converting it.
+fn accepts(info: &zend_property_info, value: &Zval) -> bool {
+    let types = info.type_.type_mask;
+    if types == 0 && info.type_.ptr.is_null() {
+        return true;
+    }
+    // SAFETY: Every value has its type.
+    let kind = unsafe { value.u1.v.type_ };
+    if kind < 9 && types >> kind & 1 == 1 {
+        return true;
+    }
+    // SAFETY: The mark announces the name of a class, and classes have a name.
+    types & CLASS_NAME != 0
+        && value.object().is_some_and(|object| unsafe {
+            let expected = info.type_.ptr.cast::<ZendStr>().as_ref();
+            let class = (*object.ce).name.as_ref();
+            expected.map(ZendStr::as_bytes) == class.map(ZendStr::as_bytes)
+        })
+}
+
+/// Assign a property if nothing can run PHP code or fail.
+fn assign(object: &mut ZendObject, class: &zend_class_entry, name: &[u8], value: &Zval) -> bool {
+    let Some(info) = property(class, name) else {
+        return false;
+    };
+    let blocked = ZEND_ACC_STATIC | READONLY | VIRTUAL | SET_VISIBILITY;
+    let value = value.dereference();
+    if info.flags & ZEND_ACC_PUBLIC == 0
+        || info.flags & blocked != 0
+        || !info.hooks.is_null()
+        || !accepts(info, value)
+    {
+        return false;
+    }
+    // SAFETY: The class describes the slot of its object. The former value is
+    // no object, reference or shared array that could run a destructor.
+    unsafe {
+        let target = std::ptr::from_ref(slot(object, info.offset as usize)).cast_mut();
+        let state = (*target).u2.extra;
+        let kind = u32::from((*target).u1.v.type_);
+        if kind == 0 && (state & LAZY != 0 || state & UNINITIALIZED == 0 && !class.__set.is_null())
+            || !(kind <= 6 || kind == 7 && (*target).array().is_some_and(ZendHashTable::is_empty))
+        {
+            return false;
+        }
+        let former = std::ptr::read(target);
+        let value = std::mem::ManuallyDrop::new(copy(value));
+        (*target).value = value.value;
+        (*target).u1 = value.u1;
+        (*target).u2.extra = state & !(UNINITIALIZED | REINITABLE);
+        drop(former);
+    }
+    true
+}
+
+fn write_properties(target: &mut Zval, values: &Zval) -> Option<i64> {
+    // SAFETY: The value is a live object.
+    if unsafe { symfony_zend_is_lazy(target) } {
+        return None;
+    }
+    let values = dense_buckets(values.dereference().array()?)?;
+    let object = target.object_mut()?;
+    // SAFETY: A live object keeps its class and handlers.
+    let class = unsafe { object.ce.as_ref()? };
+    // SAFETY: The same.
+    let write = unsafe { object.handlers.as_ref()?.write_property? };
+    if write as usize != zend_std_write_property as *const () as usize {
+        return None;
+    }
+    let count = values
+        .iter()
+        .take_while(|entry| {
+            // SAFETY: The array owns its keys.
+            unsafe { entry.key.as_ref() }
+                .is_some_and(|name| assign(object, class, name.as_bytes(), &entry.val))
+        })
+        .count();
+    i64::try_from(count).ok()
+}
+
+/// Assign the first properties, and return how many. PHP converts, checks or
+/// refuses the next one.
+#[php_function]
+pub fn symfony_rust_object_mapper_write(target: &Zval, values: &Zval) -> i64 {
+    write_properties(&mut copy(target), values).unwrap_or(0)
+}
+
+fn insert(table: &mut ZBox<ZendHashTable>, name: &Zval, value: Zval) -> Option<()> {
+    let mut value = std::mem::ManuallyDrop::new(value);
+    // SAFETY: The new table takes the value, and shares the name.
+    unsafe {
+        ext_php_rs::ffi::zend_hash_update(
+            &mut **table,
+            std::ptr::from_ref(name.zend_str()?).cast_mut(),
+            &mut *value,
+        );
+    }
+    Some(())
+}
+
+pub fn register(module: ModuleBuilder) -> ModuleBuilder {
+    module
+        .function(wrap_function!(symfony_rust_object_mapper_read))
+        .function(wrap_function!(symfony_rust_object_mapper_arguments))
+        .function(wrap_function!(symfony_rust_object_mapper_write))
+}

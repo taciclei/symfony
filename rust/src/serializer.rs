@@ -14,7 +14,7 @@ use crate::values::{Layout, declared_field, lookup_string, packed, slot, visit};
 
 mod csv;
 mod denormalize;
-mod getter;
+pub(crate) mod getter;
 mod xml;
 
 const OBJECT: &str = r"Symfony\Component\Serializer\Normalizer\ObjectNormalizer";
@@ -80,7 +80,7 @@ fn is(value: &Zval, names: &[&str]) -> bool {
 }
 
 // Zend stores the hash of a key in the key itself.
-fn find<'a>(table: &'a ZendHashTable, key: &ZendStr) -> Option<&'a Zval> {
+pub(crate) fn find<'a>(table: &'a ZendHashTable, key: &ZendStr) -> Option<&'a Zval> {
     // SAFETY: Both are live. The table owns the value, and no PHP code runs.
     unsafe { zend_hash_find(table, std::ptr::from_ref(key).cast_mut()).as_ref() }
         .map(Zval::dereference)

@@ -169,8 +169,17 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
         $this->initializeLazyObject($source);
         $sourceVars = null;
         $ctorArguments = [];
+        $useRust = $pairMetadata && $writeDirectly && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_object_mapper_read');
         if (!$mappingToObject || $constructTarget) {
-            foreach ($classMetadata['constructorParameters'] as $parameterName => $parameter) {
+            if ($useRust && $classMetadata['constructorParameters'] && !$constructTarget && $mappedTarget === $declaredTarget && \function_exists('symfony_rust_object_mapper_arguments')) {
+                $ctorArguments = symfony_rust_object_mapper_arguments($source, $classMetadata['constructorParameters'], $pairMetadata, $this->propertyAccessor);
+            }
+
+            foreach (\count($ctorArguments) < \count($classMetadata['constructorParameters']) ? $classMetadata['constructorParameters'] : [] as $parameterName => $parameter) {
+                if (\array_key_exists($parameterName, $ctorArguments)) {
+                    continue;
+                }
+
                 if ($parameter['readOnly'] && $targetRefl->getProperty($parameterName)->isInitialized($mappedTarget)) {
                     continue;
                 }
@@ -187,11 +196,44 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
         }
 
         $mapToProperties = [];
+        // the properties that only the PropertyAccessor can write
+        $accessorProperties = [];
         $targetName = $targetRefl->getName();
         $explicitTargets = [];
         $mergeTargets = [];
         $implicitValues = [];
-        foreach ($this->propertyNameCollectionFactory->create($classMetadata['readMetadataFromTarget'] ? $declaredTarget : $source) as $propertyName) {
+        // the setters of the implicit values that cannot be assigned
+        $implicitSetters = [];
+        $names = $this->propertyNameCollectionFactory->create($classMetadata['readMetadataFromTarget'] ? $declaredTarget : $source);
+        $next = 0;
+        $remainingAttempts = $useRust ? 2 : 0;
+        foreach ($names as $i => $propertyName) {
+            if ($i < $next) {
+                continue;
+            }
+
+            // Rust reads the properties that are copied as is, up to the next one that needs PHP
+            if ($remainingAttempts && 2 < \count($names) - $i && !($pairMetadata[$propertyName]['mappings'] ?? true)) {
+                if (null === $read = symfony_rust_object_mapper_read($source, $names, $i, $pairMetadata, $this->propertyAccessor)) {
+                    --$remainingAttempts;
+                } else {
+                    [$next, $values, $setters, $value] = $read;
+                    $implicitValues = $implicitValues ? array_replace($implicitValues, $values) : $values;
+                    $implicitSetters += $setters;
+
+                    if (null !== $value) {
+                        $propertyName = $names[$next - 1];
+                        $propertyMetadata = $pairMetadata[$propertyName];
+                        $implicitValues[$propertyName] = $this->getSourceValue($source, $mappedTarget, $value, $objectMap, null, $propertyMetadata['targetPropertyClass'], $declaredTarget, $propertyName, $ctorArguments, $propertyMetadata['targetWritable']);
+                        if (!$propertyMetadata['targetWritable']) {
+                            $implicitSetters[$propertyName] = $propertyMetadata['targetSetter'];
+                        }
+                    }
+
+                    continue;
+                }
+            }
+
             $propertyMetadata = $pairMetadata[$propertyName] ??= $this->propertyMetadataFactory->create($source, $declaredTarget, $propertyName);
             foreach ($propertyMetadata['mappings'] as $propertyMapping) {
                 $mapping = $propertyMapping['mapping'];
@@ -234,7 +276,7 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
                 // a later mapping of the same property must not write into an object copied as is from the source
                 $mergeTargets[$targetPropertyName] = \is_object($value) && $value !== $sourceValue ? $value : null;
                 $explicitTargets[$targetPropertyName] = true;
-                $this->storeValue($targetPropertyName, $mapToProperties, $ctorArguments, $value, $writable, $propertyMapping['targetSetter'], $targetName);
+                $this->storeValue($targetPropertyName, $mapToProperties, $accessorProperties, $ctorArguments, $value, $writable, $propertyMapping['targetSetter'], $targetName);
             }
 
             if ($propertyMetadata['mappings']) {
@@ -251,7 +293,10 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
                 }
 
                 $writable = $writeDirectly && $propertyMetadata['targetWritable'];
-                $implicitValues[$propertyName] = [$this->getSourceValue($source, $mappedTarget, $this->getRawValue($source, $propertyName, $propertyMetadata['sourceDeclared'], $propertyMetadata['readability']), $objectMap, $propertyMetadata['sameNameMapping'], $propertyMetadata['targetPropertyClass'], $declaredTarget, $propertyName, $ctorArguments, $writable), $writable, $propertyMetadata['targetSetter']];
+                $implicitValues[$propertyName] = $this->getSourceValue($source, $mappedTarget, $this->getRawValue($source, $propertyName, $propertyMetadata['sourceDeclared'], $propertyMetadata['readability']), $objectMap, $propertyMetadata['sameNameMapping'], $propertyMetadata['targetPropertyClass'], $declaredTarget, $propertyName, $ctorArguments, $writable);
+                if (!$writable) {
+                    $implicitSetters[$propertyName] = $propertyMetadata['targetSetter'];
+                }
 
                 continue;
             }
@@ -277,9 +322,19 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
             }
         }
 
-        foreach ($implicitValues as $propertyName => [$value, $writable, $setter]) {
-            if (!isset($explicitTargets[$propertyName])) {
-                $this->storeValue($propertyName, $mapToProperties, $ctorArguments, $value, $writable, $setter, $targetName);
+        if (!$explicitTargets && !$ctorArguments && !$implicitSetters) {
+            $mapToProperties = $implicitValues;
+        } else {
+            foreach ($implicitValues as $propertyName => $value) {
+                if (isset($explicitTargets[$propertyName])) {
+                    continue;
+                }
+
+                if (\array_key_exists($propertyName, $ctorArguments)) {
+                    $ctorArguments[$propertyName] = $value;
+                } else {
+                    $this->storeValue($propertyName, $mapToProperties, $accessorProperties, $ctorArguments, $value, !\array_key_exists($propertyName, $implicitSetters), $implicitSetters[$propertyName] ?? null, $targetName);
+                }
             }
         }
 
@@ -297,8 +352,17 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
             }
         }
 
-        foreach ($mapToProperties as $property => [$value, $writable]) {
-            if (!$writable) {
+        $written = $useRust && 1 < \count($mapToProperties) && !$accessorProperties && \function_exists('symfony_rust_object_mapper_write') ? symfony_rust_object_mapper_write($mappedTarget, $mapToProperties) : 0;
+        if ($written === \count($mapToProperties)) {
+            return $mappedTarget;
+        }
+
+        foreach ($mapToProperties as $property => $value) {
+            if (0 <= --$written) {
+                continue;
+            }
+
+            if (isset($accessorProperties[$property])) {
                 // the metadata of the declared target cannot tell for the child class a transform returned
                 $accessorWritable = $mappedTarget::class === $declaredTarget::class ? ($pairMetadata[$property] ??= $this->propertyMetadataFactory->create($source, $declaredTarget, $property))['targetAccessorWritable'] : null;
 
@@ -470,10 +534,11 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
      * A property that cannot be written with an assignment is written by the PropertyAccessor, or dropped right away when there is none.
      * Without a PropertyAccessor, a property that only a setter can write is an error.
      *
-     * @param array<string, array{mixed, bool}> $mapToProperties
-     * @param array<string, mixed>              $ctorArguments
+     * @param array<string, mixed> $mapToProperties
+     * @param array<string, true>  $accessorProperties
+     * @param array<string, mixed> $ctorArguments
      */
-    private function storeValue(string $propertyName, array &$mapToProperties, array &$ctorArguments, mixed $value, bool $writable, ?string $setter, string $targetClass): void
+    private function storeValue(string $propertyName, array &$mapToProperties, array &$accessorProperties, array &$ctorArguments, mixed $value, bool $writable, ?string $setter, string $targetClass): void
     {
         if (\array_key_exists($propertyName, $ctorArguments)) {
             $ctorArguments[$propertyName] = $value;
@@ -482,7 +547,12 @@ final class ObjectMapper implements ObjectMapperInterface, ObjectMapperAwareInte
         }
 
         if ($writable || $this->propertyAccessor) {
-            $mapToProperties[$propertyName] = [$value, $writable];
+            $mapToProperties[$propertyName] = $value;
+            if ($writable) {
+                unset($accessorProperties[$propertyName]);
+            } else {
+                $accessorProperties[$propertyName] = true;
+            }
         } elseif (null !== $setter) {
             throw new LogicException(\sprintf('The "%s::$%s" property can only be written with "%s()", which requires a property accessor. ', $targetClass, $propertyName, $setter).(class_exists(PropertyAccessor::class) ? 'Pass a property accessor to the object mapper, or enable "property_access" in your configuration.' : 'Try running "composer require symfony/property-access".'));
         }
