@@ -539,7 +539,10 @@ fn prove(
         None => None,
     };
     let initialize = has_initializers(initializers)? && initialized.is_none();
-    let (matched, functions, visited) = CONSTRAINTS.with_borrow_mut(|known| {
+    // The release of a copied object can run a destructor that validates, so do
+    // not keep this cache borrowed.
+    let mut known = CONSTRAINTS.take();
+    let proved = (|known: &mut Vec<constraints::Known>| {
         let mut proof = Proof {
             groups,
             metadata: loaded_metadata(metadata)?,
@@ -566,7 +569,9 @@ fn prove(
             return None;
         }
         Some((proof.matched, proof.functions, proof.visited))
-    })?;
+    })(&mut known);
+    CONSTRAINTS.set(known);
+    let (matched, functions, visited) = proved?;
     if functions & !standard_functions() != 0 {
         return None;
     }

@@ -39,7 +39,9 @@ jobs:
             rust/tools
             rust/tests
             rust/src
+            rust/stubs
             rust/performance
+            src/Symfony
       - name: Test the validation tools
         run: python3 rust/tools/check-quality.py --stage guards
 

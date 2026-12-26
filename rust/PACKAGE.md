@@ -10,23 +10,76 @@ Each archive contains the binary, the Symfony license and the licenses of the Ru
 
 ## Install
 
-The extension works only with the PHP version, architecture and thread mode in its name:
+The [releases](https://github.com/taciclei/symfony/releases) contain the archives for Linux. The extension and the Symfony packages of an application must come from the same tag. PHP only checks that the extension is there, not its version: with an older binary, newer PHP code can fail with an `ArgumentCountError` or an undefined function. Upgrade both together, then restart PHP.
+
+### Requirements
+
+- PHP 8.5, not a debug build. The `nts` archive is for PHP-FPM and the CLI, and the `zts` archive for FrankenPHP: `php -i | grep 'Thread Safety'` tells which one.
+- Linux on x86_64 or arm64 with glibc 2.35 or newer, such as Debian 12 or Ubuntu 22.04. There is no archive for Alpine, macOS or Windows.
+- The CLI, PHP-FPM or FrankenPHP. Apache's PHP module and other servers are not tested.
+
+### Extension
 
 ```sh
-sha256sum --check SHA256SUMS
-unzip php_symfony_rust-0.1.0_php8.5-x86_64-linux-glibc-nts.zip -d symfony-rust
-sudo install -m 0644 symfony-rust/symfony_rust.so "$(php-config --extension-dir)"
+sha256sum --check --ignore-missing SHA256SUMS
+unzip php_symfony_rust-0.1.0_php8.5-x86_64-linux-glibc-nts.zip -d symfony-rust-extension
+sudo install -m 0644 symfony-rust-extension/symfony_rust.so "$(php-config --extension-dir)"
 ```
 
-Add `extension=symfony_rust` to an INI file that the CLI and PHP-FPM both read, then restart PHP-FPM. `php -m` must list `symfony_rust`. To go back, remove that line and restart PHP-FPM: Symfony then uses its PHP code. The application must use the Symfony packages of this repository, because the extension does nothing with the official ones.
+Add `extension=symfony_rust` to an INI file that the CLI and PHP-FPM both read, then restart PHP-FPM. `php -m` must list `symfony_rust`. FrankenPHP also needs [an INI file](threads/README.md#try-it).
 
-FrankenPHP needs the `zts` archive. Its configuration loads the extension [from an INI file](threads/README.md#try-it).
+### Symfony packages
 
-A Linux binary needs the same glibc version as the build computer, or a newer one. Build on the oldest system that you support. The workflow builds on Ubuntu 22.04 (glibc 2.35) and loads its archives on Debian 12 too.
+The extension does nothing with the official packages. Take those of this repository, which are a development version of Symfony 8.3. Clone the tag next to the application, because the source archives of GitHub lack some packages. Composer reads the version from the branch name, so create that branch:
+
+```sh
+git clone --depth 1 --branch rust-v0.1.0 https://github.com/taciclei/symfony symfony-rust
+git -C symfony-rust switch -c 8.3
+```
+
+Then, in the directory of an application that uses Symfony 8.2:
+
+```sh
+i=0
+for directory in Component Component/Security Bundle Bridge; do
+    i=$((i+1))
+    composer config "repositories.symfony-rust-$i" "{\"type\":\"path\",\"url\":\"../symfony-rust/src/Symfony/$directory/*\",\"options\":{\"symlink\":false}}"
+done
+composer config minimum-stability dev
+composer config prefer-stable true
+composer config extra.symfony.require '8.3.*'
+sed -i.bak 's/"8\.2\.\*"/"8.3.*"/' composer.json
+composer update --with-all-dependencies
+```
+
+Do not require `symfony/symfony`: FrameworkBundle refuses it in an application. The clone must be there wherever `composer install` runs. The finished `vendor` directory works without it.
+
+This command must print `bool(true)`. Otherwise the application still uses official packages or PHP does not load the extension:
+
+```sh
+php -r 'require "vendor/autoload.php"; var_dump((new ReflectionMethod(Symfony\Component\HttpFoundation\Request::class, "getMethod"))->isInternal());'
+```
+
+### Server
+
+```sh
+unzip symfony-server-0.1.0_x86_64-linux-glibc.zip -d symfony-server
+sudo install -m 0755 symfony-server/symfony-server /usr/local/bin/symfony-server
+```
+
+The [server](server/README.md) works with and without the extension. Keep it behind a web server.
+
+### Go back
+
+Remove the `extension` line and restart PHP: Symfony then uses its PHP code. Restore the previous `composer.json` and `composer.lock` to return to the official packages. Packages made by [export-native.py](README.md#native-composer-package) require the extension, so replace them before you remove it.
+
+### Failures
+
+The project is experimental. An error inside a function of the extension becomes a PHP `Error`. An error in one of its callbacks, or a memory error, stops the PHP process. PHP-FPM and the server replace a process that stops. FrankenPHP runs all its threads in one process, so let a supervisor restart it.
 
 ## Status
 
-The macOS arm64 archives ran [Symfony Demo](DEVELOPMENT_PLAN.md#symfony-demo-check) with the same 60 responses as PHP. The [workflow](../.github/workflows/rust-package.yml) builds the Linux archives for x86_64 and arm64, with and without threads (`zts` and `nts`), and runs the project tests with them. Nothing is published: there is no release.
+The macOS arm64 archives ran [Symfony Demo](DEVELOPMENT_PLAN.md#symfony-demo-check) with the same 60 responses as PHP. The [workflow](../.github/workflows/rust-package.yml) builds the Linux archives for x86_64 and arm64, with and without threads (`zts` and `nts`), and runs the project tests with them. For thread-safe PHP, it also sends 20,000 concurrent requests to FrankenPHP with the packaged extension and compares the responses with PHP.
 
 The extension archive has the name and content that [PIE](https://github.com/php/pie) expects for `pre-packaged-binary`. PIE 1.6.4 installed the macOS archive in a private directory, and PHP loaded the extension. That test used a local copy of the GitHub interface, because PIE needs a release and a repository with its own `composer.json` of type `php-ext`, which this one cannot have:
 

@@ -8,6 +8,7 @@ on:
       - 'rust/Cargo.*'
       - 'rust/build.rs'
       - 'rust/src/**'
+      - 'rust/threads/**'
       - 'rust/tests/**'
       - 'rust/server/Cargo.*'
       - 'rust/tools/build-package.py'
@@ -76,4 +77,14 @@ jobs:
             grep PRETTY_NAME /etc/os-release
             php -d extension=/extension/symfony_rust.so -r "exit(extension_loaded(\"symfony_rust\") && defined(\"SYMFONY_RUST_ABI_1\") ? 0 : 1);"
             /server/symfony-server --help | head -n 1
+          '
+      - name: Compare the archive with PHP in FrankenPHP
+        if: matrix.threads == 'zts'
+        env:
+          IMAGE: dunglas/frankenphp@sha256:844173728f930a0d5ce86a2b75255b32966b57842f2a302c63fa2c13db687ffb # 1.14.3-php8.5
+        run: |
+          docker run --rm -v "$PWD:/app:ro" -v "$RUNNER_TEMP/extension:/extension:ro" -w /app --entrypoint bash "$IMAGE" -euc '
+            apt-get update -qq
+            apt-get install -qq --no-install-recommends python3 >/dev/null
+            python3 rust/threads/check.py /extension/symfony_rust.so --requests 5000 --rounds 4
           '

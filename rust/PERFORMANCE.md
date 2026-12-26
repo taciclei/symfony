@@ -22,7 +22,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 The JSON controller spans several components. The FrameworkBundle workload includes Doctrine and Twig in PHP. It measures boot and ten requests separately in cold CLI, warm CLI and persistent PHP-FPM. The FPM run measures the application inside the worker.
 
 | Workload | Faster / measured | Slower | Median time saved | Worst | Best |
-| --- | ---: | ---: | ---: | ---: |
+| --- | ---: | ---: | ---: | ---: | ---: |
 | [JSON controller](#json-controller) | 4/4 | 0 | +40.00% | +39.33% | +41.59% |
 | [FrameworkBundle](#bundle) | 2/6 | 4 | -1.61% | -9.55% | +14.59% |
 

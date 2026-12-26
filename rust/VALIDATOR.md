@@ -16,6 +16,8 @@
 - Every validation of an application with its own object initializer. The one of DoctrineBundle is [supported](#doctrine).
 - The first validation of each class in a request. With PHP-FPM, a request that validates one object therefore gains nothing. A worker keeps this state between requests.
 
+A lazy object of PHP can also give another result. When PHP reads a property of the class for the first time through reflection, it initializes the object, and later it does not. Rust can make that first read unnecessary.
+
 One notice can be missing. PHP repeats the deprecation of an encoding such as `HTML-ENTITIES` when a UTF-8 text was checked in between, and Rust does not call mbstring for that check.
 
 ## Doctrine
