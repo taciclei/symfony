@@ -882,19 +882,7 @@ fn prove(
 ) -> Option<Outcome> {
     let value = value.dereference();
     let groups = Groups::read(groups.dereference())?;
-    let [contexts, metadata, validators, initializers] = VALIDATOR_LAYOUT.with(|cache| {
-        Layout::read(
-            cache,
-            validator,
-            VALIDATOR,
-            [
-                "contextFactory",
-                "metadataFactory",
-                "validatorFactory",
-                "objectInitializers",
-            ],
-        )
-    })?;
+    let [contexts, metadata, validators, initializers] = validator_parts(validator)?;
     let [translator, domain] = CONTEXTS_LAYOUT.with(|cache| {
         Layout::read(
             cache,
@@ -924,7 +912,8 @@ fn prove(
             functions: 0,
             pending: false,
             open: false,
-            translator: describe.then_some(translator),
+            // The objects of an invalid value are initialized too.
+            translator: (describe || initialize).then_some(translator),
             failures: Vec::new(),
             current: 0,
             objects: OBJECTS,
@@ -988,26 +977,70 @@ fn prove(
     Some(outcome)
 }
 
-/// Return whether the value is certainly valid, or a list: the objects that PHP
-/// has to initialize before a second call, or the violations with the translator
-/// and its domain if the caller wants to describe them.
+/// Return whether the value is certainly valid, or the list of the objects that
+/// PHP has to initialize before a second call.
 #[php_function]
 pub fn symfony_rust_validates(
     validator: &Zval,
     value: &Zval,
     initialized: &Zval,
     groups: Option<&Zval>,
-    describe: Option<bool>,
+) -> Zval {
+    answer(validator, value, initialized, groups, false)
+}
+
+/// The same, but an invalid value gives the list of its violations, with the
+/// translator and its domain.
+#[php_function]
+pub fn symfony_rust_violations(
+    validator: &Zval,
+    value: &Zval,
+    initialized: &Zval,
+    groups: Option<&Zval>,
+) -> Zval {
+    answer(validator, value, initialized, groups, true)
+}
+
+/// Whether the validator has initializers.
+fn initializers_of(validator: &Zval) -> bool {
+    validator_parts(validator)
+        .and_then(|[.., initializers]| initializers.array())
+        .is_some_and(|initializers| !initializers.is_empty())
+}
+
+fn validator_parts(validator: &Zval) -> Option<[&Zval; 4]> {
+    VALIDATOR_LAYOUT.with(|cache| {
+        Layout::read(
+            cache,
+            validator,
+            VALIDATOR,
+            [
+                "contextFactory",
+                "metadataFactory",
+                "validatorFactory",
+                "objectInitializers",
+            ],
+        )
+    })
+}
+
+fn answer(
+    validator: &Zval,
+    value: &Zval,
+    initialized: &Zval,
+    groups: Option<&Zval>,
+    describe: bool,
 ) -> Zval {
     let mut result = Zval::new();
-    let describe = describe.unwrap_or(false);
     let first_call = !initialized.is_array();
-    let class = if describe {
+    // The first call of an application with initializers prepares the other one.
+    let counted = describe || (first_call && initializers_of(validator));
+    let class = if counted {
         Refusal::class(value.dereference())
     } else {
         std::ptr::null()
     };
-    if describe && first_call && Refusal::is_skipped(class) {
+    if counted && first_call && Refusal::is_skipped(class) {
         ENCODINGS.set(true);
         result.set_bool(false);
         return result;
@@ -1022,7 +1055,7 @@ pub fn symfony_rust_validates(
         &mut certain,
         &mut first,
     );
-    if describe {
+    if counted {
         match &outcome {
             // PHP loads what is missing, so the next proof can succeed.
             None if !first => Refusal::add(class, certain),
@@ -1054,5 +1087,7 @@ pub fn symfony_rust_validates(
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module.function(wrap_function!(symfony_rust_validates))
+    module
+        .function(wrap_function!(symfony_rust_validates))
+        .function(wrap_function!(symfony_rust_violations))
 }

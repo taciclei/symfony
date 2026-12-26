@@ -284,7 +284,7 @@ final class ViolationsTest extends TestCase
         $answers = 0;
         for ($i = 0; $i < 200; ++$i) {
             self::assertCount(0, $validator->validate(new BrokenValue(null)));
-            $answers += (int) (\extension_loaded('symfony_rust') ? symfony_rust_validates($validator, new BrokenValue(null), null, null, true) : true);
+            $answers += (int) (\extension_loaded('symfony_rust') ? symfony_rust_violations($validator, new BrokenValue(null), null) : true);
         }
         self::assertGreaterThan(100, $answers);
     }
@@ -486,10 +486,12 @@ final class ViolationsTest extends TestCase
                 });
             };
             $wrong = new $class('', 1);
-            // PHP reads "sku" first from an ordinary object, then no longer
-            // initializes a lazy one for this property.
-            self::assertSame(['[0].sku', '[2].sku'], self::paths($validator, [$wrong, new $class('A', 1), $lazy()]), $class);
-            self::assertSame(0, $loaded);
+            // PHP reads "sku" first from an ordinary object. Before PHP 8.5.14, it
+            // then no longer initializes a lazy one for this property.
+            $forgets = self::forgetsLazyObjects();
+            self::assertSame($forgets ? ['[0].sku', '[2].sku'] : ['[0].sku'], self::paths($validator, [$wrong, new $class('A', 1), $lazy()]), $class);
+            self::assertSame($forgets ? 0 : 1, $loaded);
+            $loaded = 0;
             self::assertSame([], self::paths(self::createValidator(), [$lazy(), new $class('A', 1)]), $class);
             self::assertSame(1, $loaded);
         }
@@ -508,8 +510,9 @@ final class ViolationsTest extends TestCase
             ++$loaded;
             $object->__construct('A', 1);
         });
-        self::assertSame(['[1].sku'], self::paths($validator, [new BrokenChild('A', 1), $lazy]));
-        self::assertSame(0, $loaded);
+        $forgets = self::forgetsLazyObjects();
+        self::assertSame($forgets ? ['[1].sku'] : [], self::paths($validator, [new BrokenChild('A', 1), $lazy]));
+        self::assertSame($forgets ? 0 : 1, $loaded);
     }
 
     public function testNoticesAboutEncodingsAreRepeated()
@@ -582,6 +585,16 @@ final class ViolationsTest extends TestCase
         return $paths;
     }
 
+    /** Whether this version of PHP has the bug GH-25238. */
+    private static function forgetsLazyObjects(): bool
+    {
+        $property = new \ReflectionProperty(BrokenLine::class, 'sku');
+        $property->isInitialized(new BrokenLine('A', 1));
+        $lazy = (new \ReflectionClass(BrokenLine::class))->newLazyGhost(static fn (BrokenLine $line) => $line->__construct('A', 1));
+
+        return !$property->isInitialized($lazy);
+    }
+
     /** A contextual validator never calls Rust. */
     private static function assertSameViolations(ValidatorInterface $validator, object $value, string|array|null $groups = null): void
     {
@@ -602,12 +615,12 @@ final class ViolationsTest extends TestCase
         $described = $expected;
         // After refusals for the same class, Rust leaves up to 64 values to PHP.
         for ($i = 0; \extension_loaded('symfony_rust') && $i <= 64; ++$i) {
-            if ($described = \is_array(symfony_rust_validates($validator, $value, null, $groups, true))) {
+            if ($described = \is_array(symfony_rust_violations($validator, $value, null, $groups))) {
                 break;
             }
         }
         self::assertSame($expected, $described);
-        // Without the last argument, violations are only a refusal.
+        // The older function only refuses an invalid value.
         self::assertFalse(\extension_loaded('symfony_rust') && symfony_rust_validates($validator, $value, null, $groups));
     }
 }

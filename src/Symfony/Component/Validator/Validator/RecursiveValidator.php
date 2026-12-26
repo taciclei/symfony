@@ -25,6 +25,7 @@ use Symfony\Component\Validator\ObjectInitializerInterface;
 use Symfony\Component\Validator\Violation\ConstraintViolationBuilder;
 
 use function symfony_rust_validates as isCertainlyValid;
+use function symfony_rust_violations as findViolations;
 
 /**
  * Recursive implementation of {@link ValidatorInterface}.
@@ -85,7 +86,9 @@ class RecursiveValidator implements ValidatorInterface
     public function validate(mixed $value, Constraint|array|null $constraints = null, string|GroupSequence|array|null $groups = null): ConstraintViolationListInterface
     {
         // Rust returns false, before any effect, if only PHP can validate the value.
-        if (null === $constraints && \defined('SYMFONY_RUST_ABI_1') && $valid = isCertainlyValid($this, $value, null, $groups, true)) {
+        // An older extension does not describe the violations.
+        $describe = null === $constraints && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_violations');
+        if (null === $constraints && \defined('SYMFONY_RUST_ABI_1') && $valid = $describe && empty($this->objectInitializers) ? findViolations($this, $value, null, $groups) : isCertainlyValid($this, $value, null, $groups)) {
             if (\is_object($valid[0] ?? null)) {
                 // An initializer can change the objects, so check them again.
                 foreach ($valid as $object) {
@@ -93,7 +96,7 @@ class RecursiveValidator implements ValidatorInterface
                         $initializer->initialize($object);
                     }
                 }
-                $valid = isCertainlyValid($this, $value, $valid, $groups, true);
+                $valid = $describe ? findViolations($this, $value, $valid, $groups) : isCertainlyValid($this, $value, $valid, $groups);
             }
             if ($valid) {
                 $violations = new ConstraintViolationList();

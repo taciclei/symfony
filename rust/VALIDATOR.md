@@ -21,6 +21,8 @@ A lazy object of PHP can also give another result. When PHP reads a property of 
 
 PHP code can also read these reflections before the first validation, with `isPublic()` of the metadata for example. Rust then assumes that PHP has already read the property.
 
+With initializers, the first call only lists the objects, and `symfony_rust_violations()` then describes the violations.
+
 After five refusals in a row for the same class, Rust leaves the next values of this class to PHP, and tries again after 2 to 64 values. A constraint that Rust does not know has this effect at once. An object that only PHP can validate therefore costs almost nothing more.
 
 One notice can be missing. PHP repeats the deprecation of an encoding such as `HTML-ENTITIES` when a UTF-8 text was checked in between. Rust does the same after a validation by PHP, but does not see that the application itself has used mbstring with such an encoding.
