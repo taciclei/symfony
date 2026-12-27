@@ -1,10 +1,10 @@
 //! What each standard constraint certainly accepts or refuses.
-use super::text::{EMAIL, Number, email};
+use super::text::{EMAIL, Number, email, loose_uuid, uuid};
 use super::violations::option;
 use super::{
     FOR_BYTES, FOR_CHOICES, FOR_EMAIL, FOR_KIND, FOR_LENGTH, FOR_LIST, FOR_NUMBER, FOR_RANGE,
-    FOR_RANGE_TEXT, FOR_REGEX, FOR_TYPE, FOR_TYPES, LONG, Proof, STARTED, forget_pattern_error,
-    standard_casts,
+    FOR_RANGE_TEXT, FOR_REGEX, FOR_TYPE, FOR_TYPES, FOR_ULID, FOR_ULID_PATTERN, FOR_UUID,
+    FOR_UUID_LOOSE, FOR_UUID_VARIANT, LONG, Proof, STARTED, forget_pattern_error, standard_casts,
 };
 use crate::values::{Layout, packed, slot, visit};
 use ext_php_rs::flags::DataType;
@@ -19,6 +19,8 @@ unsafe extern "C" {
         subject: *const Zval,
         result: *mut Zval,
     ) -> bool;
+    /// `$left <=> $right`
+    fn symfony_zend_compare(left: *const Zval, right: *const Zval) -> i32;
 }
 
 // IS_STR_INTERNED and IS_STR_VALID_UTF8
@@ -28,12 +30,13 @@ const VALID_UTF8: u32 = 1 << 9;
 /// Why PHP adds a violation, with what the message needs.
 #[derive(Clone, Copy)]
 pub(super) enum Reason {
-    Blank,
-    Null,
+    /// The code of a violation that only shows the value.
+    Value(&'static str),
+    /// The same, with the format of the constraint.
+    Ulid(&'static str),
     Charset,
     Long(usize),
     Short(usize),
-    Email,
     /// The code of the violation.
     Comparison(&'static str),
     Outside,
@@ -60,8 +63,8 @@ impl Reason {
             }
         };
         Some(match self {
-            // Their limits are numbers.
-            Self::Comparison(_) => FOR_NUMBER | FOR_KIND,
+            Self::Value(_) => number(value),
+            Self::Comparison(_) => number(value) | number(option(constraint, "value")?) | FOR_KIND,
             Self::Outside | Self::Low | Self::High => FOR_NUMBER,
             Self::Type => number(value) | FOR_TYPES,
             Self::Choice(item) => {
@@ -87,6 +90,8 @@ impl Reason {
 pub(super) enum Check {
     Valid,
     Failed(Reason),
+    /// UuidValidator can add up to three violations.
+    Several([Option<Reason>; 3]),
 }
 
 impl Check {
@@ -107,6 +112,13 @@ enum Kind {
     Email,
     /// Whether the constraint accepts each order of the value and its limit.
     Comparison(Validator, Ordering, bool, &'static str),
+    /// Whether PHP also compares the types, and the expected result.
+    Equality(Validator, bool, bool, &'static str),
+    IsTrue,
+    IsFalse,
+    IsNull,
+    Uuid,
+    Ulid,
     Range,
     Choice,
     Count,
@@ -130,6 +142,15 @@ pub(super) enum Validator {
     Count,
     Type,
     Regex,
+    EqualTo,
+    NotEqualTo,
+    IdenticalTo,
+    NotIdenticalTo,
+    IsTrue,
+    IsFalse,
+    IsNull,
+    Uuid,
+    Ulid,
 }
 
 impl Validator {
@@ -162,7 +183,16 @@ impl Validator {
             Choice,
             Count,
             Type,
-            Regex
+            Regex,
+            EqualTo,
+            NotEqualTo,
+            IdenticalTo,
+            NotIdenticalTo,
+            IsTrue,
+            IsFalse,
+            IsNull,
+            Uuid,
+            Ulid
         )
     }
 }
@@ -232,6 +262,47 @@ impl Known {
                     ),
                     &["value", "propertyPath"],
                 ),
+                b"EqualTo" => (
+                    Kind::Equality(
+                        Validator::EqualTo,
+                        false,
+                        true,
+                        "478618a7-95ba-473d-9101-cabd45e49115",
+                    ),
+                    &["value", "propertyPath"],
+                ),
+                b"NotEqualTo" => (
+                    Kind::Equality(
+                        Validator::NotEqualTo,
+                        false,
+                        false,
+                        "aa2e33da-25c8-4d76-8c6c-812f02ea89dd",
+                    ),
+                    &["value", "propertyPath"],
+                ),
+                b"IdenticalTo" => (
+                    Kind::Equality(
+                        Validator::IdenticalTo,
+                        true,
+                        true,
+                        "2a8cc50f-58a2-4536-875e-060a2ce69ed5",
+                    ),
+                    &["value", "propertyPath"],
+                ),
+                b"NotIdenticalTo" => (
+                    Kind::Equality(
+                        Validator::NotIdenticalTo,
+                        true,
+                        false,
+                        "4aaac518-0dda-4129-a6d9-e216b9b454a0",
+                    ),
+                    &["value", "propertyPath"],
+                ),
+                b"IsTrue" => (Kind::IsTrue, &[]),
+                b"IsFalse" => (Kind::IsFalse, &[]),
+                b"IsNull" => (Kind::IsNull, &[]),
+                b"Uuid" => (Kind::Uuid, &["versions", "strict", "normalizer"]),
+                b"Ulid" => (Kind::Ulid, &["format"]),
                 b"Range" => (
                     Kind::Range,
                     &["min", "max", "minPropertyPath", "maxPropertyPath"],
@@ -264,12 +335,17 @@ impl Known {
             Kind::NotNull => Validator::NotNull,
             Kind::Length => Validator::Length,
             Kind::Email => Validator::Email,
-            Kind::Comparison(validator, ..) => validator,
+            Kind::Comparison(validator, ..) | Kind::Equality(validator, ..) => validator,
             Kind::Range => Validator::Range,
             Kind::Choice => Validator::Choice,
             Kind::Count => Validator::Count,
             Kind::Type => Validator::Type,
             Kind::Regex => Validator::Regex,
+            Kind::IsTrue => Validator::IsTrue,
+            Kind::IsFalse => Validator::IsFalse,
+            Kind::IsNull => Validator::IsNull,
+            Kind::Uuid => Validator::Uuid,
+            Kind::Ulid => Validator::Ulid,
         }
     }
 }
@@ -301,6 +377,22 @@ fn number(value: &Zval) -> Option<Number> {
 /// The type of a limit differs from the one of a text that contains it.
 fn limit(value: &Zval) -> Option<Number> {
     number(value).filter(|_| !value.is_string())
+}
+
+/// The type of a value that PHP compares without any code or warning.
+fn scalar(value: &Zval) -> Option<DataType> {
+    match value.get_type() {
+        DataType::True | DataType::False => Some(DataType::Bool),
+        DataType::Double if value.double()?.is_nan() => None,
+        kind @ (DataType::Long | DataType::Double | DataType::String) => Some(kind),
+        _ => None,
+    }
+}
+
+fn is_text(value: &Zval, text: &[u8]) -> bool {
+    value
+        .zend_str()
+        .is_some_and(|value| value.as_bytes() == text)
 }
 
 /// `in_array($value, $choices, true)`
@@ -418,10 +510,13 @@ impl Proof<'_> {
                         DataType::Object(_) if standard_casts(value.object()?) => true,
                         _ => return None,
                     },
-                    Reason::Blank,
+                    Reason::Value("c1051bb4-d103-4f74-8988-acbcafc7fdc3"),
                 )
             }
-            Kind::NotNull => Check::new(!absent, Reason::Null),
+            Kind::NotNull => Check::new(
+                !absent,
+                Reason::Value("ad32d13f-c3d4-423b-909a-857b961eb720"),
+            ),
             _ if absent && !matches!(known.kind, Kind::Choice) => Check::Valid,
             Kind::Length => {
                 let text = value.zend_str()?.as_bytes();
@@ -466,7 +561,10 @@ impl Proof<'_> {
                 if !forget_pattern_error() {
                     return None;
                 }
-                Check::new(email(text, without_domain), Reason::Email)
+                Check::new(
+                    email(text, without_domain),
+                    Reason::Value("bd79c0ab-ddba-46cc-a703-a7a4b08de310"),
+                )
             }
             Kind::Comparison(_, order, equal, code) => {
                 if !field(1).is_null() {
@@ -477,6 +575,103 @@ impl Proof<'_> {
                     found == order || (equal && found == Ordering::Equal),
                     Reason::Comparison(code),
                 )
+            }
+            Kind::Equality(_, identical, expected, code) => {
+                let limit = field(0);
+                if !field(1).is_null() {
+                    return None;
+                }
+                let (kind, other) = (scalar(value)?, scalar(limit)?);
+                let same = if identical && kind != other {
+                    false
+                } else if identical && value.is_string() {
+                    is_text(limit, value.zend_str()?.as_bytes())
+                } else {
+                    // SAFETY: These values are no objects, so this runs no PHP code.
+                    unsafe { symfony_zend_compare(value, limit) == 0 }
+                };
+                Check::new(same == expected, Reason::Comparison(code))
+            }
+            Kind::IsTrue => Check::new(
+                value.bool() == Some(true) || value.long() == Some(1) || is_text(value, b"1"),
+                Reason::Value("2beabf1c-54c0-4882-a928-05249b26e23b"),
+            ),
+            Kind::IsFalse => Check::new(
+                value.bool() == Some(false) || value.long() == Some(0) || is_text(value, b"0"),
+                Reason::Value("d53a91b0-def3-426a-83d7-269da7ab4200"),
+            ),
+            Kind::IsNull => Check::Failed(Reason::Value("60d2f30b-8cfa-4372-b155-9656634de120")),
+            Kind::Uuid => {
+                let text = value.zend_str()?.as_bytes();
+                if !field(2).is_null() {
+                    return None;
+                }
+                let strict = field(1).bool()?;
+                let digits = if strict {
+                    text
+                } else {
+                    self.functions |= FOR_UUID_LOOSE;
+                    loose_uuid(text)
+                };
+                match digits.first() {
+                    None if text.is_empty() => return Some(Check::Valid),
+                    // PHP does not call the same functions.
+                    None | Some(b'-') => return None,
+                    Some(_) => self.functions |= FOR_UUID,
+                }
+                self.uuid(digits, strict, field(0))?
+            }
+            Kind::Ulid => {
+                let text = value.zend_str()?.as_bytes();
+                if text.is_empty() {
+                    return Some(Check::Valid);
+                }
+                let format = field(0).zend_str()?.as_bytes();
+                let (size, others): (_, &[u8]) = match format {
+                    b"base32" => (26, b"ILOUilou"),
+                    b"base58" => (22, b"0IOl"),
+                    b"rfc4122" => (36, b""),
+                    _ => return None,
+                };
+                if text.len() != size {
+                    return Some(Check::Failed(Reason::Ulid(if text.len() < size {
+                        "7b44804e-37d5-4df4-9bdd-b738d4a45bb4"
+                    } else {
+                        "9608249f-6da1-4d53-889e-9864b58c4d37"
+                    })));
+                }
+                self.functions |= FOR_ULID;
+                let digit = |byte: u8| match others {
+                    b"" => byte.is_ascii_hexdigit() || byte == b'-',
+                    _ => byte.is_ascii_alphanumeric() && !others.contains(&byte),
+                };
+                if !text.iter().all(|&byte| digit(byte)) {
+                    return Some(Check::Failed(Reason::Ulid(
+                        "e4155739-5135-4258-9c81-ae7b44b5311e",
+                    )));
+                }
+                match size {
+                    26 => Check::new(
+                        text[0] <= b'7',
+                        Reason::Ulid("df8cfb9a-ce6d-4a69-ae5a-eea7ab6f278b"),
+                    ),
+                    36 => {
+                        self.functions |= FOR_ULID_PATTERN;
+                        if !forget_pattern_error() {
+                            return None;
+                        }
+                        let hyphens = text.iter().enumerate();
+                        Check::new(
+                            hyphens
+                                .map(|(index, &byte)| {
+                                    (byte == b'-', matches!(index, 8 | 13 | 18 | 23))
+                                })
+                                .all(|(hyphen, expected)| hyphen == expected),
+                            Reason::Ulid("34d5cdd7-5aac-4ba0-b9a2-b45e0bab3e2e"),
+                        )
+                    }
+                    _ => Check::Valid,
+                }
             }
             Kind::Range => {
                 if !field(2).is_null() || !field(3).is_null() {
@@ -589,6 +784,49 @@ impl Proof<'_> {
                 // The result is false after an error, which PCRE remembers.
                 Check::new(result.long() == Some(expected), Reason::Pattern)
             }
+        })
+    }
+
+    /// The errors of a text that is not empty, in the order of PHP.
+    fn uuid(&mut self, text: &[u8], strict: bool, versions: &Zval) -> Option<Check> {
+        if let Some(code) = uuid(text, strict) {
+            return Some(Check::Failed(Reason::Value(code)));
+        }
+        if !strict {
+            return Some(Check::Valid);
+        }
+        self.functions |= FOR_UUID_VARIANT;
+        let versions = packed(versions.array()?)?;
+        let version = char::from(text[14]).to_digit(10).map(i64::from);
+        let mut known = false;
+        for allowed in versions {
+            known |= Some(allowed.dereference().long()?) == version;
+        }
+        let failed = |failed: bool, code| failed.then_some(Reason::Value(code));
+        let errors = [
+            failed(text.len() > 36, "494897dd-36f8-4d31-8923-71a8d5f3000d"),
+            failed(
+                !known,
+                // Uuid::TIME_BASED_VERSIONS
+                if versions
+                    .iter()
+                    .map(|version| version.dereference().long())
+                    .eq([Some(1), Some(6), Some(7)])
+                {
+                    "484081ca-6fbd-11ed-ade8-a3bdfd0fcf2f"
+                } else {
+                    "21ba13b4-b185-4882-ac6f-d147355987eb"
+                },
+            ),
+            failed(
+                !matches!(text[19], b'8' | b'9' | b'a' | b'b' | b'A' | b'B'),
+                "164ef693-2b9d-46de-ad7f-836201f0c2db",
+            ),
+        ];
+        Some(if errors.iter().all(Option::is_none) {
+            Check::Valid
+        } else {
+            Check::Several(errors)
         })
     }
 

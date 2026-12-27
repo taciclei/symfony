@@ -107,13 +107,14 @@ impl Failure {
         let mut plural = Zval::new();
         let mut parameters = Parameters::new();
         let (message, code) = match self.reason {
-            Reason::Blank => {
+            Reason::Value(code) => {
                 parameters.add("{{ value }}", format(value)?)?;
-                ("message", "c1051bb4-d103-4f74-8988-acbcafc7fdc3")
+                ("message", code)
             }
-            Reason::Null => {
+            Reason::Ulid(code) => {
                 parameters.add("{{ value }}", format(value)?)?;
-                ("message", "ad32d13f-c3d4-423b-909a-857b961eb720")
+                parameters.add("{{ format }}", copy(option("format")?))?;
+                ("message", code)
             }
             Reason::Charset => {
                 parameters.add("{{ value }}", format(value)?)?;
@@ -156,13 +157,14 @@ impl Failure {
                     _ => ("minMessage", "bef8e338-6ae5-4caf-b8e2-50e7b0579e69"),
                 }
             }
-            Reason::Email => {
-                parameters.add("{{ value }}", format(value)?)?;
-                ("message", "bd79c0ab-ddba-46cc-a703-a7a4b08de310")
-            }
             Reason::Comparison(code) => {
                 let limit = option("value")?;
-                let kind = if limit.is_long() { "int" } else { "float" };
+                let kind = match limit.get_type() {
+                    DataType::Long => "int",
+                    DataType::Double => "float",
+                    DataType::String => "string",
+                    _ => "bool",
+                };
                 parameters.add("{{ value }}", format(value)?)?;
                 parameters.add("{{ compared_value }}", format(limit)?)?;
                 parameters.add("{{ compared_value_type }}", text(kind.as_bytes()))?;

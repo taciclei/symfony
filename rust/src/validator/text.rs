@@ -42,6 +42,52 @@ pub(super) fn email(value: &[u8], without_domain: bool) -> bool {
         })
 }
 
+/// The text that UuidValidator checks when it is not strict.
+pub(super) fn loose_uuid(value: &[u8]) -> &[u8] {
+    let wrapper = |byte: &u8| b"[]{}".contains(byte);
+    let start = value.iter().take_while(|byte| wrapper(byte)).count();
+    let end = value[start..].iter().rev().take_while(|byte| wrapper(byte));
+    &value[start..value.len() - end.count()]
+}
+
+/// The code of the error that ends UuidValidator::validateStrict() or
+/// UuidValidator::validateLoose().
+pub(super) fn uuid(value: &[u8], strict: bool) -> Option<&'static str> {
+    const TOO_SHORT: &str = "aa314679-dac9-4f54-bf97-b2049df8f2a3";
+    const TOO_LONG: &str = "494897dd-36f8-4d31-8923-71a8d5f3000d";
+    const CHARACTERS: &str = "51120b12-a2bc-41bf-aa53-cd73daf330d0";
+    const HYPHEN: &str = "98469c83-0309-4f5d-bf95-a496dcaa869c";
+    let (mut hyphen, mut size) = if strict { (8, 36) } else { (4, 39) };
+    let mut index = 0;
+    while index < size {
+        let Some(byte) = value.get(index) else {
+            return Some(TOO_SHORT);
+        };
+        if *byte == b'-' {
+            if index != hyphen {
+                return Some(HYPHEN);
+            }
+            if !strict || hyphen < 23 {
+                hyphen += 5;
+            }
+        } else {
+            if index == hyphen && !strict {
+                hyphen += 4;
+                size -= 1;
+            }
+            if !byte.is_ascii_hexdigit() {
+                return Some(CHARACTERS);
+            }
+            if index == hyphen && strict {
+                return Some(HYPHEN);
+            }
+        }
+        index += 1;
+    }
+    // The strict validator continues after this error.
+    (!strict && value.len() > index).then_some(TOO_LONG)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Number {
     Integer(i64),
@@ -81,7 +127,7 @@ impl Number {
 
 #[cfg(test)]
 mod tests {
-    use super::{Number, email};
+    use super::{Number, email, loose_uuid, uuid};
     use std::cmp::Ordering;
 
     #[test]
@@ -116,6 +162,23 @@ mod tests {
             format!("{}@b.c", "a".repeat(1000)).as_bytes(),
             false
         ));
+    }
+
+    #[test]
+    fn uuids() {
+        let text = b"018f4b5e-7c1a-7b3e-9d2f-3a4b5c6d7e8f";
+        assert_eq!(uuid(text, true), None);
+        assert_eq!(uuid(b"018f4b5e7c1a7b3e9d2f3a4b5c6d7e8f", false), None);
+        assert_eq!(
+            uuid(b"018f-4b5e-7c1a-7b3e-9d2f-3a4b-5c6d-7e8f", false),
+            None
+        );
+        for size in 0..text.len() {
+            assert!(uuid(&text[..size], true).is_some());
+        }
+        assert_eq!(uuid(text, false), None);
+        assert_eq!(loose_uuid(b"[{a-}b]"), b"a-}b");
+        assert_eq!(loose_uuid(b"{}["), b"");
     }
 
     #[test]

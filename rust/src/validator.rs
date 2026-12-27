@@ -17,7 +17,7 @@ mod constraints;
 mod text;
 mod violations;
 
-use constraints::Check;
+use constraints::{Check, Reason};
 use violations::{Failure, Path, Step, list};
 
 const VALIDATOR: &[u8] = br"Symfony\Component\Validator\Validator\RecursiveValidator";
@@ -74,6 +74,11 @@ const FOR_NUMBER: u32 = 1 << 10;
 const FOR_KIND: u32 = 1 << 11;
 const FOR_CHOICES: u32 = 1 << 12;
 const FOR_TYPES: u32 = 1 << 13;
+const FOR_UUID: u32 = 1 << 14;
+const FOR_UUID_LOOSE: u32 = 1 << 15;
+const FOR_UUID_VARIANT: u32 = 1 << 16;
+const FOR_ULID: u32 = 1 << 17;
+const FOR_ULID_PATTERN: u32 = 1 << 18;
 
 /// PHP reads a longer text itself if it has to validate the object anyway.
 const LONG: usize = 1 << 12;
@@ -249,14 +254,18 @@ fn standard_functions() -> u32 {
         | group!(FOR_PROPERTY, r"mapping\" "property_exists")
         | group!(FOR_BYTES, r"constraints\" "mb_check_encoding")
         | group!(FOR_LENGTH, r"constraints\" "mb_strlen")
-        | group!(FOR_EMAIL | FOR_REGEX, r"constraints\" "preg_match")
+        | group!(FOR_EMAIL | FOR_REGEX | FOR_ULID_PATTERN, r"constraints\" "preg_match")
         | group!(FOR_RANGE | FOR_RANGE_TEXT, r"constraints\" "is_numeric")
         | group!(FOR_TYPE, r"constraints\" "strtolower")
         | group!(FOR_LIST, r"constraints\" "array_is_list")
         | group!(FOR_NUMBER, "" "is_nan")
         | group!(FOR_KIND, "" "get_debug_type")
         | group!(FOR_CHOICES, "" "implode")
-        | group!(FOR_TYPES, r"constraints\" "implode");
+        | group!(FOR_TYPES, r"constraints\" "implode")
+        | group!(FOR_UUID, r"constraints\" "ctype_xdigit")
+        | group!(FOR_UUID_LOOSE, r"constraints\" "trim")
+        | group!(FOR_UUID_VARIANT, r"constraints\" "hexdec")
+        | group!(FOR_ULID, r"constraints\" "strspn");
     FUNCTIONS.set((count, groups));
     groups
 }
@@ -632,19 +641,32 @@ impl Proof<'_> {
             return Some(());
         }
         match self.check(&known, object, value)? {
-            Check::Valid => (),
-            Check::Failed(reason) => {
-                // PHP describes a resource itself.
-                if value.is_resource()
-                    || (self.failures.is_empty() && !is_known_translator(self.translator?))
-                {
-                    return None;
-                }
-                self.functions |= reason.functions(value, object)?;
-                self.failures
-                    .push(Failure::new(constraint, value, path, reason));
-            }
+            Check::Valid => Some(()),
+            Check::Failed(reason) => self.fail(constraint, object, value, path, reason),
+            Check::Several(reasons) => reasons
+                .into_iter()
+                .flatten()
+                .try_for_each(|reason| self.fail(constraint, object, value, path, reason)),
         }
+    }
+
+    fn fail(
+        &mut self,
+        constraint: &Zval,
+        object: &ZendObject,
+        value: &Zval,
+        path: &Path,
+        reason: Reason,
+    ) -> Option<()> {
+        // PHP describes a resource itself.
+        if value.is_resource()
+            || (self.failures.is_empty() && !is_known_translator(self.translator?))
+        {
+            return None;
+        }
+        self.functions |= reason.functions(value, object)?;
+        self.failures
+            .push(Failure::new(constraint, value, path, reason));
         Some(())
     }
 }
