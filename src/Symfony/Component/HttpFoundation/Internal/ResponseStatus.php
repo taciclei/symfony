@@ -64,7 +64,7 @@ if (!trait_exists(ResponseStatus::class, false)) {
          */
         public function getStatusCode(): int
         {
-            return $this->statusCode;
+            return $this->readStatusCodeScoped();
         }
 
         /**

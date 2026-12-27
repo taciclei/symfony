@@ -47,11 +47,7 @@ if (!trait_exists(RequestStackMethods::class, false)) {
                 }
             }
 
-            if (!$this->requests) {
-                return null;
-            }
-
-            return array_pop($this->requests);
+            return $this->readStack(-1);
         }
 
         public function getCurrentRequest(): ?Request

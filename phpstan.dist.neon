@@ -45,6 +45,16 @@ parameters:
         -
             message: '#^Method Symfony\\Component\\HttpFoundation\\Request\:\:(check|read)\w+Scoped\(\) is unused\.$#'
             path: src/Symfony/Component/HttpFoundation/Request.php
+        # only the traits that OPcache preloads call this private method
+        -
+            message: '#^Method Symfony\\Component\\HttpFoundation\\ParameterBag\:\:readPresenceScoped\(\) is unused\.$#'
+            path: src/Symfony/Component/HttpFoundation/ParameterBag.php
+        # class_alias() gives these traits the name that the classes use
+        -
+            message: '#^Trait Symfony\\Component\\(DependencyInjection|HttpFoundation)\\Internal\\Preloaded\w+ is used zero times and is not analysed\.$#'
+            paths:
+                - src/Symfony/Component/DependencyInjection/Internal/ContainerAvailability.php
+                - src/Symfony/Component/HttpFoundation/Internal/ParameterBagMethods.php
         # the $groups argument is declared on the final AttributeMetadata, and left commented
         # out on the interface so implementers are not forced to add it
         -
