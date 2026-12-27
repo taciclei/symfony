@@ -74,6 +74,8 @@ class ServicesResetter implements ServicesResetterInterface
 
     /**
      * @param list<string|array{string, bool, 'flag'|'only'|null}> $methods
+     *
+     * @psalm-suppress UndefinedClass
      */
     private function resetInstance(object $service, array $methods, ?\Throwable &$throwable, bool $shutdown): void
     {
@@ -98,7 +100,11 @@ class ServicesResetter implements ServicesResetterInterface
 
         // False means the native lazy check passed but some entries require
         // live PHP lookups. Null leaves the lazy check to the proxy itself.
-        if (null === $calls && $this->isUninitializedLazyObject($service)) {
+        if (null === $calls && (
+            ($service instanceof LazyObjectInterface && !$service->isLazyObjectInitialized(true))
+            || ($service instanceof LazyLoadingInterface && !$service->isProxyInitialized())
+            || (self::$reflectors[$service::class] ??= new \ReflectionClass($service))->isUninitializedLazyObject($service)
+        )) {
             return;
         }
 
@@ -136,20 +142,6 @@ class ServicesResetter implements ServicesResetterInterface
                 $throwable ??= $e;
             }
         }
-    }
-
-    /** @psalm-suppress UndefinedClass */
-    private function isUninitializedLazyObject(object $service): bool
-    {
-        if ($service instanceof LazyObjectInterface && !$service->isLazyObjectInitialized(true)) {
-            return true;
-        }
-
-        if ($service instanceof LazyLoadingInterface && !$service->isProxyInitialized()) {
-            return true;
-        }
-
-        return (self::$reflectors[$service::class] ??= new \ReflectionClass($service))->isUninitializedLazyObject($service);
     }
 }
 

@@ -47,6 +47,10 @@ class ServiceLocator implements ServiceCollectionInterface
     public function get(string $id): mixed
     {
         $context = $this->externalId;
+        if (!$context && !\defined('SYMFONY_RUST_ABI_1')) {
+            return $this->doGet($id);
+        }
+
         $factory = \defined('SYMFONY_RUST_ABI_1') ? beginFactory() : null;
         if (null === $factory && !$context) {
             return $this->doGet($id);

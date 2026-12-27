@@ -44,7 +44,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getRealMethod(): string
         {
-            return \defined('SYMFONY_RUST_ABI_1') ? readString() : $this->readRealMethodScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readString() : strtoupper($this->server->get('REQUEST_METHOD', 'GET'));
         }
 
         /**
@@ -54,7 +54,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function isMethod(string $method): bool
         {
-            return \defined('SYMFONY_RUST_ABI_1') ? checkRequest() : $this->checkMethodScoped($method);
+            return \defined('SYMFONY_RUST_ABI_1') ? checkRequest() : $this->getMethod() === strtoupper($method);
         }
 
         /**
@@ -64,7 +64,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function isMethodSafe(): bool
         {
-            return \defined('SYMFONY_RUST_ABI_1') ? checkRequest() : $this->checkMethodSafeScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? checkRequest() : \in_array($this->getMethod(), ['GET', 'HEAD', 'OPTIONS', 'TRACE', 'QUERY'], true);
         }
 
         /**
@@ -72,7 +72,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function isMethodIdempotent(): bool
         {
-            return \defined('SYMFONY_RUST_ABI_1') ? checkRequest() : $this->checkMethodIdempotentScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? checkRequest() : \in_array($this->getMethod(), ['HEAD', 'GET', 'PUT', 'DELETE', 'TRACE', 'OPTIONS', 'PURGE', 'QUERY'], true);
         }
 
         /**
@@ -82,7 +82,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function isMethodCacheable(): bool
         {
-            return \defined('SYMFONY_RUST_ABI_1') ? checkRequest() : $this->checkMethodCacheableScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? checkRequest() : \in_array($this->getMethod(), ['GET', 'HEAD', 'QUERY'], true);
         }
 
         /**
@@ -101,7 +101,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getPathInfo(): string
         {
-            return \defined('SYMFONY_RUST_ABI_1') ? readString() : $this->readPathInfoScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readString() : $this->pathInfo ??= $this->preparePathInfo();
         }
 
         /**
@@ -118,7 +118,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getBasePath(): string
         {
-            return \defined('SYMFONY_RUST_ABI_1') ? readString() : $this->readBasePathScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readString() : $this->basePath ??= $this->prepareBasePath();
         }
 
         /**
@@ -128,7 +128,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getRequestUri(): string
         {
-            return \defined('SYMFONY_RUST_ABI_1') ? readString() : $this->readRequestUriScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readString() : $this->requestUri ??= $this->prepareRequestUri();
         }
 
         /**

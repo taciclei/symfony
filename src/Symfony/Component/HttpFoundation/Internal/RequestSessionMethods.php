@@ -62,7 +62,11 @@ if (!trait_exists(RequestSessionMethods::class, false)) {
                 return hasRequestSession();
             }
 
-            return $this->readSessionPresenceScoped($skipIfUninitialized);
+            if (\defined('SYMFONY_RUST_ABI_1')) {
+                return $this->readSessionPresenceScoped($skipIfUninitialized);
+            }
+
+            return null !== $this->session && (!$skipIfUninitialized || $this->session instanceof SessionInterface);
         }
     }
 }
