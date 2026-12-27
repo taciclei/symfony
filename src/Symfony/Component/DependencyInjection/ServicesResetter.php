@@ -48,15 +48,16 @@ class ServicesResetter implements ServicesResetterInterface
     public function reset(bool $shutdown = false): void
     {
         $throwable = null;
+        $native = \defined('SYMFONY_RUST_ABI_1');
 
         try {
             foreach ($this->resettableServices as $id => $service) {
-                $this->resetInstance($service, (array) $this->resetMethods[$id], $throwable, $shutdown);
+                $this->resetInstance($service, (array) $this->resetMethods[$id], $throwable, $shutdown, $native);
             }
 
             if (null !== $this->resetMap) {
                 foreach ($this->resetMap as $service => $methods) {
-                    $this->resetInstance($service, $methods, $throwable, $shutdown);
+                    $this->resetInstance($service, $methods, $throwable, $shutdown, $native);
                 }
             }
         } finally {
@@ -77,11 +78,11 @@ class ServicesResetter implements ServicesResetterInterface
      *
      * @psalm-suppress UndefinedClass
      */
-    private function resetInstance(object $service, array $methods, ?\Throwable &$throwable, bool $shutdown): void
+    private function resetInstance(object $service, array $methods, ?\Throwable &$throwable, bool $shutdown, bool $native): void
     {
         // A prepared list contains names for ordinary calls and the original
         // tuples for methods that accept the shutdown argument.
-        $calls = \defined('SYMFONY_RUST_ABI_1') ? resetCalls($service, $methods, $shutdown) : null;
+        $calls = $native ? resetCalls($service, $methods, $shutdown) : null;
         if (\is_array($calls)) {
             foreach ($calls as $call) {
                 try {

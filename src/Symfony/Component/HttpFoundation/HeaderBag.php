@@ -166,7 +166,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
             return symfony_rust_header_get($this, $key, $default);
         }
 
-        $headers = $this->all($key);
+        $headers = self::class === $this::class ? $this->headers[strtr($key, self::UPPER, self::LOWER)] ?? [] : $this->all($key);
 
         if (!$headers) {
             return $default;
@@ -232,7 +232,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
             return symfony_rust_header_has($this, $key);
         }
 
-        return \array_key_exists(strtr($key, self::UPPER, self::LOWER), $this->all());
+        return \array_key_exists(strtr($key, self::UPPER, self::LOWER), self::class === $this::class ? $this->headers : $this->all());
     }
 
     /**
