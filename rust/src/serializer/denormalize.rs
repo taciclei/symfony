@@ -250,18 +250,15 @@ impl Denormalizer {
     }
 
     fn cached(&self, key: &Zval) -> Option<Zval> {
-        let plans = self.base.field("normalizationPlans")?.array()?;
+        let [_, _, plans] = own(&self.base.normalizer)?;
+        let plans = plans.array()?;
         lookup_string(plans, key).map(copy)
     }
 
-    // The rows of a class. Null means that PHP must build its objects.
-    // The parent is the class whose discriminator map gave this one.
-    fn class_plan(
-        &mut self,
-        class: &str,
-        entry: &ClassEntry,
-        parent: Option<&str>,
-    ) -> PhpResult<(Zval, bool)> {
+    // The key and the rows of a class, or its discriminator map as a list.
+    // Without an array, PHP must build the objects. The parent is the class
+    // whose map gave this one.
+    fn class_plan(&mut self, class: &str, parent: Option<&str>) -> PhpResult<(Zval, Zval)> {
         let groups = &self.base.options.groups;
         let key = text(&match parent {
             Some(parent) => format!("m\0{parent}\0{class}\0{groups}"),
@@ -271,39 +268,38 @@ impl Denormalizer {
         // more than one object. PHP handles the first object of each class.
         let seen = match self.cached(&key) {
             Some(plan) if plan.is_long() => plan.long().unwrap_or_default(),
-            // A discriminator map is a list, and the rows of a class are not.
-            Some(plan) => {
-                let supported = plan.array().is_some_and(|rows| packed(rows).is_none());
-                return Ok((key, supported));
-            }
+            Some(plan) => return Ok((key, plan)),
             None if parent.is_some() => FIRST,
             None => 0,
         };
         if seen < FIRST {
             self.base.store(&key, (seen + 1).into_zval(false)?)?;
-            return Ok((key, false));
+            return Ok((key, Zval::null()));
         }
+        let plan = self.new_plan(class, parent)?;
+        self.base.store(&key, copy(&plan))?;
+        Ok((key, plan))
+    }
+
+    fn new_plan(&mut self, class: &str, parent: Option<&str>) -> PhpResult<Zval> {
+        let Some(entry) = ClassEntry::try_find(class).filter(|entry| entry.name() == Some(class))
+        else {
+            return Ok(Zval::null());
+        };
         if parent.is_none()
             && let Some(map) = self.map(class)?
         {
-            self.base.store(&key, map)?;
-            return Ok((key, false));
+            return Ok(map);
         }
-        let supported = self.supported(class, entry, parent)?;
-        let parameters = if supported {
-            self.parameters(class, entry)?
-        } else {
-            None
-        };
-        let supported = parameters.is_some();
         let mut plan = Zval::null();
-        if let Some(parameters) = parameters {
+        if self.supported(class, entry, parent)?
+            && let Some(parameters) = self.parameters(class, entry)?
+        {
             // The input cannot use the empty key.
             plan = Zval::new_array();
             insert(&mut plan, &text("")?, parameters)?;
         }
-        self.base.store(&key, plan)?;
-        Ok((key, supported))
+        Ok(plan)
     }
 
     // The key, property, default type and classes of a discriminator map.
@@ -346,23 +342,6 @@ impl Denormalizer {
             crate::listener_array(&mut map)?.push(value)?;
         }
         Ok(Some(map))
-    }
-
-    // The class that the map chooses. PHP reports the missing and wrong types.
-    fn mapped(&self, plan: &Zval, entries: &ZendHashTable) -> Option<String> {
-        let map = self.cached(plan)?;
-        let [key, property, default, classes] = packed(map.array()?)? else {
-            return None;
-        };
-        let find = |name| lookup_string(entries, name).filter(|value| !value.is_null());
-        let kind = match (find(key), find(property)) {
-            (Some(kind), _) => kind,
-            // PHP triggers a deprecation for this key.
-            (None, Some(_)) => return None,
-            (None, None) => default,
-        };
-        kind.str()?;
-        lookup_string(classes.array()?, kind)?.string()
     }
 
     fn supported(
@@ -1000,25 +979,20 @@ impl Denormalizer {
         let Some(entries) = data.array().filter(|_| self.depth < DEPTH) else {
             return Ok(None);
         };
+        let (plan, known) = self.class_plan(class, parent)?;
+        let Some(rows) = known.array() else {
+            return Ok(None);
+        };
+        if let Some(map) = packed(rows) {
+            return match mapped(map, entries) {
+                Some(mapped) => self.apply_to(data, &mapped, Some(class)),
+                None => Ok(None),
+            };
+        }
         let Some(entry) = ClassEntry::try_find(class) else {
             return Ok(None);
         };
-        if entry.name() != Some(class) {
-            return Ok(None);
-        }
-        let (plan, supported) = self.class_plan(class, entry, parent)?;
-        if !supported {
-            return match self.mapped(&plan, entries) {
-                Some(mapped) if parent.is_none() => self.apply_to(data, &mapped, Some(class)),
-                _ => Ok(None),
-            };
-        }
-        let known = self.cached(&plan).unwrap_or_default();
-        let parameters = known
-            .array()
-            .and_then(|rows| rows.get(""))
-            .map(copy)
-            .unwrap_or_default();
+        let parameters = rows.get("").map(copy).unwrap_or_default();
         drop(known);
         let parameters = parameters.array().and_then(packed).unwrap_or_default();
         let name = text(class)?;
@@ -1375,6 +1349,22 @@ fn reflection(class: &Zval) -> PhpResult<Zval> {
     let reflection = ZendObject::new(reflection).into_zval(false)?;
     call(&reflection, c"__construct", [copy(class)])?;
     Ok(reflection)
+}
+
+// The class that the map chooses. PHP reports the missing and wrong types.
+fn mapped(map: &[Zval], entries: &ZendHashTable) -> Option<String> {
+    let [key, property, default, classes] = map else {
+        return None;
+    };
+    let find = |name| lookup_string(entries, name).filter(|value| !value.is_null());
+    let kind = match (find(key), find(property)) {
+        (Some(kind), _) => kind,
+        // PHP triggers a deprecation for this key.
+        (None, Some(_)) => return None,
+        (None, None) => default,
+    };
+    kind.str()?;
+    lookup_string(classes.array()?, kind)?.string()
 }
 
 // The sorted types of a declaration, without null.

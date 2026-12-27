@@ -93,6 +93,10 @@ pub(crate) fn find_bytes<'a>(table: &'a ZendHashTable, key: &[u8]) -> Option<&'a
         .map(Zval::dereference)
 }
 
+fn entry<'a>(context: &'a Zval, name: &str) -> Option<&'a Zval> {
+    find_bytes(context.array()?, name.as_bytes())
+}
+
 fn call<const N: usize>(receiver: &Zval, name: &CStr, mut args: [Zval; N]) -> PhpResult<Zval> {
     let mut result = Zval::null();
     // SAFETY: Owned arguments and the receiver stay rooted during the call.
@@ -436,10 +440,7 @@ impl Run {
     fn child_context(&self) -> PhpResult<Zval> {
         let mut context = copy(&self.context);
         for name in ["_read_attributes", "cache_key"] {
-            let known = context
-                .array()
-                .is_some_and(|array| array.get(name).is_some());
-            if !known {
+            if entry(&context, name).is_none() {
                 let value = if name != "cache_key" {
                     Zval::from(true)
                 } else if let Some(key) = self.cache_key.get() {
@@ -456,9 +457,9 @@ impl Run {
             }
         }
         let name = COUNTERS.into_zval(false)?;
-        let mut counters = crate::registry::get(&context, &name)?.unwrap_or_else(Zval::new_array);
-        let mut key = crate::registry::get(&context, &"cache_key".into_zval(false)?)?
-            .and_then(|key| key.string())
+        let mut counters = entry(&context, COUNTERS).map_or_else(Zval::new_array, copy);
+        let mut key = entry(&context, "cache_key")
+            .and_then(Zval::string)
             .ok_or_else(|| PhpException::from("Missing cache key."))?;
         for (id, attribute, own) in &self.path {
             insert(
