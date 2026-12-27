@@ -53,13 +53,47 @@ In the requests above, the list of 30 products now takes 87.7 µs, against 109.5
 
 A random comparison of 440,000 calls with inherited, shadowed, hooked, lazy and mistyped properties, several kinds of dates and custom normalizers found no difference with PHP. The [tests](tests/NormalizedListTest.php) run on both backends.
 
+## Default context, #[Context], UIDs and unions
+
+Four common cases used to leave the whole object to PHP. Rust now handles them:
+
+- `skip_null_values` in the default context, as in `framework.serializer.default_context`. A `circular_reference_handler` there is accepted too. PHP handles the object that closes a cycle and calls the handler.
+- `#[Context]` with date options: `datetime_format`, `datetime_timezone`, `datetime_cast` and `datetime_force_timezone`, with or without groups. They apply to the whole value of the attribute, nested objects included, and other normalizers receive the same context and cache key as before. Any other option in the attribute leaves the class to PHP.
+- `Uuid`, `Ulid` and their child classes when denormalizing. Rust calls `UidNormalizer`, which keeps its errors.
+- Unions of `int`, `string`, `float` and `bool` when denormalizing. Rust keeps a value that has one of these types. PHP converts the others, and all of them in XML and CSV documents and with `filter_bool`.
+
+Objects with 9 or 10 properties, among them a date, an enumeration, an author and two tags (lowest of 25 rounds, OPcache on the command line, µs):
+
+| Case | PHP | Before | Extension |
+| --- | ---: | ---: | ---: |
+| Normalize 20 objects, `skip_null_values` by default | 539.0 | 568.7 | 28.9 |
+| Normalize 20 objects, `circular_reference_handler` by default | 542.2 | 581.3 | 29.4 |
+| Normalize 20 objects, `#[Context]` on a date | 588.6 | 370.0 | 34.5 |
+| Denormalize one object, `skip_null_values` by default | 100.4 | 101.3 | 8.3 |
+| Denormalize one object, `#[Context]` on a date | 108.0 | 68.2 | 9.7 |
+| Denormalize one object with a `Uuid` | 107.3 | 67.3 | 9.4 |
+| Denormalize one object with an `int\|string` | 103.9 | 66.2 | 8.6 |
+| Denormalize an immutable object with a `Uuid` | 37.7 | 27.8 | 4.4 |
+
+Rust also lists the allowed attributes once for each plan instead of once for each key. The second object of a class in a new normalizer, for which Rust prepares the plan, no longer costs more than in PHP. Denormalizing a list with warm metadata and a new normalizer for each call (µs):
+
+| Objects | PHP | Before | Extension |
+| ---: | ---: | ---: | ---: |
+| 1 | 119 | 117 | 120 |
+| 2 | 216 | 254 | 209 |
+| 3 | 311 | 259 | 219 |
+| 5 | 498 | 277 | 234 |
+| 20 | 1,866 | 397 | 363 |
+
+A random comparison of 180,000 sequences of calls, with these attributes, defaults, types and invalid values, found no difference in the results, errors, contexts and order of the calls. The [tests](tests/SerializerContextTest.php) run on both backends.
+
 ## Limits
 
-Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, date and JSON options. PHP keeps callbacks, the maximum depth, nested paths, discriminator maps, attribute contexts, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
+Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, date and JSON options. It also accepts the [date options of an attribute](#default-context-context-uids-and-unions). PHP keeps callbacks, the maximum depth, nested paths, discriminator maps, the other options of `#[Context]`, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
 
 A plan stays valid for the life of the normalizer. Changing the metadata of a class after its first normalization has no effect on the plan.
 
-[Denormalization](src/serializer/denormalize.rs) checks all the values of an object before it creates anything. It handles constructor parameters, and scalar, array, date, enumeration and nested object types that match or that [text can be converted to](#forms-query-strings-xml-and-csv), as well as arrays of dates, enumerations and objects. PHP builds the other objects from the start: variadic constructors, default values that are objects other than enumeration cases, missing arguments, unions, unusual type conversions, collection classes, nested arrays of objects, and objects with an invalid value. [CSV](#csv-documents) and [XML documents](#xml-documents) have their own code. Setters still go through `setAttributeValue()`.
+[Denormalization](src/serializer/denormalize.rs) checks all the values of an object before it creates anything. It handles constructor parameters, and scalar, array, date, enumeration, UID and nested object types that match or that [text can be converted to](#forms-query-strings-xml-and-csv), as well as arrays of dates, enumerations and objects. PHP builds the other objects from the start: variadic constructors, default values that are objects other than enumeration cases, missing arguments, unions with a class or an array, unusual type conversions, collection classes, nested arrays of objects, and objects with an invalid value. [CSV](#csv-documents) and [XML documents](#xml-documents) have their own code. Setters still go through `setAttributeValue()`.
 
 An immutable object with seven constructor parameters, one of them an object, takes 47.4 microseconds in PHP and 5.6 with Rust (200 objects, lowest of 25 rounds).
 
