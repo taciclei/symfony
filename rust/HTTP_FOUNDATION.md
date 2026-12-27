@@ -3192,6 +3192,8 @@ IP helpers, RequestStack and Session storage remain ahead of the complete HttpFo
 
 ## Cached IPv4 range checks
 
+`IpUtils::checkIp()` now uses the [complete decision](#ip-range-decisions). This section describes the previous helper, which remains in the extension for older adapters.
+
 For a warm IPv4 lookup, [Rust](src/http_foundation/ip/cache.rs) reads the existing PHP array and computes the visited keys. The first true result ends traversal. A single hit returns a string. Longer sequences retain the order of all visited keys, including duplicates and false results. After the call, PHP moves the entries to the end of the original array, preserving its copy-on-write behavior.
 
 Passing the static cache by reference left a Zend reference wrapper on the property. The native request reader expects a plain array and had to fall back on subsequent reads. The new adapter borrows the cache by value and keeps the same lookup rules. The previous in-place entry point remains available for older adapters.
@@ -3225,6 +3227,25 @@ The [network benchmark](benchmarks/request-network.php) compared the pinned PHP 
 
 Strict CIDR parsing uses checked integer arithmetic and permits arbitrary leading zeros without overflow. IPv4 `0` and `00` use different codec paths; IPv6 accepts literal `0` but rejects `00`. IPv4 preserves all three ordered ip2long calls and PHP's minimum-width binary formatting for signed values. IPv6 decodes both addresses before testing the arrays, and retains the lifetime of zero-mask temporaries before cache publication.
 [Plain subnets](src/http_foundation/ip/native.rs) are decided in Rust without a PHP callback, including the IPv4 fallback of a mapped address. The check reads and refreshes the live `IpUtils` cache in the same order as PHP. Stringable ranges, unusual spellings, references to other cached values, pruning above 1,000 entries and codecs redefined in the namespace keep the scoped callbacks. A new address against `PRIVATE_SUBNETS` took 8.7 µs, compared with 74.5 µs in the previous extension and 15.2 µs in pinned PHP (best of 11 batches, three runs, PHP 8.5.6 on macOS arm64). In 240,000 randomized calls over four seeds, results, errors, warnings and cache contents matched pinned PHP.
+
+### IP range decisions
+
+`symfony_rust_ip_match()` decides a whole `checkIp()` call. It plans every step from the live cache or from the plain subnet code above, stops at the first match and then writes the decisions in PHP's order. It returns null before any write for a range that is not a string, an ambiguous spelling such as `010.0.0.0/8`, an IPv6 address that Rust cannot read, a cached value that is not a plain boolean, a key over 128 bytes, a call that would prune the cache, or a function redefined in the namespace. PHP then repeats the whole call. A host name or an incomplete IPv4 address never matches, so it is decided without a codec.
+
+Values below are microseconds per call with an empty cache, as in the first check of a PHP-FPM request. They come from the best of 13 batches on PHP 8.5.6 NTS, macOS arm64, with OPcache and without JIT. The previous extension took the PHP path and matched its times.
+
+| Request and ranges | PHP | Extension |
+| --- | ---: | ---: |
+| Public IPv4, `PRIVATE_SUBNETS` | 16.7 | 3.1 |
+| Public IPv6, `PRIVATE_SUBNETS` | 22.3 | 3.8 |
+| Mapped IPv4, `PRIVATE_SUBNETS` | 22.7 | 5.5 |
+| Public IPv4, `PRIVATE_RANGES` | 5.4 | 1.2 |
+| `10.0.3.7`, `10.0.0.0/8` | 0.71 | 0.38 |
+| Proxied request, `PRIVATE_RANGES`, client address, scheme and host | 18.5 | 7.4 |
+
+With a warm cache, the public IPv4 case takes 3.0 against 6.7 and the IPv6 case 3.7 against 7.3. A list that ends with a refused range pays for the planned steps before the PHP call: 24 ranges and one ambiguous spelling took 19.2 against 16.1.
+
+The comparison covered 8.3 million random pairs of addresses and ranges with invalid spellings, objects, references and altered cache entries, and 2.5 million pairs at the limits of random subnets. Results, exceptions, warnings, cache order and pruning matched PHP without the extension. [IpMatchTest.php](tests/IpMatchTest.php) checks the cache after each family, refusal and pruning.
 
 Mapped addresses alone receive checkIp's IPv4 fallback. Private-host extraction additionally recognizes the well-known NAT64 prefix, 6to4 and Teredo, while compatible IPv6 and local-use NAT64 retain their original treatment. PRIVATE_RANGES and PRIVATE_SUBNETS stay distinct and unchanged. Byte strings, null bytes and falsey codec outputs preserve their original exceptions and selection rules.
 Cache pruning occurs only when the old count exceeds 1,000, before the new entry is stored. It preserves numeric keys and selected reference containers, publishes the replacement before displaced destructors run, and observes reentrant writes. PHP reference slots with finally cleanup prevent a fresh selected object from being retained by an exception trace when a destructor clears the cache and throws.

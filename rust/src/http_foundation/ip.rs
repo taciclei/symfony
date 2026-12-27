@@ -140,5 +140,5 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = module
         .function(wrap_function!(symfony_rust_ip_check))
         .function(wrap_function!(symfony_rust_ip_private));
-    subnet::register(address::register(cache::register(module)))
+    native::register(subnet::register(address::register(cache::register(module))))
 }

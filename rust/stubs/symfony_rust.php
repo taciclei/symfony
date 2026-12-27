@@ -1233,6 +1233,10 @@ function symfony_rust_ip_cached_keys_4(string $request, string|array $ranges, #[
 {
 }
 
+function symfony_rust_ip_match(string $request, string|array $ranges): ?bool
+{
+}
+
 function symfony_rust_ip_cached_4(string $request, string|array $ranges, #[SensitiveParameter] array $slots): ?bool
 {
 }
