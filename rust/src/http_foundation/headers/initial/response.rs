@@ -1,4 +1,4 @@
-use super::{insert, key, normalize_byte, string};
+use super::{insert, key, normalize_byte, plain, refused, scalar, string};
 use crate::http_foundation::{dense_buckets, packed};
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use std::borrow::Cow;
@@ -108,10 +108,7 @@ fn lines(list: &ZendHashTable) -> Option<Vec<&Zval>> {
             .map(|(i, entry)| (entry.key.is_null() && entry.h == i as _).then_some(&entry.val))
             .collect::<Option<_>>()?
     };
-    values
-        .iter()
-        .all(|v| v.is_string() || v.is_null())
-        .then_some(values)
+    values.iter().all(|value| plain(value)).then_some(values)
 }
 
 fn initial(input: &ZendHashTable, token: &ZendHashTable) -> Option<Zval> {
@@ -124,20 +121,34 @@ fn initial(input: &ZendHashTable, token: &ZendHashTable) -> Option<Zval> {
     {
         return None;
     }
+    let entries = dense_buckets(input)?;
+    if entries.iter().any(|entry| {
+        refused(entry)
+            || key(entry).is_some_and(|name| {
+                name.len() == 10
+                    && name
+                        .iter()
+                        .map(normalize_byte)
+                        .eq(b"set-cookie".iter().copied())
+            })
+    }) {
+        return None;
+    }
     let mut headers = ZendHashTable::with_capacity(input.nNumUsed + 2);
     let mut names = ZendHashTable::with_capacity(input.nNumUsed + 2);
     let mut cache = None;
     let mut revalidate = false;
     let mut reserved = false;
     let mut scratch = [0; 256];
-    for entry in dense_buckets(input)? {
+    for entry in entries {
         let name = key(entry)?;
         let normalized = scratch.get_mut(..name.len())?;
         for (byte, original) in normalized.iter_mut().zip(name) {
             *byte = normalize_byte(original);
         }
-        let value = &entry.val;
+        let mut value = &entry.val;
         let list = value.array();
+        let text;
         if let Some(values) = list {
             if !value.is_array()
                 || values.nNextFreeElement != values.nNumUsed.into()
@@ -146,10 +157,8 @@ fn initial(input: &ZendHashTable, token: &ZendHashTable) -> Option<Zval> {
                 return None;
             }
         } else if !value.is_string() && !value.is_null() {
-            return None;
-        }
-        if normalized == b"set-cookie" {
-            return None;
+            text = scalar(value)?;
+            value = &text;
         }
         if normalized == b"cache-control" {
             if cache.is_some() {

@@ -11,7 +11,7 @@
 
 namespace Symfony\Component\HttpFoundation;
 
-use function symfony_rust_ip_cached_keys_4 as cachedKeys4;
+use function symfony_rust_ip_match as matchIp;
 
 /**
  * Http utility functions.
@@ -96,23 +96,8 @@ class IpUtils
     public static function checkIp(string $requestIp, string|array $ips): bool
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $direct = \function_exists('symfony_rust_ip_cached_keys_4');
-            if ($direct && null !== $keys = cachedKeys4($requestIp, $ips, self::$checkedIps)) {
-                // Keep the cache a plain array for the native Request readers.
-                if (\is_string($keys)) {
-                    $matched = self::$checkedIps[$keys];
-                    unset(self::$checkedIps[$keys]);
-
-                    return self::$checkedIps[$keys] = $matched;
-                }
-
-                $matched = false;
-                foreach ($keys as $key) {
-                    $matched = self::$checkedIps[$key];
-                    unset(self::$checkedIps[$key]);
-                    self::$checkedIps[$key] = $matched;
-                }
-
+            static $native = \function_exists('symfony_rust_ip_match') && \function_exists('inet_pton') && @\call_user_func('inet_pton', '::1');
+            if ($native && null !== $matched = matchIp($requestIp, $ips)) {
                 return $matched;
             }
         }

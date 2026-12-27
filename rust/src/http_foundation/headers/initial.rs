@@ -1,6 +1,7 @@
 use super::super::dense_buckets;
 use super::normalize_byte;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ext_php_rs::boxed::ZBox;
 use ext_php_rs::ffi::Bucket;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
@@ -34,6 +35,31 @@ unsafe extern "C" {
         value: *const Zval,
         as_list: bool,
     );
+    fn zend_double_to_str(value: f64) -> *mut ZendStr;
+}
+
+// HeaderBag::set() stores a number or a flag as its PHP string. Other
+// values, and NAN with its warning, keep the ordered PHP calls.
+fn scalar(value: &Zval) -> Option<Zval> {
+    if !value.is_scalar() {
+        return None;
+    }
+    let mut result = Zval::null();
+    if let Some(number) = value.long() {
+        result.set_zend_string(ZendStr::new(itoa::Buffer::new().format(number), false));
+    } else if let Some(flag) = value.bool() {
+        result.set_zend_string(ZendStr::new(if flag { "1" } else { "" }, false));
+    } else {
+        let number = value.double().filter(|number| !number.is_nan())?;
+        // SAFETY: Zend returns a new string owned by the caller.
+        result.set_zend_string(unsafe { ZBox::from_raw(zend_double_to_str(number)) });
+    }
+    Some(result)
+}
+
+// array_values() copies these items without any conversion.
+fn plain(value: &Zval) -> bool {
+    value.is_scalar() || value.is_null()
 }
 
 pub(in crate::http_foundation) fn key(entry: &Bucket) -> Option<&[u8]> {
@@ -87,9 +113,24 @@ struct InitialHeaders {
 
 // Build a private map until we know no coercion, virtual set() or cache
 // parsing can observe the intermediate writes. None asks for ordered replay.
+// Find the values that only PHP can store before any copy.
+fn refused(entry: &Bucket) -> bool {
+    let value = entry.val.dereference();
+    key(entry).is_none()
+        || value.is_object()
+        || value.double().is_some_and(f64::is_nan)
+        || value.array().is_some_and(|items| {
+            items.nNumOfElements != items.nNumUsed
+                || items.nNextFreeElement != items.nNumUsed.into()
+        })
+}
+
 fn normalize(headers: &ZendHashTable, bag: Option<&Zval>) -> Option<InitialHeaders> {
     let mut parse_cache = false;
     let entries = dense_buckets(headers)?;
+    if entries.iter().any(refused) {
+        return None;
+    }
     let mut result = ZendHashTable::with_capacity(headers.nNumUsed);
     let mut scratch = [0; 128];
     for entry in entries {
@@ -97,21 +138,22 @@ fn normalize(headers: &ZendHashTable, bag: Option<&Zval>) -> Option<InitialHeade
         if entry.val.is_indirect() {
             return None;
         }
-        let value = entry.val.dereference();
+        let mut value = entry.val.dereference();
         let list = value.array();
+        let text;
         if let Some(items) = list {
             // array_values() returns packed lists unchanged. A trailing
             // deletion can still leave a different next integer key.
             if bag.is_none()
                 || items.nNextFreeElement != items.nNumUsed.into()
-                || !super::super::packed(items)
-                    .is_some_and(|row| row.iter().all(|v| v.is_string() || v.is_null()))
+                || !super::super::packed(items).is_some_and(|row| row.iter().all(plain))
                 || !standard!("array_values")
             {
                 return None;
             }
         } else if !value.is_string() && !value.is_null() {
-            return None;
+            text = scalar(value)?;
+            value = &text;
         }
         let mut long;
         let normalized = if let Some(bytes) = scratch.get_mut(..name.len()) {

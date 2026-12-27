@@ -2642,7 +2642,20 @@ The 27 remaining cases without a measured gain were `stack empty`, `virtual expr
 
 [Response status and rendering](src/http_foundation/response/direct.rs) read the live status, reason, protocol, content and headers. Status changes use the current PHP status table. Unknown, invalid, referenced and non-string entries retain the scoped setter and the original error order. The range checks share one Rust implementation. For a hooked property, the second comparison can read a different value. A redirect with an overridden header getter keeps the original virtual call and PHP loose comparison.
 
-[Initial response headers](src/http_foundation/headers/initial/response.rs) build the value and spelling maps together. The first validator or expiry field reserves the position of `Cache-Control`. Sorted token directives retain both the original and the computed map so a later mutation can distinguish implicit privacy. The PHP clock supplies a missing date after publication. Quoting, coercion, sparse rows, references, duplicate cache fields and an already populated bag take the ordered path.
+[Initial response headers](src/http_foundation/headers/initial/response.rs) build the value and spelling maps together. The first validator or expiry field reserves the position of `Cache-Control`. Sorted token directives retain both the original and the computed map so a later mutation can distinguish implicit privacy. The PHP clock supplies a missing date after publication. Quoting, objects, `NAN`, sparse rows, references, duplicate cache fields and an already populated bag take the ordered path.
+
+Integer, float and boolean fields are stored as the string of the typed `set()` parameter. A list keeps its items and their types, as in the `X-Status` list of an HTTP cache entry. `HeaderBag` uses the same rules. Previously, one such value made Rust drop its map and repeat every write through PHP. Values below are microseconds per call, the best of 13 batches on PHP 8.5.6 NTS, macOS arm64, with OPcache and without JIT.
+
+| Construction | PHP | Previous extension | Current extension |
+| --- | ---: | ---: | ---: |
+| `Response`, 2 fields, one integer | 1.84 | 2.29 | 1.20 |
+| `Response`, 2 fields, one boolean | 1.79 | 2.25 | 1.17 |
+| `Response`, 10 fields, three integers | 4.52 | 5.30 | 2.18 |
+| `JsonResponse`, 3 integers | 2.89 | 3.01 | 1.76 |
+| `Response` from an HTTP cache entry | 4.67 | 7.54 | 1.77 |
+| `HeaderBag`, 3 fields, two integers | 0.43 | 0.88 | 0.20 |
+
+A `Stringable` value or a `Set-Cookie` field still replays through PHP and stays slower than PHP alone: 2.37 against 1.87 and 3.24 against 2.91. [ScalarHeadersTest.php](tests/ScalarHeadersTest.php) covers the stored types. Rust looks for the values that it refuses before it copies any field. In 180,000 random constructions over three seeds, properties, errors, warnings and conversions matched PHP without the extension.
 
 [Session cookie rendering](src/http_foundation/cookie/session.rs) shares the name escaping rules and the RFC 3986 byte encoder. The [header formatter](src/http_foundation/headers/render.rs) places the repeated `Set-Cookie` lines at their sorted position, preserving domain, path and insertion order. Expiry, deletion, callbacks and custom cookies use the original clock and scoped conversions. Zend keeps ownership of PHP values. The bridge caches property offsets for one request and lends the current fields only for the duration of a callback-free operation.
 
@@ -3179,6 +3192,8 @@ IP helpers, RequestStack and Session storage remain ahead of the complete HttpFo
 
 ## Cached IPv4 range checks
 
+`IpUtils::checkIp()` now uses the [complete decision](#ip-range-decisions). This section describes the previous helper, which remains in the extension for older adapters.
+
 For a warm IPv4 lookup, [Rust](src/http_foundation/ip/cache.rs) reads the existing PHP array and computes the visited keys. The first true result ends traversal. A single hit returns a string. Longer sequences retain the order of all visited keys, including duplicates and false results. After the call, PHP moves the entries to the end of the original array, preserving its copy-on-write behavior.
 
 Passing the static cache by reference left a Zend reference wrapper on the property. The native request reader expects a plain array and had to fall back on subsequent reads. The new adapter borrows the cache by value and keeps the same lookup rules. The previous in-place entry point remains available for older adapters.
@@ -3212,6 +3227,25 @@ The [network benchmark](benchmarks/request-network.php) compared the pinned PHP 
 
 Strict CIDR parsing uses checked integer arithmetic and permits arbitrary leading zeros without overflow. IPv4 `0` and `00` use different codec paths; IPv6 accepts literal `0` but rejects `00`. IPv4 preserves all three ordered ip2long calls and PHP's minimum-width binary formatting for signed values. IPv6 decodes both addresses before testing the arrays, and retains the lifetime of zero-mask temporaries before cache publication.
 [Plain subnets](src/http_foundation/ip/native.rs) are decided in Rust without a PHP callback, including the IPv4 fallback of a mapped address. The check reads and refreshes the live `IpUtils` cache in the same order as PHP. Stringable ranges, unusual spellings, references to other cached values, pruning above 1,000 entries and codecs redefined in the namespace keep the scoped callbacks. A new address against `PRIVATE_SUBNETS` took 8.7 µs, compared with 74.5 µs in the previous extension and 15.2 µs in pinned PHP (best of 11 batches, three runs, PHP 8.5.6 on macOS arm64). In 240,000 randomized calls over four seeds, results, errors, warnings and cache contents matched pinned PHP.
+
+### IP range decisions
+
+`symfony_rust_ip_match()` decides a whole `checkIp()` call. It plans every step from the live cache or from the plain subnet code above, stops at the first match and then writes the decisions in PHP's order. It returns null before any write for a range that is not a string, an ambiguous spelling such as `010.0.0.0/8`, an IPv6 address that Rust cannot read, a cached value that is not a plain boolean, a key over 128 bytes, a call that would prune the cache, or a function redefined in the namespace. PHP then repeats the whole call. A host name or an incomplete IPv4 address never matches, so it is decided without a codec.
+
+Values below are microseconds per call with an empty cache, as in the first check of a PHP-FPM request. They come from the best of 13 batches on PHP 8.5.6 NTS, macOS arm64, with OPcache and without JIT. The previous extension took the PHP path and matched its times.
+
+| Request and ranges | PHP | Extension |
+| --- | ---: | ---: |
+| Public IPv4, `PRIVATE_SUBNETS` | 16.7 | 3.1 |
+| Public IPv6, `PRIVATE_SUBNETS` | 22.3 | 3.8 |
+| Mapped IPv4, `PRIVATE_SUBNETS` | 22.7 | 5.5 |
+| Public IPv4, `PRIVATE_RANGES` | 5.4 | 1.2 |
+| `10.0.3.7`, `10.0.0.0/8` | 0.71 | 0.38 |
+| Proxied request, `PRIVATE_RANGES`, client address, scheme and host | 18.5 | 7.4 |
+
+With a warm cache, the public IPv4 case takes 3.0 against 6.7 and the IPv6 case 3.7 against 7.3. A decision that already ends the cache is not written again. The first computed decision checks all the ranges, so a refused list costs little: three ranges with one ambiguous spelling take 8% more processor instructions than PHP alone, and an address followed by a `Stringable` 15% more.
+
+The comparison covered 22.8 million random pairs of addresses and ranges with invalid spellings, objects, references and altered cache entries. Results, exceptions, warnings, cache order and pruning matched PHP without the extension. [IpMatchTest.php](tests/IpMatchTest.php) checks the cache after each family, refusal and pruning.
 
 Mapped addresses alone receive checkIp's IPv4 fallback. Private-host extraction additionally recognizes the well-known NAT64 prefix, 6to4 and Teredo, while compatible IPv6 and local-use NAT64 retain their original treatment. PRIVATE_RANGES and PRIVATE_SUBNETS stay distinct and unchanged. Byte strings, null bytes and falsey codec outputs preserve their original exceptions and selection rules.
 Cache pruning occurs only when the old count exceeds 1,000, before the new entry is stored. It preserves numeric keys and selected reference containers, publishes the replacement before displaced destructors run, and observes reentrant writes. PHP reference slots with finally cleanup prevent a fresh selected object from being retained by an exception trace when a destructor clears the cache and throws.
