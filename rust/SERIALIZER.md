@@ -87,13 +87,32 @@ Rust also lists the allowed attributes once for each plan instead of once for ea
 
 A random comparison of 180,000 sequences of calls, with these attributes, defaults, types and invalid values, found no difference in the results, errors, contexts and order of the calls. The [tests](tests/SerializerContextTest.php) run on both backends.
 
+## Discriminator maps
+
+Classes with `#[DiscriminatorMap]` used to leave the whole object to PHP. Rust now writes the type of each object, and reads the type to choose the class. It accepts abstract classes and interfaces, a default type, a type property declared in the class, several types for one class, groups and converted names.
+
+A payment with 6 or 7 properties, among them a date (lowest of 25 rounds, OPcache on the command line, µs):
+
+| Case | PHP | Before | Extension |
+| --- | ---: | ---: | ---: |
+| Normalize 20 payments | 225.3 | 231.7 | 13.3 |
+| Normalize 20 objects with a payment | 327.3 | 243.5 | 17.3 |
+| Normalize one payment | 11.0 | 11.3 | 0.9 |
+| Denormalize 20 payments | 738.9 | 761.2 | 83.3 |
+| Denormalize one payment | 35.9 | 36.7 | 3.8 |
+| Denormalize an object with a payment | 54.4 | 40.6 | 5.2 |
+
+PHP still handles a map inside another one when denormalizing, classes with two different type properties, custom resolvers and metadata factories, a key with the original name of a renamed type property, and missing, invalid or unknown types. These objects take the same time as before, except those whose type gives an abstract class or another map, which execute 1 to 6% more instructions.
+
+PHP reads the first object of each map in a new normalizer. With a new normalizer for each call, 20 payments of one type take 111 µs instead of 629. Two or three small objects of different types take the same time as in PHP, but up to 8% more instructions. A new normalizer that writes a single object with one property still costs 7 to 12% more instructions than PHP, and nothing more from two properties or from the second object.
+
 ## Limits
 
-Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, date and JSON options. It also accepts the [date options of an attribute](#default-context-context-uids-and-unions). PHP keeps callbacks, the maximum depth, nested paths, discriminator maps, the other options of `#[Context]`, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
+Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, date and JSON options. It also accepts the [date options of an attribute](#default-context-context-uids-and-unions). PHP keeps callbacks, the maximum depth, nested paths, the other options of `#[Context]`, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
 
 A plan stays valid for the life of the normalizer. Changing the metadata of a class after its first normalization has no effect on the plan.
 
-[Denormalization](src/serializer/denormalize.rs) checks all the values of an object before it creates anything. It handles constructor parameters, and scalar, array, date, enumeration, UID and nested object types that match or that [text can be converted to](#forms-query-strings-xml-and-csv), as well as arrays of dates, enumerations and objects. PHP builds the other objects from the start: variadic constructors, default values that are objects other than enumeration cases, missing arguments, unions with a class or an array, unusual type conversions, collection classes, nested arrays of objects, and objects with an invalid value. [CSV](#csv-documents) and [XML documents](#xml-documents) have their own code. Setters still go through `setAttributeValue()`.
+[Denormalization](src/serializer/denormalize.rs) checks all the values of an object before it creates anything. It handles constructor parameters, and scalar, array, date, enumeration, UID and nested object types that match or that [text can be converted to](#forms-query-strings-xml-and-csv), as well as arrays of dates, enumerations and objects. PHP builds the other objects from the start: variadic constructors, default values that are objects other than enumeration cases, missing arguments without error collection, unions with a class or an array, collection classes, and nested arrays of objects. A single value that is invalid or needs an unusual conversion [goes to PHP alone](#error-collection). [CSV](#csv-documents) and [XML documents](#xml-documents) have their own code. Setters still go through `setAttributeValue()`.
 
 An immutable object with seven constructor parameters, one of them an object, takes 47.4 microseconds in PHP and 5.6 with Rust (200 objects, lowest of 25 rounds).
 
@@ -117,7 +136,7 @@ Random comparisons found no difference with PHP: 65,000 sequences for normalizat
 
 ## Error collection
 
-`#[MapRequestPayload]` always sets `collect_denormalization_errors`. Rust now builds the valid objects of such a call. When a value is invalid, PHP builds that object again from the start and adds the errors to the same list. An error raised by a setter, a nested object or a constructor goes to the list with the same path and message as before. Rust also accepts `disable_type_enforcement`, `allow_extra_attributes` and `collect_extra_attributes_errors`.
+`#[MapRequestPayload]` always sets `collect_denormalization_errors`. Rust builds the objects of such a call. It gives each invalid value to `validateAndDenormalize()` or `denormalizeParameter()`, which report the error, and continues with the next one. PHP used to build the whole object again. An error raised by a setter, a nested object or a constructor goes to the list with the same path and message as before. Rust also accepts `disable_type_enforcement`, `allow_extra_attributes` and `collect_extra_attributes_errors`.
 
 These are complete `HttpKernel::handle()` calls with a JSON order in a `#[MapRequestPayload]` argument (lowest of 400 calls in one process, µs):
 
@@ -136,6 +155,22 @@ These are complete `HttpKernel::handle()` calls with a JSON order in a `#[MapReq
 | `allow_extra_attributes: false` | 9,281 | 9,340 | 2,056 |
 
 A random comparison of 74,000 sequences with PHP, 64,000 of them with these options, found no difference in the objects, errors, messages, paths and order of the calls. The [tests](tests/DenormalizationErrorsTest.php) run on both backends. The first object of each class still goes to PHP, so a PHP-FPM request with a single object gains nothing.
+
+`deserialize()` of an order whose constructor has an email, lines and a note, as `#[MapRequestPayload]` calls it (lowest of 11 rounds of 200 calls, without OPcache, µs):
+
+| Order | PHP | Before | Extension |
+| --- | ---: | ---: | ---: |
+| Valid, 3 lines | 63.0 | 7.5 | 7.3 |
+| Invalid email, 3 lines | 65.6 | 33.1 | 12.2 |
+| One invalid line of 3 | 85.1 | 36.1 | 19.4 |
+| Missing email, 3 lines | 122.3 | 48.6 | 24.2 |
+| Three errors | 98.3 | 105.5 | 33.8 |
+| One invalid line of 30 | 451.3 | 77.5 | 50.7 |
+| 30 invalid lines | 1,355.3 | 1,167.1 | 520.1 |
+
+An object of 8 properties with one invalid value takes 5.3 µs instead of 38.9 in PHP and 39.7 before. Without error collection, the exception takes 4.8 µs instead of 12.6.
+
+A random comparison of 200,000 sequences with discriminator maps, invalid values and missing arguments found the same results, errors and order of the calls, with one exception. A `cache_key` given by the application, and used for several groups, can return the attributes in another order. The [tests](tests/InvalidValuesTest.php) of the values and [those of the maps](tests/DiscriminatorMapTest.php) run on both backends.
 
 ## Forms, query strings, XML and CSV
 
