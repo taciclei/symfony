@@ -6,6 +6,7 @@ use ext_php_rs::boxed::ZBox;
 use ext_php_rs::ffi::{ZEND_ACC_ENUM, zend_hash_str_find, zend_property_info};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
+use ext_php_rs::zend::Function;
 
 unsafe extern "C" {
     /// `(string) $value`
@@ -94,6 +95,40 @@ impl Failure {
             }
     }
 
+    pub(super) fn is_undecided(&self) -> bool {
+        matches!(self.reason, Reason::Undecided(_))
+    }
+
+    /// The same constraint has already checked this value.
+    pub(super) fn repeat(&mut self) {
+        if let Reason::Undecided(repeated) = &mut self.reason {
+            *repeated = true;
+        }
+    }
+
+    /// Parse the JSON values in the order of PHP, which also sets the last error,
+    /// and keep the violations.
+    pub(super) fn decide(failures: Vec<Self>) -> Option<Vec<Self>> {
+        let validate = Function::try_from_function("json_validate")?;
+        let mut decided: Vec<Self> = Vec::with_capacity(failures.len());
+        for mut failure in failures {
+            if let Reason::Undecided(repeated) = failure.reason {
+                // SAFETY: No PHP code has run since the proof.
+                let (constraint, value) =
+                    unsafe { (&*failure.constraint, failure.value.as_ref()?) };
+                if repeated && decided.iter().any(|other| other.is_for(constraint, value)) {
+                    continue;
+                }
+                if validate.try_call(vec![value]).ok()?.bool()? {
+                    continue;
+                }
+                failure.reason = Reason::Value("0789c8ad-2d2b-49a4-8356-e2ce63998504");
+            }
+            decided.push(failure);
+        }
+        Some(decided)
+    }
+
     /// The constraint, the message, its parameters, the path, the invalid
     /// value, the number for the plural and the code.
     pub(super) fn describe(&self) -> Option<Zval> {
@@ -107,13 +142,26 @@ impl Failure {
         let mut plural = Zval::new();
         let mut parameters = Parameters::new();
         let (message, code) = match self.reason {
-            Reason::Blank => {
+            Reason::Value(code) => {
                 parameters.add("{{ value }}", format(value)?)?;
-                ("message", "c1051bb4-d103-4f74-8988-acbcafc7fdc3")
+                ("message", code)
             }
-            Reason::Null => {
+            // The caller decides before it describes.
+            Reason::Undecided(_) => return None,
+            Reason::Duplicate(item) => {
+                // SAFETY: The item belongs to the value.
+                let item = unsafe { item.as_ref() }?;
+                parameters.add("{{ value }}", format(item)?)?;
+                ("message", "7911c98d-b845-4da0-94b7-a8dac36bc55a")
+            }
+            Reason::Host => {
                 parameters.add("{{ value }}", format(value)?)?;
-                ("message", "ad32d13f-c3d4-423b-909a-857b961eb720")
+                ("tldMessage", "8a5d387f-0716-46b4-844b-67367faf435a")
+            }
+            Reason::Ulid(code) => {
+                parameters.add("{{ value }}", format(value)?)?;
+                parameters.add("{{ format }}", copy(option("format")?))?;
+                ("message", code)
             }
             Reason::Charset => {
                 parameters.add("{{ value }}", format(value)?)?;
@@ -156,13 +204,14 @@ impl Failure {
                     _ => ("minMessage", "bef8e338-6ae5-4caf-b8e2-50e7b0579e69"),
                 }
             }
-            Reason::Email => {
-                parameters.add("{{ value }}", format(value)?)?;
-                ("message", "bd79c0ab-ddba-46cc-a703-a7a4b08de310")
-            }
             Reason::Comparison(code) => {
                 let limit = option("value")?;
-                let kind = if limit.is_long() { "int" } else { "float" };
+                let kind = match limit.get_type() {
+                    DataType::Long => "int",
+                    DataType::Double => "float",
+                    DataType::String => "string",
+                    _ => "bool",
+                };
                 parameters.add("{{ value }}", format(value)?)?;
                 parameters.add("{{ compared_value }}", format(limit)?)?;
                 parameters.add("{{ compared_value_type }}", text(kind.as_bytes()))?;

@@ -7,12 +7,18 @@
 - One group or a list of groups, as `validationGroups` of `#[MapRequestPayload]` gives them. In a loop on one object, `validate($order, null, ['Default', 'create'])` takes 0.6 µs instead of 12 µs.
 - Objects with constraints on their properties, nested objects with `Valid`, and arrays of objects.
 - `NotBlank`, `NotNull`, `Length`, `Email` in its HTML5 modes, `Positive`, `Negative`, `GreaterThan`, `LessThan` and their variants, `Range`, `Choice`, `Count`, `Type` with built-in types, and `Regex` with a pattern that PHP has already compiled.
+- `Uuid`, strict or not, with any list of versions, and `Ulid` in its three formats.
+- `EqualTo`, `NotEqualTo`, `IdenticalTo` and `NotIdenticalTo` between two numbers, texts or booleans, `IsTrue`, `IsFalse` and `IsNull`.
+- `Url` for ASCII texts of up to 1,000 bytes, `Date`, `Json` up to 64 KiB, and `Ip` in the versions `4`, `6` and `all`. PHP still parses the JSON with `json_validate()`, so `json_last_error()` does not change. Rust calls it last, when nothing else can leave the object to PHP, so no JSON is parsed twice. An object with a `Json` constraint and a translator that Rust does not know stays with PHP.
+- `All` when each item is a number, a text, a boolean or null, with the constraints above, and `Unique` for the same items except floats.
 
 ## What PHP keeps
 
 - Every exception, and the creation and translation of each violation.
 - Invalid values if the application replaces the translator, its formatter or `Translator` itself, because this code could change the objects. Rust knows `Translator`, the service of applications, `IdentityTranslator` and the default translator of `ValidatorBuilder`. The translators of the debug mode are left to PHP.
-- Explicit constraints, group sequences, group names that start with a digit or a dash, constraints on a class or a getter, custom constraints, callbacks, normalizers and composite constraints such as `All`.
+- Explicit constraints, group sequences, group names that start with a digit or a dash, constraints on a class or a getter, custom constraints, callbacks, normalizers and composite constraints other than `All`.
+- `DateTime`, constraints with the data of Intl such as `Currency` and `Country`, comparisons of dates, and objects that are converted to a text.
+- URLs with an IPv6 address, other characters than ASCII, a port of five digits or a protocol that is a pattern, IPv6 addresses that Rust does not recognize, and the private or public versions of `Ip`.
 - Validators that an application replaces or extends, and lazy, traversable or partly initialized objects.
 - Every validation of an application with its own object initializer. The one of DoctrineBundle is [supported](#doctrine).
 - The first validation of each class in a request. With PHP-FPM, a request that validates one object therefore gains nothing. A worker keeps this state between requests.
@@ -57,5 +63,20 @@ Validations alone, in a loop on the same object, with the 5th percentile of 400 
 | List of 100 lines, one wrong | 529.0 | 538.3 | 19.3 |
 | Object with custom constraints only | 8.00 | 8.17 | 8.04 |
 | Valid order with three lines | 29.8 | 1.1 | 1.2 |
+
+One constraint that Rust did not know used to leave the whole object to PHP. These values are from the constraints added last, in µs. Each value is the minimum of 15 series in one process, on the same machine:
+
+| Value | Original Symfony | Extension before | Extension now |
+| --- | ---: | ---: | ---: |
+| Order with three lines and a `Uuid` | 33.8 | 33.3 | 1.4 |
+| Order with 50 lines and a `Uuid` | 331.7 | 325.2 | 10.6 |
+| Order with `Uuid`, `Url`, `Date`, `EqualTo` and `IsTrue` | 42.6 | 42.1 | 1.8 |
+| The same order with four violations | 45.3 | 45.4 | 5.4 |
+| Order with a list checked by `All` and `Unique` | 40.9 | 41.4 | 1.7 |
+| Query string with a `Uuid` | 9.3 | 9.3 | 0.6 |
+| Order with a URL that only PHP can check | 42.6 | 43.0 | 42.9 |
+| Order without any of these constraints | 28.9 | 1.24 | 1.23 |
+
+A comparison of about 2,500,000 random validations of these constraints, with and without the extension, found the same violations, exceptions, warnings and last errors of PCRE and JSON. About 1,050,000 of them used the initializer of Doctrine. Long lists that `Unique` finally leaves to PHP cost a little more: 10,000 integers and one float take 1.5% more processor instructions than PHP alone. The [tests](tests/ScalarConstraintsTest.php) run on both backends.
 
 A comparison of about 270,000 random validations with the original source found the same violations, exceptions, warnings and state. So did about 216,000 more with the initializer of Doctrine and a test registry. The [tests](tests/ValidObjectTest.php) run on both backends. Another 576,000 validations, many of them with groups, found no difference either. For the violations, 1,746,001 random validations gave the same result except one: the case of `preg_last_error()` described with [Doctrine](#doctrine), with the same violations. The [tests of the violations](tests/ViolationsTest.php) compare every field with the original code.

@@ -1,16 +1,21 @@
 //! What each standard constraint certainly accepts or refuses.
-use super::text::{EMAIL, Number, email};
+use super::text::{EMAIL, Number, date, email, loose_uuid, uuid};
+use super::url::{Url, is_plain, url};
 use super::violations::option;
 use super::{
-    FOR_BYTES, FOR_CHOICES, FOR_EMAIL, FOR_KIND, FOR_LENGTH, FOR_LIST, FOR_NUMBER, FOR_RANGE,
-    FOR_RANGE_TEXT, FOR_REGEX, FOR_TYPE, FOR_TYPES, LONG, Proof, STARTED, forget_pattern_error,
-    standard_casts,
+    FOR_BYTES, FOR_CHOICES, FOR_DATE, FOR_DAY, FOR_EMAIL, FOR_IP, FOR_JSON, FOR_KIND, FOR_LENGTH,
+    FOR_LIST, FOR_NUMBER, FOR_RANGE, FOR_RANGE_TEXT, FOR_REGEX, FOR_TYPE, FOR_TYPES, FOR_ULID,
+    FOR_ULID_PATTERN, FOR_UNIQUE, FOR_URL, FOR_URL_HOST, FOR_URL_IP, FOR_URL_LIST,
+    FOR_URL_RELATIVE, FOR_UUID, FOR_UUID_LOOSE, FOR_UUID_VARIANT, LONG, Proof, STARTED,
+    can_forget_pattern_error, forget_pattern_error, standard_casts,
 };
 use crate::values::{Layout, packed, slot, visit};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use ext_php_rs::zend::ClassEntry;
 use std::cmp::Ordering;
+use std::collections::HashSet;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 unsafe extern "C" {
     /// Apply a pattern that PHP already compiled. False if there is none.
@@ -19,8 +24,12 @@ unsafe extern "C" {
         subject: *const Zval,
         result: *mut Zval,
     ) -> bool;
+    /// `$left <=> $right`
+    fn symfony_zend_compare(left: *const Zval, right: *const Zval) -> i32;
 }
 
+/// Do not read a longer document that PHP may have to read again.
+const JSON: usize = 1 << 16;
 // IS_STR_INTERNED and IS_STR_VALID_UTF8
 const INTERNED: u32 = 1 << 6;
 const VALID_UTF8: u32 = 1 << 9;
@@ -28,17 +37,22 @@ const VALID_UTF8: u32 = 1 << 9;
 /// Why PHP adds a violation, with what the message needs.
 #[derive(Clone, Copy)]
 pub(super) enum Reason {
-    Blank,
-    Null,
+    /// The code of a violation that only shows the value.
+    Value(&'static str),
+    /// The same, with the format of the constraint.
+    Ulid(&'static str),
+    /// A URL whose host has no top-level domain.
+    Host,
     Charset,
     Long(usize),
     Short(usize),
-    Email,
     /// The code of the violation.
     Comparison(&'static str),
     Outside,
     Low,
     High,
+    /// The first item that is already in the array.
+    Duplicate(*const Zval),
     /// The wrong item of a multiple choice, or null for the value itself.
     Choice(*const Zval),
     FewChoices,
@@ -47,6 +61,9 @@ pub(super) enum Reason {
     Many(usize),
     Type,
     Pattern,
+    /// PHP parses this JSON once the rest of the proof is certain. The flag tells
+    /// whether the same constraint has already checked it in another group.
+    Undecided(bool),
 }
 
 impl Reason {
@@ -60,10 +77,14 @@ impl Reason {
             }
         };
         Some(match self {
-            // Their limits are numbers.
-            Self::Comparison(_) => FOR_NUMBER | FOR_KIND,
+            // The invalid value is a string.
+            Self::Undecided(_) => 0,
+            Self::Value(_) => number(value),
+            Self::Comparison(_) => number(value) | number(option(constraint, "value")?) | FOR_KIND,
             Self::Outside | Self::Low | Self::High => FOR_NUMBER,
             Self::Type => number(value) | FOR_TYPES,
+            // SAFETY: The item belongs to the value.
+            Self::Duplicate(item) => number(unsafe { item.as_ref()? }),
             Self::Choice(item) => {
                 // SAFETY: The item belongs to the value.
                 let item = unsafe { item.as_ref() }.unwrap_or(value);
@@ -87,6 +108,10 @@ impl Reason {
 pub(super) enum Check {
     Valid,
     Failed(Reason),
+    /// UuidValidator can add up to three violations.
+    Several([Option<&'static str>; 3]),
+    /// The caller checks each item with the constraints of `All`.
+    Items,
 }
 
 impl Check {
@@ -107,6 +132,19 @@ enum Kind {
     Email,
     /// Whether the constraint accepts each order of the value and its limit.
     Comparison(Validator, Ordering, bool, &'static str),
+    /// Whether PHP also compares the types, and the expected result.
+    Equality(Validator, bool, bool, &'static str),
+    IsTrue,
+    IsFalse,
+    IsNull,
+    Uuid,
+    Ulid,
+    Url,
+    Date,
+    Json,
+    Ip,
+    All,
+    Unique,
     Range,
     Choice,
     Count,
@@ -130,6 +168,21 @@ pub(super) enum Validator {
     Count,
     Type,
     Regex,
+    EqualTo,
+    NotEqualTo,
+    IdenticalTo,
+    NotIdenticalTo,
+    IsTrue,
+    IsFalse,
+    IsNull,
+    Uuid,
+    Ulid,
+    Url,
+    Date,
+    Json,
+    Ip,
+    All,
+    Unique,
 }
 
 impl Validator {
@@ -162,7 +215,22 @@ impl Validator {
             Choice,
             Count,
             Type,
-            Regex
+            Regex,
+            EqualTo,
+            NotEqualTo,
+            IdenticalTo,
+            NotIdenticalTo,
+            IsTrue,
+            IsFalse,
+            IsNull,
+            Uuid,
+            Ulid,
+            Url,
+            Date,
+            Json,
+            Ip,
+            All,
+            Unique
         )
     }
 }
@@ -232,6 +300,59 @@ impl Known {
                     ),
                     &["value", "propertyPath"],
                 ),
+                b"EqualTo" => (
+                    Kind::Equality(
+                        Validator::EqualTo,
+                        false,
+                        true,
+                        "478618a7-95ba-473d-9101-cabd45e49115",
+                    ),
+                    &["value", "propertyPath"],
+                ),
+                b"NotEqualTo" => (
+                    Kind::Equality(
+                        Validator::NotEqualTo,
+                        false,
+                        false,
+                        "aa2e33da-25c8-4d76-8c6c-812f02ea89dd",
+                    ),
+                    &["value", "propertyPath"],
+                ),
+                b"IdenticalTo" => (
+                    Kind::Equality(
+                        Validator::IdenticalTo,
+                        true,
+                        true,
+                        "2a8cc50f-58a2-4536-875e-060a2ce69ed5",
+                    ),
+                    &["value", "propertyPath"],
+                ),
+                b"NotIdenticalTo" => (
+                    Kind::Equality(
+                        Validator::NotIdenticalTo,
+                        true,
+                        false,
+                        "4aaac518-0dda-4129-a6d9-e216b9b454a0",
+                    ),
+                    &["value", "propertyPath"],
+                ),
+                b"IsTrue" => (Kind::IsTrue, &[]),
+                b"IsFalse" => (Kind::IsFalse, &[]),
+                b"IsNull" => (Kind::IsNull, &[]),
+                b"Uuid" => (Kind::Uuid, &["versions", "strict", "normalizer"]),
+                b"Ulid" => (Kind::Ulid, &["format"]),
+                b"Url" => (
+                    Kind::Url,
+                    &["protocols", "relativeProtocol", "requireTld", "normalizer"],
+                ),
+                b"Date" => (Kind::Date, &[]),
+                b"Json" => (Kind::Json, &[]),
+                b"Ip" => (Kind::Ip, &["version", "normalizer"]),
+                b"All" => (Kind::All, &[]),
+                b"Unique" => (
+                    Kind::Unique,
+                    &["fields", "normalizer", "errorPath", "stopOnFirstError"],
+                ),
                 b"Range" => (
                     Kind::Range,
                     &["min", "max", "minPropertyPath", "maxPropertyPath"],
@@ -264,12 +385,23 @@ impl Known {
             Kind::NotNull => Validator::NotNull,
             Kind::Length => Validator::Length,
             Kind::Email => Validator::Email,
-            Kind::Comparison(validator, ..) => validator,
+            Kind::Comparison(validator, ..) | Kind::Equality(validator, ..) => validator,
             Kind::Range => Validator::Range,
             Kind::Choice => Validator::Choice,
             Kind::Count => Validator::Count,
             Kind::Type => Validator::Type,
             Kind::Regex => Validator::Regex,
+            Kind::IsTrue => Validator::IsTrue,
+            Kind::IsFalse => Validator::IsFalse,
+            Kind::IsNull => Validator::IsNull,
+            Kind::Uuid => Validator::Uuid,
+            Kind::Ulid => Validator::Ulid,
+            Kind::Url => Validator::Url,
+            Kind::Date => Validator::Date,
+            Kind::Json => Validator::Json,
+            Kind::Ip => Validator::Ip,
+            Kind::All => Validator::All,
+            Kind::Unique => Validator::Unique,
         }
     }
 }
@@ -301,6 +433,48 @@ fn number(value: &Zval) -> Option<Number> {
 /// The type of a limit differs from the one of a text that contains it.
 fn limit(value: &Zval) -> Option<Number> {
     number(value).filter(|_| !value.is_string())
+}
+
+/// The type of a value that PHP compares without any code or warning.
+fn scalar(value: &Zval) -> Option<DataType> {
+    match value.get_type() {
+        DataType::True | DataType::False => Some(DataType::Bool),
+        DataType::Double if value.double()?.is_nan() => None,
+        kind @ (DataType::Long | DataType::Double | DataType::String) => Some(kind),
+        _ => None,
+    }
+}
+
+/// Whether the text is an address without any space or leading zero.
+fn is_address<T: std::str::FromStr>(text: &[u8]) -> bool {
+    std::str::from_utf8(text).is_ok_and(|text| text.parse::<T>().is_ok())
+}
+
+/// A value that UniqueValidator identifies by its type and its content.
+#[derive(PartialEq, Eq, Hash)]
+enum Item<'a> {
+    Null,
+    Flag(bool),
+    Integer(i64),
+    Text(&'a [u8]),
+}
+
+impl<'a> Item<'a> {
+    fn new(value: &'a Zval) -> Option<Self> {
+        match value.get_type() {
+            DataType::Null => Some(Self::Null),
+            DataType::True | DataType::False => value.bool().map(Self::Flag),
+            DataType::Long => value.long().map(Self::Integer),
+            DataType::String => value.zend_str().map(|text| Self::Text(text.as_bytes())),
+            _ => None,
+        }
+    }
+}
+
+fn is_text(value: &Zval, text: &[u8]) -> bool {
+    value
+        .zend_str()
+        .is_some_and(|value| value.as_bytes() == text)
 }
 
 /// `in_array($value, $choices, true)`
@@ -418,10 +592,13 @@ impl Proof<'_> {
                         DataType::Object(_) if standard_casts(value.object()?) => true,
                         _ => return None,
                     },
-                    Reason::Blank,
+                    Reason::Value("c1051bb4-d103-4f74-8988-acbcafc7fdc3"),
                 )
             }
-            Kind::NotNull => Check::new(!absent, Reason::Null),
+            Kind::NotNull => Check::new(
+                !absent,
+                Reason::Value("ad32d13f-c3d4-423b-909a-857b961eb720"),
+            ),
             _ if absent && !matches!(known.kind, Kind::Choice) => Check::Valid,
             Kind::Length => {
                 let text = value.zend_str()?.as_bytes();
@@ -463,10 +640,13 @@ impl Proof<'_> {
                     return None;
                 }
                 self.functions |= FOR_EMAIL;
-                if !forget_pattern_error() {
+                if !self.forgets_pattern_error() {
                     return None;
                 }
-                Check::new(email(text, without_domain), Reason::Email)
+                Check::new(
+                    email(text, without_domain),
+                    Reason::Value("bd79c0ab-ddba-46cc-a703-a7a4b08de310"),
+                )
             }
             Kind::Comparison(_, order, equal, code) => {
                 if !field(1).is_null() {
@@ -477,6 +657,257 @@ impl Proof<'_> {
                     found == order || (equal && found == Ordering::Equal),
                     Reason::Comparison(code),
                 )
+            }
+            Kind::Equality(_, identical, expected, code) => {
+                let limit = field(0);
+                if !field(1).is_null() {
+                    return None;
+                }
+                let (kind, other) = (scalar(value)?, scalar(limit)?);
+                let same = if identical && kind != other {
+                    false
+                } else if identical && value.is_string() {
+                    is_text(limit, value.zend_str()?.as_bytes())
+                } else {
+                    // SAFETY: These values are no objects, so this runs no PHP code.
+                    unsafe { symfony_zend_compare(value, limit) == 0 }
+                };
+                Check::new(same == expected, Reason::Comparison(code))
+            }
+            Kind::IsTrue => Check::new(
+                value.bool() == Some(true) || value.long() == Some(1) || is_text(value, b"1"),
+                Reason::Value("2beabf1c-54c0-4882-a928-05249b26e23b"),
+            ),
+            Kind::IsFalse => Check::new(
+                value.bool() == Some(false) || value.long() == Some(0) || is_text(value, b"0"),
+                Reason::Value("d53a91b0-def3-426a-83d7-269da7ab4200"),
+            ),
+            Kind::IsNull => Check::Failed(Reason::Value("60d2f30b-8cfa-4372-b155-9656634de120")),
+            Kind::Uuid => {
+                let text = value.zend_str()?.as_bytes();
+                if !field(2).is_null() {
+                    return None;
+                }
+                let strict = field(1).bool()?;
+                let digits = if strict {
+                    text
+                } else {
+                    self.functions |= FOR_UUID_LOOSE;
+                    loose_uuid(text)
+                };
+                match digits.first() {
+                    None if text.is_empty() => return Some(Check::Valid),
+                    // PHP does not call the same functions.
+                    None | Some(b'-') => return None,
+                    Some(_) => self.functions |= FOR_UUID,
+                }
+                self.uuid(digits, strict, field(0))?
+            }
+            Kind::Ulid => {
+                let text = value.zend_str()?.as_bytes();
+                if text.is_empty() {
+                    return Some(Check::Valid);
+                }
+                let format = field(0).zend_str()?.as_bytes();
+                let (size, others): (_, &[u8]) = match format {
+                    b"base32" => (26, b"ILOUilou"),
+                    b"base58" => (22, b"0IOl"),
+                    b"rfc4122" => (36, b""),
+                    _ => return None,
+                };
+                if text.len() != size {
+                    return Some(Check::Failed(Reason::Ulid(if text.len() < size {
+                        "7b44804e-37d5-4df4-9bdd-b738d4a45bb4"
+                    } else {
+                        "9608249f-6da1-4d53-889e-9864b58c4d37"
+                    })));
+                }
+                self.functions |= FOR_ULID;
+                let digit = |byte: u8| match others {
+                    b"" => byte.is_ascii_hexdigit() || byte == b'-',
+                    _ => byte.is_ascii_alphanumeric() && !others.contains(&byte),
+                };
+                if !text.iter().all(|&byte| digit(byte)) {
+                    return Some(Check::Failed(Reason::Ulid(
+                        "e4155739-5135-4258-9c81-ae7b44b5311e",
+                    )));
+                }
+                match size {
+                    26 => Check::new(
+                        text[0] <= b'7',
+                        Reason::Ulid("df8cfb9a-ce6d-4a69-ae5a-eea7ab6f278b"),
+                    ),
+                    36 => {
+                        self.functions |= FOR_ULID_PATTERN;
+                        if !self.forgets_pattern_error() {
+                            return None;
+                        }
+                        let hyphens = text.iter().enumerate();
+                        Check::new(
+                            hyphens
+                                .map(|(index, &byte)| {
+                                    (byte == b'-', matches!(index, 8 | 13 | 18 | 23))
+                                })
+                                .all(|(hyphen, expected)| hyphen == expected),
+                            Reason::Ulid("34d5cdd7-5aac-4ba0-b9a2-b45e0bab3e2e"),
+                        )
+                    }
+                    _ => Check::Valid,
+                }
+            }
+            Kind::Url => {
+                let text = value.zend_str()?.as_bytes();
+                if text.is_empty() {
+                    return Some(Check::Valid);
+                }
+                if !field(3).is_null() {
+                    return None;
+                }
+                self.functions |= FOR_URL;
+                let (relative, protocols) = (field(1).bool()?, field(0).array()?);
+                if relative {
+                    self.functions |= FOR_URL_RELATIVE;
+                }
+                let any = packed(protocols)
+                    .is_some_and(|names| names.len() == 1 && is_text(names[0].dereference(), b"*"));
+                let plain = |name: &Zval| {
+                    name.zend_str()
+                        .is_some_and(|name| is_plain(name.as_bytes()))
+                };
+                if !any {
+                    self.functions |= FOR_URL_LIST;
+                    if protocols.is_empty()
+                        || !visit(protocols, |name| plain(name.value.dereference()))
+                    {
+                        return None;
+                    }
+                }
+                let accepts = |protocol: &[u8]| {
+                    if any {
+                        return protocol.first().is_some_and(u8::is_ascii_alphabetic)
+                            && protocol
+                                .iter()
+                                .all(|byte| byte.is_ascii_alphanumeric() || b"+.-".contains(byte));
+                    }
+                    !visit(protocols, |name| {
+                        !name
+                            .value
+                            .dereference()
+                            .zend_str()
+                            .is_some_and(|name| name.as_bytes().eq_ignore_ascii_case(protocol))
+                    })
+                };
+                let found = url(text, relative, accepts)?;
+                if !self.forgets_pattern_error() {
+                    return None;
+                }
+                let (host, certain) = match found {
+                    Url::Invalid => {
+                        return Some(Check::Failed(Reason::Value(
+                            "57c2f299-1154-4870-89bb-ef3b1f5ad229",
+                        )));
+                    }
+                    Url::Valid(host, certain) => (host, certain),
+                };
+                if !field(2).bool()? {
+                    return Some(Check::Valid);
+                }
+                if !certain {
+                    return None;
+                }
+                self.functions |= FOR_URL_HOST;
+                if !host.contains(&b'.') {
+                    return Some(Check::Failed(Reason::Host));
+                }
+                self.functions |= FOR_URL_IP;
+                Check::new(!is_address::<Ipv4Addr>(host), Reason::Host)
+            }
+            Kind::Date => {
+                let text = value.zend_str()?.as_bytes();
+                if text.is_empty() {
+                    return Some(Check::Valid);
+                }
+                self.functions |= FOR_DATE;
+                if !self.forgets_pattern_error() {
+                    return None;
+                }
+                let Some(valid) = date(text) else {
+                    return Some(Check::Failed(Reason::Value(
+                        "69819696-02ac-4a99-9ff0-14e127c4d1bc",
+                    )));
+                };
+                self.functions |= FOR_DAY;
+                Check::new(valid, Reason::Value("3c184ce5-b31d-4de7-8b76-326da7b2be93"))
+            }
+            Kind::Json => {
+                let text = value.zend_str()?.as_bytes();
+                if text.is_empty() {
+                    return Some(Check::Valid);
+                }
+                if text.len() > JSON {
+                    return None;
+                }
+                self.functions |= FOR_JSON;
+                Check::Failed(Reason::Undecided(false))
+            }
+            Kind::Ip => {
+                let text = value.zend_str()?.as_bytes();
+                if !field(1).is_null() {
+                    return None;
+                }
+                if text.is_empty() {
+                    return Some(Check::Valid);
+                }
+                let (short, long) = match field(0).zend_str()?.as_bytes() {
+                    b"4" => (true, false),
+                    b"6" => (false, true),
+                    b"all" => (true, true),
+                    _ => return None,
+                };
+                self.functions |= FOR_IP;
+                let valid = if !text.contains(&b':') {
+                    short && is_address::<Ipv4Addr>(text)
+                } else if !long {
+                    false
+                } else if !text.contains(&b'.') && is_address::<Ipv6Addr>(text) {
+                    true
+                } else {
+                    // PHP does not accept exactly the same texts.
+                    return None;
+                };
+                Check::new(valid, Reason::Value("b1b427ae-9f6f-41b0-aa9b-84511fbb3c5b"))
+            }
+            Kind::All => Check::Items,
+            Kind::Unique => {
+                let values = value.array()?;
+                if !field(0).array()?.is_empty()
+                    || !field(1).is_null()
+                    || !field(2).is_null()
+                    || !field(3).bool()?
+                {
+                    return None;
+                }
+                if !values.is_empty() {
+                    self.functions |= FOR_UNIQUE;
+                }
+                // A late refusal would waste the comparison of a long list.
+                if !visit(values, |entry| {
+                    Item::new(entry.value.dereference()).is_some()
+                }) {
+                    return None;
+                }
+                let mut seen = HashSet::with_capacity(values.len());
+                let mut duplicate = Some(std::ptr::null());
+                visit(values, |entry| {
+                    let item = entry.value.dereference();
+                    duplicate = Item::new(item).map(|key| match seen.insert(key) {
+                        true => std::ptr::null(),
+                        false => item,
+                    });
+                    duplicate.is_some_and(<*const Zval>::is_null)
+                });
+                let duplicate: *const Zval = duplicate?;
+                Check::new(duplicate.is_null(), Reason::Duplicate(duplicate))
             }
             Kind::Range => {
                 if !field(2).is_null() || !field(3).is_null() {
@@ -589,6 +1020,58 @@ impl Proof<'_> {
                 // The result is false after an error, which PCRE remembers.
                 Check::new(result.long() == Some(expected), Reason::Pattern)
             }
+        })
+    }
+
+    /// PHP calls the initializers before it applies a pattern.
+    fn forgets_pattern_error(&self) -> bool {
+        if self.visited.is_some() {
+            can_forget_pattern_error()
+        } else {
+            forget_pattern_error()
+        }
+    }
+
+    /// The errors of a text that is not empty, in the order of PHP.
+    fn uuid(&mut self, text: &[u8], strict: bool, versions: &Zval) -> Option<Check> {
+        if let Some(code) = uuid(text, strict) {
+            return Some(Check::Failed(Reason::Value(code)));
+        }
+        if !strict {
+            return Some(Check::Valid);
+        }
+        self.functions |= FOR_UUID_VARIANT;
+        let versions = packed(versions.array()?)?;
+        let version = char::from(text[14]).to_digit(10).map(i64::from);
+        let mut known = false;
+        for allowed in versions {
+            known |= Some(allowed.dereference().long()?) == version;
+        }
+        let failed = |failed: bool, code| failed.then_some(code);
+        let errors = [
+            failed(text.len() > 36, "494897dd-36f8-4d31-8923-71a8d5f3000d"),
+            failed(
+                !known,
+                // Uuid::TIME_BASED_VERSIONS
+                if versions
+                    .iter()
+                    .map(|version| version.dereference().long())
+                    .eq([Some(1), Some(6), Some(7)])
+                {
+                    "484081ca-6fbd-11ed-ade8-a3bdfd0fcf2f"
+                } else {
+                    "21ba13b4-b185-4882-ac6f-d147355987eb"
+                },
+            ),
+            failed(
+                !matches!(text[19], b'8' | b'9' | b'a' | b'b' | b'A' | b'B'),
+                "164ef693-2b9d-46de-ad7f-836201f0c2db",
+            ),
+        ];
+        Some(if errors.iter().all(Option::is_none) {
+            Check::Valid
+        } else {
+            Check::Several(errors)
         })
     }
 
