@@ -6,7 +6,105 @@
 of reusable **PHP components**. Symfony is used by thousands of web
 applications and most of the [popular PHP projects][2].
 
-[Rust extension performance by component](rust/PERFORMANCE.md) compares this fork with the pinned Symfony 8.3 PHP implementation. It includes application timings, slower cases and raw samples.
+Rust extension
+--------------
+
+This fork adds an optional PHP extension, written mostly in Rust, that runs parts of Symfony faster. Applications keep the same PHP API. Without the extension, Symfony runs its PHP code. The project is experimental and is not part of the official Symfony releases.
+
+It targets JSON APIs and other server work. Twig and Doctrine stay in PHP.
+
+### Whole requests
+
+A small JSON API with FrameworkBundle, SecurityBundle, Serializer and Validator, in a process that stays in memory. Times are in µs, and the responses are identical.
+
+| Request | Original Symfony | This fork, no extension | This fork, with the extension | Time saved |
+| --- | ---: | ---: | ---: | ---: |
+| List of 30 products | 581.3 | 581.6 | **90.5** | 84% |
+| New order | 180.3 | 182.2 | **65.6** | 64% |
+| One product, from the cache | 143.0 | 145.7 | **85.8** | 40% |
+| Invalid order (422) | 214.7 | 218.4 | **133.5** | 38% |
+| Missing token (401) | 43.7 | 45.0 | **31.8** | 27% |
+| Unknown product (404) | 106.0 | 109.0 | **82.3** | 22% |
+
+The same API over HTTP, in requests per second with four PHP processes behind Caddy:
+
+| Setup | List of 30 | One product | New order |
+| --- | ---: | ---: | ---: |
+| PHP-FPM, original Symfony | 1,235 | 1,924 | 1,558 |
+| PHP-FPM, this fork, no extension | 1,233 | 1,875 | 1,527 |
+| PHP-FPM, this fork, with the extension | 1,413 | 1,868 | 1,500 |
+| [Application server](rust/server/README.md), original Symfony | 5,350 | 14,210 | 11,651 |
+| Application server, this fork, with the extension | **16,934** | **17,872** | **18,256** |
+
+**The extension needs a process that keeps the application in memory**, such as the application server of this repository or FrankenPHP in worker mode. PHP-FPM starts the application again for each request: the list gains 14%, but the two other requests are 3% to 4% slower than with the original Symfony.
+
+### Components
+
+Single calls, in µs. A dash means that this suite does not measure the fork without the extension.
+
+| Component | Call | Original Symfony | Fork, no extension | Fork, with the extension | Time saved |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Serializer | Serialize a list of 20 objects to JSON | 214 | 214 | 21.2 | 90% |
+| Serializer | Create an object from JSON | 22.9 | 22.8 | 3.93 | 82% |
+| Validator | Validate 20 nested objects | 183 | 183 | 5.87 | 96% |
+| Validator | Validate an object with errors | 13.6 | 13.7 | 3.66 | 73% |
+| ObjectMapper | Map 100 objects | 1,226 | 1,101 | 165 | 86% |
+| PropertyAccess | Read a nested property | 0.98 | 0.98 | 0.36 | 62% |
+| Yaml | Parse a file of 20 services | 574 | 571 | 22.7 | 96% |
+| JsonPath | Filter 100 items | 434 | 433 | 82.2 | 81% |
+| JsonStreamer | Read a list of 1,000 objects | 11,345 | 11,642 | 5,196 | 54% |
+| Uid | Convert a UUID to base 58 | 1.66 | 1.64 | 0.23 | 86% |
+| Mime | Write mail headers with accents | 34.2 | 34.2 | 14.2 | 58% |
+| ErrorHandler | Prepare an exception for the log | 1.98 | 2.00 | 0.74 | 62% |
+| HttpFoundation | First request behind two private proxies | 8.20 | 8.11 | 2.71 | 66% |
+| EventDispatcher | Dispatch to one listener | 0.14 | 0.19 | 0.12 | 15% |
+| DependencyInjection | Get a shared service | 0.06 | 0.08 | 0.04 | 21% |
+| HttpKernel | Resolve a boolean controller argument | 0.23 | – | 0.11 | 51% |
+| Routing | Match a route in a deep tree | 3.26 | – | 0.29 | 90% |
+| Config | Validate a mixed configuration tree | 2.94 | – | 0.55 | 81% |
+
+These calls were chosen as common uses. All 2,685 measured cases, including the slower ones:
+
+| Component | Faster cases | Slower cases | Median time saved |
+| --- | ---: | ---: | ---: |
+| [EventDispatcher](rust/PERFORMANCE.md#event-dispatcher) | 26 of 29 | 3 | 29% |
+| [HttpFoundation](rust/PERFORMANCE.md#http-foundation) | 783 of 787 | 4 | 35% |
+| [Routing](rust/PERFORMANCE.md#routing) | 1096 of 1102 | 6 | 25% |
+| [HttpKernel](rust/PERFORMANCE.md#kernel-events) | 119 of 121 | 2 | 29% |
+| [Config](rust/PERFORMANCE.md#config-resources) | 80 of 81 | 1 | 51% |
+| [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 40% |
+| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 15 of 15 | 0 | 83% |
+| [Validator](rust/PERFORMANCE.md#validator-calls) | 7 of 8 | 1 | 90% |
+| [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 4 of 4 | 0 | 32% |
+| [Yaml](rust/PERFORMANCE.md#yaml-calls) | 3 of 4 | 1 | 47% |
+| [JsonPath](rust/PERFORMANCE.md#json-path-calls) | 8 of 8 | 0 | 69% |
+| [JsonStreamer](rust/PERFORMANCE.md#json-streamer-calls) | 6 of 6 | 0 | 52% |
+| [Mime](rust/PERFORMANCE.md#mime-calls) | 5 of 5 | 0 | 39% |
+| [ErrorHandler](rust/PERFORMANCE.md#error-calls) | 3 of 3 | 0 | 38% |
+| [ObjectMapper](rust/PERFORMANCE.md#object-mapper-calls) | 7 of 7 | 0 | 86% |
+| [Uid](rust/PERFORMANCE.md#uid-calls) | 8 of 8 | 0 | 70% |
+
+The slowest results are an event that can stop its propagation (45% more time), the error for an invalid uploaded file (36%) and request parameters read through a property hook (about 20%). Starting a kernel takes about 10% more time.
+
+### Latest changes
+
+| Case | Original Symfony | Extension before | Extension now |
+| --- | ---: | ---: | ---: |
+| 20 objects, `skip_null_values` by default | 539 | 569 | **28.9** |
+| 20 objects, date format in `#[Context]` | 589 | 370 | **34.5** |
+| Object with a UUID, from JSON | 107 | 67.3 | **9.4** |
+| Order checked by `Uuid`, `Url`, `Date`, `EqualTo` and `IsTrue` | 42.9 | 43.2 | **1.9** |
+| The same order with four violations | 45.2 | 45.2 | **5.4** |
+| Response with 10 headers, three of them integers | 4.52 | 5.30 | **2.18** |
+| First check of an address against the private subnets | 15.4 | 15.6 | **4.1** |
+
+Times are in µs, with a serializer and a validator that have already seen the class. These changes are in this branch and not in release 0.2.0.
+
+### Try it
+
+[Packages](rust/PACKAGE.md#install) explains how to install the Linux binaries for PHP 8.5, and [taciclei/symfony-rust](https://github.com/taciclei/symfony-rust) how to install them with PIE. The extension does nothing with the official Symfony packages: the application must use those of this fork.
+
+Measured on 27 December 2026 with PHP 8.5.6 and OPcache on an Apple M1 Max, while other programs were running. Whole requests are medians of 9 runs in memory and of 7 rounds over HTTP, where the load generator shared the machine. [Performance by component](rust/PERFORMANCE.md) gives every measurement of the components with its samples, and [Symfony Rust core](rust/README.md) describes the implementation.
 
 Installation
 ------------
