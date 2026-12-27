@@ -4,6 +4,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use ext_php_rs::boxed::ZBox;
 use ext_php_rs::ffi::zend_class_entry;
+use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ArrayKey, ZendHashTable, ZendStr, Zval};
 use ext_php_rs::zend::ExecutorGlobals;
@@ -193,8 +194,24 @@ fn never(range: &[u8]) -> bool {
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'.')))
 }
 
+// Zend's codecs read leading zeros and null bytes differently on each
+// platform. Find them, and other types, before any decision.
+fn unusual(range: &Zval) -> bool {
+    range.dereference().zend_str().is_none_or(|range| {
+        let mut start = true;
+        let range = range.as_bytes();
+        range.iter().enumerate().any(|(index, byte)| {
+            let zero =
+                start && *byte == b'0' && range.get(index + 1).is_some_and(u8::is_ascii_digit);
+            start = *byte == b'.';
+            zero || *byte == 0
+        })
+    })
+}
+
 struct Plan<'a> {
     cached: &'a ZendHashTable,
+    ranges: &'a Zval,
     steps: Vec<(ZBox<ZendStr>, bool)>,
     misses: usize,
     ipv6: bool,
@@ -221,6 +238,14 @@ impl Plan<'_> {
             value.is_bool().then(|| value.is_true())?
         } else {
             self.misses += 1;
+            if self.misses == 1
+                && match self.ranges.array() {
+                    Some(list) => list.iter().any(|(_, range)| unusual(range)),
+                    None => unusual(self.ranges),
+                }
+            {
+                return None;
+            }
             let matched = match host {
                 Some(host) if !never(range) => host.matches(range)?,
                 None if !never(request) => return None,
@@ -234,6 +259,27 @@ impl Plan<'_> {
         };
         self.steps.push((key, matched));
         Some(matched)
+    }
+
+    // Whether the cache already ends with these decisions, in this order.
+    fn last(&self) -> bool {
+        if self.steps.is_empty() {
+            return true;
+        }
+        let used = self.cached.nNumUsed as usize;
+        // SAFETY: A string key was found, so the table has nNumUsed buckets.
+        let entries =
+            unsafe { std::slice::from_raw_parts(self.cached.__bindgen_anon_1.arData, used) };
+        let mut live = entries
+            .iter()
+            .rev()
+            .filter(|entry| entry.val.get_type() != DataType::Undef);
+        self.steps.iter().rev().all(|(key, _)| {
+            live.next()
+                // SAFETY: The table owns the key of each live bucket.
+                .and_then(|entry| unsafe { entry.key.as_ref() })
+                .is_some_and(|name| name.as_bytes() == key.as_bytes())
+        })
     }
 
     fn range(
@@ -290,6 +336,7 @@ pub fn symfony_rust_ip_match(request: &Zval, ranges: &Zval) -> Option<bool> {
     }
     let mut plan = Plan {
         cached: slot.array()?,
+        ranges,
         steps: Vec::new(),
         misses: 0,
         ipv6,
@@ -305,8 +352,9 @@ pub fn symfony_rust_ip_match(request: &Zval, ranges: &Zval) -> Option<bool> {
     } else {
         matched = plan.range(request, host, mapped, ranges)?;
     }
+    let in_place = plan.misses == 0 && plan.last();
     let steps = plan.steps;
-    if !steps.is_empty() {
+    if !in_place {
         let cache = crate::listener_array(slot).ok()?;
         for (key, matched) in steps {
             // The suffix keeps the key out of PHP's numeric conversion.

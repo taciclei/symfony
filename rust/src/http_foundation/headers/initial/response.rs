@@ -1,4 +1,4 @@
-use super::{insert, key, normalize_byte, plain, scalar, string};
+use super::{insert, key, normalize_byte, plain, refused, scalar, string};
 use crate::http_foundation::{dense_buckets, packed};
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use std::borrow::Cow;
@@ -121,13 +121,26 @@ fn initial(input: &ZendHashTable, token: &ZendHashTable) -> Option<Zval> {
     {
         return None;
     }
+    let entries = dense_buckets(input)?;
+    if entries.iter().any(|entry| {
+        refused(entry)
+            || key(entry).is_some_and(|name| {
+                name.len() == 10
+                    && name
+                        .iter()
+                        .map(normalize_byte)
+                        .eq(b"set-cookie".iter().copied())
+            })
+    }) {
+        return None;
+    }
     let mut headers = ZendHashTable::with_capacity(input.nNumUsed + 2);
     let mut names = ZendHashTable::with_capacity(input.nNumUsed + 2);
     let mut cache = None;
     let mut revalidate = false;
     let mut reserved = false;
     let mut scratch = [0; 256];
-    for entry in dense_buckets(input)? {
+    for entry in entries {
         let name = key(entry)?;
         let normalized = scratch.get_mut(..name.len())?;
         for (byte, original) in normalized.iter_mut().zip(name) {
@@ -146,9 +159,6 @@ fn initial(input: &ZendHashTable, token: &ZendHashTable) -> Option<Zval> {
         } else if !value.is_string() && !value.is_null() {
             text = scalar(value)?;
             value = &text;
-        }
-        if normalized == b"set-cookie" {
-            return None;
         }
         if normalized == b"cache-control" {
             if cache.is_some() {

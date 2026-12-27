@@ -113,9 +113,24 @@ struct InitialHeaders {
 
 // Build a private map until we know no coercion, virtual set() or cache
 // parsing can observe the intermediate writes. None asks for ordered replay.
+// Find the values that only PHP can store before any copy.
+fn refused(entry: &Bucket) -> bool {
+    let value = entry.val.dereference();
+    key(entry).is_none()
+        || value.is_object()
+        || value.double().is_some_and(f64::is_nan)
+        || value.array().is_some_and(|items| {
+            items.nNumOfElements != items.nNumUsed
+                || items.nNextFreeElement != items.nNumUsed.into()
+        })
+}
+
 fn normalize(headers: &ZendHashTable, bag: Option<&Zval>) -> Option<InitialHeaders> {
     let mut parse_cache = false;
     let entries = dense_buckets(headers)?;
+    if entries.iter().any(refused) {
+        return None;
+    }
     let mut result = ZendHashTable::with_capacity(headers.nNumUsed);
     let mut scratch = [0; 128];
     for entry in entries {

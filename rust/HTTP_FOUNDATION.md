@@ -2655,7 +2655,7 @@ Integer, float and boolean fields are stored as the string of the typed `set()` 
 | `Response` from an HTTP cache entry | 4.67 | 7.54 | 1.77 |
 | `HeaderBag`, 3 fields, two integers | 0.43 | 0.88 | 0.20 |
 
-A `Stringable` value or a `Set-Cookie` field still replays through PHP and stays slower than PHP alone: 2.37 against 1.87 and 3.24 against 2.91. [ScalarHeadersTest.php](tests/ScalarHeadersTest.php) covers the stored types. In 800,000 random constructions over eight seeds, properties, errors, warnings and conversions matched PHP without the extension.
+A `Stringable` value or a `Set-Cookie` field still replays through PHP and stays slower than PHP alone: 2.37 against 1.87 and 3.24 against 2.91. [ScalarHeadersTest.php](tests/ScalarHeadersTest.php) covers the stored types. Rust looks for the values that it refuses before it copies any field. In 180,000 random constructions over three seeds, properties, errors, warnings and conversions matched PHP without the extension.
 
 [Session cookie rendering](src/http_foundation/cookie/session.rs) shares the name escaping rules and the RFC 3986 byte encoder. The [header formatter](src/http_foundation/headers/render.rs) places the repeated `Set-Cookie` lines at their sorted position, preserving domain, path and insertion order. Expiry, deletion, callbacks and custom cookies use the original clock and scoped conversions. Zend keeps ownership of PHP values. The bridge caches property offsets for one request and lends the current fields only for the duration of a callback-free operation.
 
@@ -3243,9 +3243,9 @@ Values below are microseconds per call with an empty cache, as in the first chec
 | `10.0.3.7`, `10.0.0.0/8` | 0.71 | 0.38 |
 | Proxied request, `PRIVATE_RANGES`, client address, scheme and host | 18.5 | 7.4 |
 
-With a warm cache, the public IPv4 case takes 3.0 against 6.7 and the IPv6 case 3.7 against 7.3. A list that ends with a refused range pays for the planned steps before the PHP call: 24 ranges and one ambiguous spelling took 19.2 against 16.1.
+With a warm cache, the public IPv4 case takes 3.0 against 6.7 and the IPv6 case 3.7 against 7.3. A decision that already ends the cache is not written again. The first computed decision checks all the ranges, so a refused list costs little: three ranges with one ambiguous spelling take 8% more processor instructions than PHP alone, and an address followed by a `Stringable` 15% more.
 
-The comparison covered 8.3 million random pairs of addresses and ranges with invalid spellings, objects, references and altered cache entries, and 2.5 million pairs at the limits of random subnets. Results, exceptions, warnings, cache order and pruning matched PHP without the extension. [IpMatchTest.php](tests/IpMatchTest.php) checks the cache after each family, refusal and pruning.
+The comparison covered 22.8 million random pairs of addresses and ranges with invalid spellings, objects, references and altered cache entries. Results, exceptions, warnings, cache order and pruning matched PHP without the extension. [IpMatchTest.php](tests/IpMatchTest.php) checks the cache after each family, refusal and pruning.
 
 Mapped addresses alone receive checkIp's IPv4 fallback. Private-host extraction additionally recognizes the well-known NAT64 prefix, 6to4 and Teredo, while compatible IPv6 and local-use NAT64 retain their original treatment. PRIVATE_RANGES and PRIVATE_SUBNETS stay distinct and unchanged. Byte strings, null bytes and falsey codec outputs preserve their original exceptions and selection rules.
 Cache pruning occurs only when the old count exceeds 1,000, before the new entry is stored. It preserves numeric keys and selected reference containers, publishes the replacement before displaced destructors run, and observes reentrant writes. PHP reference slots with finally cleanup prevent a fresh selected object from being retained by an exception trace when a destructor clears the cache and throws.
