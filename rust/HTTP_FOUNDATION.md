@@ -2642,7 +2642,20 @@ The 27 remaining cases without a measured gain were `stack empty`, `virtual expr
 
 [Response status and rendering](src/http_foundation/response/direct.rs) read the live status, reason, protocol, content and headers. Status changes use the current PHP status table. Unknown, invalid, referenced and non-string entries retain the scoped setter and the original error order. The range checks share one Rust implementation. For a hooked property, the second comparison can read a different value. A redirect with an overridden header getter keeps the original virtual call and PHP loose comparison.
 
-[Initial response headers](src/http_foundation/headers/initial/response.rs) build the value and spelling maps together. The first validator or expiry field reserves the position of `Cache-Control`. Sorted token directives retain both the original and the computed map so a later mutation can distinguish implicit privacy. The PHP clock supplies a missing date after publication. Quoting, coercion, sparse rows, references, duplicate cache fields and an already populated bag take the ordered path.
+[Initial response headers](src/http_foundation/headers/initial/response.rs) build the value and spelling maps together. The first validator or expiry field reserves the position of `Cache-Control`. Sorted token directives retain both the original and the computed map so a later mutation can distinguish implicit privacy. The PHP clock supplies a missing date after publication. Quoting, objects, `NAN`, sparse rows, references, duplicate cache fields and an already populated bag take the ordered path.
+
+Integer, float and boolean fields are stored as the string of the typed `set()` parameter. A list keeps its items and their types, as in the `X-Status` list of an HTTP cache entry. `HeaderBag` uses the same rules. Previously, one such value made Rust drop its map and repeat every write through PHP. Values below are microseconds per call, the best of 13 batches on PHP 8.5.6 NTS, macOS arm64, with OPcache and without JIT.
+
+| Construction | PHP | Previous extension | Current extension |
+| --- | ---: | ---: | ---: |
+| `Response`, 2 fields, one integer | 1.84 | 2.29 | 1.20 |
+| `Response`, 2 fields, one boolean | 1.79 | 2.25 | 1.17 |
+| `Response`, 10 fields, three integers | 4.52 | 5.30 | 2.18 |
+| `JsonResponse`, 3 integers | 2.89 | 3.01 | 1.76 |
+| `Response` from an HTTP cache entry | 4.67 | 7.54 | 1.77 |
+| `HeaderBag`, 3 fields, two integers | 0.43 | 0.88 | 0.20 |
+
+A `Stringable` value or a `Set-Cookie` field still replays through PHP and stays slower than PHP alone: 2.37 against 1.87 and 3.24 against 2.91. [ScalarHeadersTest.php](tests/ScalarHeadersTest.php) covers the stored types. In 800,000 random constructions over eight seeds, properties, errors, warnings and conversions matched PHP without the extension.
 
 [Session cookie rendering](src/http_foundation/cookie/session.rs) shares the name escaping rules and the RFC 3986 byte encoder. The [header formatter](src/http_foundation/headers/render.rs) places the repeated `Set-Cookie` lines at their sorted position, preserving domain, path and insertion order. Expiry, deletion, callbacks and custom cookies use the original clock and scoped conversions. Zend keeps ownership of PHP values. The bridge caches property offsets for one request and lends the current fields only for the duration of a callback-free operation.
 
