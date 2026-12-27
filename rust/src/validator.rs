@@ -19,7 +19,7 @@ mod url;
 mod violations;
 
 use constraints::{Check, Reason};
-use violations::{Failure, Path, Step, list};
+use violations::{Failure, Path, Step, list, option};
 
 const VALIDATOR: &[u8] = br"Symfony\Component\Validator\Validator\RecursiveValidator";
 const CONTEXTS: &[u8] = br"Symfony\Component\Validator\Context\ExecutionContextFactory";
@@ -89,6 +89,7 @@ const FOR_DATE: u32 = 1 << 24;
 const FOR_DAY: u32 = 1 << 25;
 const FOR_JSON: u32 = 1 << 26;
 const FOR_IP: u32 = 1 << 27;
+const FOR_UNIQUE: u32 = 1 << 28;
 
 /// PHP reads a longer text itself if it has to validate the object anyway.
 const LONG: usize = 1 << 12;
@@ -281,7 +282,8 @@ fn standard_functions() -> u32 {
         | group!(FOR_URL_HOST, r"constraints\" "parse_url", r"constraints\" "str_contains")
         | group!(FOR_URL_IP | FOR_IP, r"constraints\" "filter_var")
         | group!(FOR_DAY, r"constraints\" "checkdate")
-        | group!(FOR_JSON, r"constraints\" "json_validate");
+        | group!(FOR_JSON, r"constraints\" "json_validate")
+        | group!(FOR_UNIQUE, r"constraints\" "serialize");
     FUNCTIONS.set((count, groups));
     groups
 }
@@ -440,6 +442,8 @@ struct Proof<'a> {
     failures: Vec<Failure>,
     /// The first violation of the current property.
     current: usize,
+    /// Each constraint `All` that a value breaks, with the value and the group.
+    composites: HashSet<(*const ZendObject, *const Zval, Vec<u8>)>,
     objects: u32,
     seen: Seen,
     /// The visited objects in their order, if PHP has to initialize them.
@@ -501,7 +505,7 @@ impl Proof<'_> {
         if !sequence.is_null()
             || provider.bool()?
             || !matches!(traversal.long()?, IMPLICIT | NONE)
-            || !self.groups.select(constraints, |_| false)?
+            || !self.groups.select(constraints, |_, _| false)?
         {
             return None;
         }
@@ -570,8 +574,8 @@ impl Proof<'_> {
         let null = Zval::new();
         let value = property_value(object, name, &null)?;
         let selected = self.groups;
-        if !selected.select(constraints, |constraint| {
-            self.constraint(constraint.dereference(), value, &path)
+        if !selected.select(constraints, |constraint, group| {
+            self.constraint(constraint.dereference(), value, &path, group)
                 .is_some()
         })? {
             return None;
@@ -623,7 +627,25 @@ impl Proof<'_> {
         .then_some(())
     }
 
-    fn constraint(&mut self, constraint: &Zval, value: &Zval, path: &Path) -> Option<()> {
+    fn constraint(
+        &mut self,
+        constraint: &Zval,
+        value: &Zval,
+        path: &Path,
+        group: &[u8],
+    ) -> Option<()> {
+        // PHP checks a constraint only once, even if it is in two groups.
+        if self.failures[self.current..]
+            .iter()
+            .any(|failure| failure.is_for(constraint, value))
+        {
+            return Some(());
+        }
+        self.apply(constraint, value, path, group)
+    }
+
+    #[inline]
+    fn apply(&mut self, constraint: &Zval, value: &Zval, path: &Path, group: &[u8]) -> Option<()> {
         let object = constraint.object()?;
         let known = match self.known.iter().find(|known| known.is(object.ce)) {
             Some(known) => *known,
@@ -649,21 +671,69 @@ impl Proof<'_> {
             }
             self.recognized |= validator.bit();
         }
-        // PHP checks a constraint only once, even if it is in two groups.
-        if self.failures[self.current..]
-            .iter()
-            .any(|failure| failure.is_for(constraint, value))
-        {
-            return Some(());
-        }
         match self.check(&known, object, value)? {
             Check::Valid => Some(()),
             Check::Failed(reason) => self.fail(constraint, object, value, path, reason),
-            Check::Several(reasons) => reasons
-                .into_iter()
-                .flatten()
-                .try_for_each(|reason| self.fail(constraint, object, value, path, reason)),
+            Check::Several(codes) => codes.into_iter().flatten().try_for_each(|code| {
+                self.fail(constraint, object, value, path, Reason::Value(code))
+            }),
+            Check::Items => {
+                // PHP checks it again in another group.
+                let key = (
+                    std::ptr::from_ref(object),
+                    std::ptr::from_ref(value),
+                    group.to_vec(),
+                );
+                if self.composites.contains(&key) {
+                    return Some(());
+                }
+                let count = self.failures.len();
+                self.items(option(object, "constraints")?, value, path, group)?;
+                if self.failures.len() != count {
+                    self.composites.insert(key);
+                }
+                Some(())
+            }
         }
+    }
+
+    /// Apply the constraints of `All` to each item that is not an object or an
+    /// array. The older function leaves them to PHP.
+    fn items(&mut self, constraints: &Zval, value: &Zval, path: &Path, group: &[u8]) -> Option<()> {
+        self.translator?;
+        let mut selected: Vec<&Zval> = Vec::new();
+        for constraint in packed(constraints.array()?)? {
+            let constraint = constraint.dereference();
+            let object = constraint.object()?;
+            // PHP warns about the group "*", and ignores a repeated constraint.
+            for name in packed(option(object, "groups")?.array()?)? {
+                match name.dereference().zend_str()?.as_bytes() {
+                    b"*" => return None,
+                    name if name == group
+                        && !selected.iter().any(|other| {
+                            other
+                                .object()
+                                .is_some_and(|other| std::ptr::eq(other, object))
+                        }) =>
+                    {
+                        selected.push(constraint);
+                    }
+                    _ => (),
+                }
+            }
+        }
+        visit(value.array()?, |entry| {
+            let item = entry.value.dereference();
+            let path = Path {
+                parent: Some(path),
+                step: entry.key.map_or(Step::Index(entry.index), Step::Key),
+            };
+            (item.is_null() || item.is_scalar())
+                && selected
+                    .iter()
+                    .all(|constraint| self.apply(constraint, item, &path, group).is_some())
+        })
+        .then_some(())
     }
 
     fn fail(
@@ -743,24 +813,32 @@ impl<'a> Groups<'a> {
     }
 
     /// Whether all the constraints of these groups pass the test.
-    fn select(self, constraints: &Zval, mut test: impl FnMut(&Zval) -> bool) -> Option<bool> {
+    fn select(
+        self,
+        constraints: &Zval,
+        mut test: impl FnMut(&Zval, &[u8]) -> bool,
+    ) -> Option<bool> {
         let constraints = constraints.array()?;
         if constraints.is_empty() {
             return Some(true);
         }
-        let mut all = |constraints: Option<&Zval>| match constraints {
+        let mut all = |constraints: Option<&Zval>, group: &[u8]| match constraints {
             Some(constraints) => Some(
                 packed(constraints.dereference().array()?)?
                     .iter()
-                    .all(&mut test),
+                    .all(|constraint| test(constraint, group)),
             ),
             None => Some(true),
         };
         match self {
-            Self::Default => all(constraints.get("Default")),
+            Self::Default => all(constraints.get("Default"), b"Default"),
             Self::Named(names) => {
                 for name in names {
-                    if !all(lookup_string(constraints, name.dereference()))? {
+                    let name = name.dereference();
+                    if !all(
+                        lookup_string(constraints, name),
+                        name.zend_str()?.as_bytes(),
+                    )? {
                         return Some(false);
                     }
                 }
@@ -954,6 +1032,7 @@ fn prove(
             translator: (describe || initialize).then_some(translator),
             failures: Vec::new(),
             current: 0,
+            composites: HashSet::new(),
             objects: OBJECTS,
             seen: Seen::new(),
             visited: initialize.then(Vec::new),

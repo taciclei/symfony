@@ -111,6 +111,12 @@ impl Failure {
                 parameters.add("{{ value }}", format(value)?)?;
                 ("message", code)
             }
+            Reason::Duplicate(item) => {
+                // SAFETY: The item belongs to the value.
+                let item = unsafe { item.as_ref() }?;
+                parameters.add("{{ value }}", format(item)?)?;
+                ("message", "7911c98d-b845-4da0-94b7-a8dac36bc55a")
+            }
             Reason::Host => {
                 parameters.add("{{ value }}", format(value)?)?;
                 ("tldMessage", "8a5d387f-0716-46b4-844b-67367faf435a")

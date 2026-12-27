@@ -5,15 +5,16 @@ use super::violations::option;
 use super::{
     FOR_BYTES, FOR_CHOICES, FOR_DATE, FOR_DAY, FOR_EMAIL, FOR_IP, FOR_JSON, FOR_KIND, FOR_LENGTH,
     FOR_LIST, FOR_NUMBER, FOR_RANGE, FOR_RANGE_TEXT, FOR_REGEX, FOR_TYPE, FOR_TYPES, FOR_ULID,
-    FOR_ULID_PATTERN, FOR_URL, FOR_URL_HOST, FOR_URL_IP, FOR_URL_LIST, FOR_URL_RELATIVE, FOR_UUID,
-    FOR_UUID_LOOSE, FOR_UUID_VARIANT, LONG, Proof, STARTED, forget_pattern_error, standard_casts,
-    standard_functions,
+    FOR_ULID_PATTERN, FOR_UNIQUE, FOR_URL, FOR_URL_HOST, FOR_URL_IP, FOR_URL_LIST,
+    FOR_URL_RELATIVE, FOR_UUID, FOR_UUID_LOOSE, FOR_UUID_VARIANT, LONG, Proof, STARTED,
+    forget_pattern_error, standard_casts, standard_functions,
 };
 use crate::values::{Layout, packed, slot, visit};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use ext_php_rs::zend::{ClassEntry, Function};
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 unsafe extern "C" {
@@ -50,6 +51,8 @@ pub(super) enum Reason {
     Outside,
     Low,
     High,
+    /// The first item that is already in the array.
+    Duplicate(*const Zval),
     /// The wrong item of a multiple choice, or null for the value itself.
     Choice(*const Zval),
     FewChoices,
@@ -75,6 +78,8 @@ impl Reason {
             Self::Comparison(_) => number(value) | number(option(constraint, "value")?) | FOR_KIND,
             Self::Outside | Self::Low | Self::High => FOR_NUMBER,
             Self::Type => number(value) | FOR_TYPES,
+            // SAFETY: The item belongs to the value.
+            Self::Duplicate(item) => number(unsafe { item.as_ref()? }),
             Self::Choice(item) => {
                 // SAFETY: The item belongs to the value.
                 let item = unsafe { item.as_ref() }.unwrap_or(value);
@@ -99,7 +104,9 @@ pub(super) enum Check {
     Valid,
     Failed(Reason),
     /// UuidValidator can add up to three violations.
-    Several([Option<Reason>; 3]),
+    Several([Option<&'static str>; 3]),
+    /// The caller checks each item with the constraints of `All`.
+    Items,
 }
 
 impl Check {
@@ -131,6 +138,8 @@ enum Kind {
     Date,
     Json,
     Ip,
+    All,
+    Unique,
     Range,
     Choice,
     Count,
@@ -167,6 +176,8 @@ pub(super) enum Validator {
     Date,
     Json,
     Ip,
+    All,
+    Unique,
 }
 
 impl Validator {
@@ -212,7 +223,9 @@ impl Validator {
             Url,
             Date,
             Json,
-            Ip
+            Ip,
+            All,
+            Unique
         )
     }
 }
@@ -330,6 +343,11 @@ impl Known {
                 b"Date" => (Kind::Date, &[]),
                 b"Json" => (Kind::Json, &[]),
                 b"Ip" => (Kind::Ip, &["version", "normalizer"]),
+                b"All" => (Kind::All, &[]),
+                b"Unique" => (
+                    Kind::Unique,
+                    &["fields", "normalizer", "errorPath", "stopOnFirstError"],
+                ),
                 b"Range" => (
                     Kind::Range,
                     &["min", "max", "minPropertyPath", "maxPropertyPath"],
@@ -377,6 +395,8 @@ impl Known {
             Kind::Date => Validator::Date,
             Kind::Json => Validator::Json,
             Kind::Ip => Validator::Ip,
+            Kind::All => Validator::All,
+            Kind::Unique => Validator::Unique,
         }
     }
 }
@@ -423,6 +443,27 @@ fn scalar(value: &Zval) -> Option<DataType> {
 /// Whether the text is an address without any space or leading zero.
 fn is_address<T: std::str::FromStr>(text: &[u8]) -> bool {
     std::str::from_utf8(text).is_ok_and(|text| text.parse::<T>().is_ok())
+}
+
+/// A value that UniqueValidator identifies by its type and its content.
+#[derive(PartialEq, Eq, Hash)]
+enum Item<'a> {
+    Null,
+    Flag(bool),
+    Integer(i64),
+    Text(&'a [u8]),
+}
+
+impl<'a> Item<'a> {
+    fn new(value: &'a Zval) -> Option<Self> {
+        match value.get_type() {
+            DataType::Null => Some(Self::Null),
+            DataType::True | DataType::False => value.bool().map(Self::Flag),
+            DataType::Long => value.long().map(Self::Integer),
+            DataType::String => value.zend_str().map(|text| Self::Text(text.as_bytes())),
+            _ => None,
+        }
+    }
 }
 
 fn is_text(value: &Zval, text: &[u8]) -> bool {
@@ -594,7 +635,7 @@ impl Proof<'_> {
                     return None;
                 }
                 self.functions |= FOR_EMAIL;
-                if !forget_pattern_error() {
+                if !self.forgets_pattern_error() {
                     return None;
                 }
                 Check::new(
@@ -693,7 +734,7 @@ impl Proof<'_> {
                     ),
                     36 => {
                         self.functions |= FOR_ULID_PATTERN;
-                        if !forget_pattern_error() {
+                        if !self.forgets_pattern_error() {
                             return None;
                         }
                         let hyphens = text.iter().enumerate();
@@ -752,7 +793,7 @@ impl Proof<'_> {
                     })
                 };
                 let found = url(text, relative, accepts)?;
-                if !forget_pattern_error() {
+                if !self.forgets_pattern_error() {
                     return None;
                 }
                 let (host, certain) = match found {
@@ -782,7 +823,7 @@ impl Proof<'_> {
                     return Some(Check::Valid);
                 }
                 self.functions |= FOR_DATE;
-                if !forget_pattern_error() {
+                if !self.forgets_pattern_error() {
                     return None;
                 }
                 let Some(valid) = date(text) else {
@@ -839,6 +880,32 @@ impl Proof<'_> {
                     return None;
                 };
                 Check::new(valid, Reason::Value("b1b427ae-9f6f-41b0-aa9b-84511fbb3c5b"))
+            }
+            Kind::All => Check::Items,
+            Kind::Unique => {
+                let values = value.array()?;
+                if !field(0).array()?.is_empty()
+                    || !field(1).is_null()
+                    || !field(2).is_null()
+                    || !field(3).bool()?
+                {
+                    return None;
+                }
+                if !values.is_empty() {
+                    self.functions |= FOR_UNIQUE;
+                }
+                let mut seen = HashSet::with_capacity(values.len());
+                let mut duplicate = Some(std::ptr::null());
+                visit(values, |entry| {
+                    let item = entry.value.dereference();
+                    duplicate = Item::new(item).map(|key| match seen.insert(key) {
+                        true => std::ptr::null(),
+                        false => item,
+                    });
+                    duplicate.is_some_and(<*const Zval>::is_null)
+                });
+                let duplicate: *const Zval = duplicate?;
+                Check::new(duplicate.is_null(), Reason::Duplicate(duplicate))
             }
             Kind::Range => {
                 if !field(2).is_null() || !field(3).is_null() {
@@ -954,6 +1021,11 @@ impl Proof<'_> {
         })
     }
 
+    /// PHP calls the initializers before it applies a pattern.
+    fn forgets_pattern_error(&self) -> bool {
+        self.visited.is_some() || forget_pattern_error()
+    }
+
     /// The errors of a text that is not empty, in the order of PHP.
     fn uuid(&mut self, text: &[u8], strict: bool, versions: &Zval) -> Option<Check> {
         if let Some(code) = uuid(text, strict) {
@@ -969,7 +1041,7 @@ impl Proof<'_> {
         for allowed in versions {
             known |= Some(allowed.dereference().long()?) == version;
         }
-        let failed = |failed: bool, code| failed.then_some(Reason::Value(code));
+        let failed = |failed: bool, code| failed.then_some(code);
         let errors = [
             failed(text.len() > 36, "494897dd-36f8-4d31-8923-71a8d5f3000d"),
             failed(

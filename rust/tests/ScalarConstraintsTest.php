@@ -106,6 +106,13 @@ final class ScalarConstraintsTest extends TestCase
         yield 'address with a space' => [new Assert\Ip(), ' 127.0.0.1', [Assert\Ip::INVALID_IP_ERROR]];
         yield 'IPv6 instead of IPv4' => [new Assert\Ip(), '::1', [Assert\Ip::INVALID_IP_ERROR]];
         yield 'IPv4 instead of IPv6' => [new Assert\Ip(version: Assert\Ip::V6), '127.0.0.1', [Assert\Ip::INVALID_IP_ERROR]];
+        yield 'items' => [new Assert\All([new Assert\NotBlank(), new Assert\Length(max: 3)]), ['a', 'k' => 'bcd']];
+        yield 'no items' => [new Assert\All([new Assert\NotBlank()]), []];
+        yield 'items without a value' => [new Assert\All([new Assert\NotBlank()]), null];
+        yield 'wrong items' => [new Assert\All([new Assert\NotNull(), new Assert\Positive()]), [null, -1, 'k' => null, 3 => 0], [Assert\NotNull::IS_NULL_ERROR, Assert\Positive::TOO_LOW_ERROR, Assert\NotNull::IS_NULL_ERROR, Assert\Positive::TOO_LOW_ERROR]];
+        yield 'items of another group' => [new Assert\All([new Assert\NotNull(groups: ['other']), new Assert\NotBlank()]), [null], [Assert\NotBlank::IS_BLANK_ERROR]];
+        yield 'different items' => [new Assert\Unique(), [1, '1', true, null, 'a', '']];
+        yield 'same item' => [new Assert\Unique(), ['a', 2, 'b', 2, 'a'], [Assert\Unique::IS_NOT_UNIQUE]];
     }
 
     /** @param list<string|null> $codes */
@@ -145,6 +152,10 @@ final class ScalarConstraintsTest extends TestCase
         yield 'very long JSON' => [new Assert\Json(), '['.str_repeat(' ', 1 << 16).']'];
         yield 'wrong IPv6' => [new Assert\Ip(version: Assert\Ip::V6), '1:::2', [Assert\Ip::INVALID_IP_ERROR]];
         yield 'public address' => [new Assert\Ip(version: Assert\Ip::V4_ONLY_PUBLIC), '8.8.8.8'];
+        yield 'objects as items' => [new Assert\All([new Assert\NotNull()]), [new \stdClass()]];
+        yield 'custom constraint of the items' => [new Assert\All([new Assert\Currency()]), ['EUR']];
+        yield 'floats' => [new Assert\Unique(), [1.5, 2.5]];
+        yield 'every duplicate' => [new Assert\Unique(stopOnFirstError: false), [1, 1, 1], [Assert\Unique::IS_NOT_UNIQUE, Assert\Unique::IS_NOT_UNIQUE]];
         yield 'path of a property' => [new Assert\EqualTo(propertyPath: 'other'), 'other'];
     }
 
@@ -154,6 +165,18 @@ final class ScalarConstraintsTest extends TestCase
     {
         eval('namespace Symfony\Component\Validator\Constraints; function ctype_xdigit($text) { return false; }');
         self::assertSame([Assert\Uuid::INVALID_CHARACTERS_ERROR], self::validate(new Assert\Uuid(), self::UUID, false));
+    }
+
+    public function testTheItemsAreCheckedInEachGroup()
+    {
+        $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
+        $validator->getMetadataFor(ScalarValue::class)->addPropertyConstraint('value', new Assert\All([new Assert\NotNull(groups: ['a', 'b']), new Assert\NotBlank(groups: ['b'])], ['a', 'b']));
+        $object = new ScalarValue([1, null]);
+        for ($i = 0; $i < 4; ++$i) {
+            $codes = array_map(static fn ($violation) => $violation->getCode(), iterator_to_array($validator->validate($object, null, ['a', 'b'])));
+            self::assertSame([Assert\NotNull::IS_NULL_ERROR, Assert\NotNull::IS_NULL_ERROR, Assert\NotBlank::IS_BLANK_ERROR], $codes);
+            self::assertCount(1, $validator->validate($object, null, ['a', 'a']));
+        }
     }
 
     public function testTheLastErrorIsTheOneOfTheLastText()
