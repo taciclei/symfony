@@ -114,6 +114,8 @@ struct Denormalizer {
     context: Zval,
     ready: bool,
     depth: usize,
+    // The last class whose attributes were listed, and this list.
+    allowed: (Zval, Zval),
 }
 
 pub(super) fn text(value: &str) -> PhpResult<Zval> {
@@ -310,13 +312,17 @@ impl Denormalizer {
         Ok(empty(Some(&nested)))
     }
 
-    fn allows(&self, class: &Zval, attribute: &Zval, context: &Zval) -> PhpResult<bool> {
+    fn allows(&mut self, class: &Zval, attribute: &Zval, context: &Zval) -> PhpResult<bool> {
+        if self.allowed.0.str() != class.str() {
+            let allowed = scoped(
+                &self.base.normalizer,
+                "getAllowedAttributes",
+                vec![class, context, &true],
+            )?;
+            self.allowed = (copy(class), allowed);
+        }
+        let allowed = &self.allowed.1;
         let normalizer = &self.base.normalizer;
-        let allowed = scoped(
-            normalizer,
-            "getAllowedAttributes",
-            vec![class, context, &true],
-        )?;
         let listed = allowed.bool() == Some(false)
             || allowed
                 .array()
@@ -1306,6 +1312,7 @@ pub fn symfony_rust_denormalize_object(
         base,
         ready: false,
         depth: 0,
+        allowed: Default::default(),
     }
     .apply(data, class)
 }
