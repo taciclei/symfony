@@ -70,6 +70,8 @@ const ANY_KEYS: i64 = 6;
 const INT_KEYS: i64 = 7;
 const TEXT_KEYS: i64 = 8;
 const IN_ORDER: i64 = 9;
+// Several scalars, separated by "|".
+const UNION_OF: i64 = 10;
 
 enum Step {
     Keep(Zval),
@@ -433,6 +435,9 @@ impl Denormalizer {
                 };
                 if !kind.is_null() {
                     form = describe(kind)?.filter(|(kind, detail, _)| {
+                        if *kind == UNION_OF && declared.contains('|') {
+                            return members(&declared) == members(detail.str().unwrap_or_default());
+                        }
                         let expected = if matches!(*kind, ARRAY | LIST | ANY_KEYS..=IN_ORDER) {
                             Some("array")
                         } else {
@@ -622,6 +627,7 @@ impl Denormalizer {
                 .then(|| Step::Keep(copy(value)))
             }
             OBJECTS => self.object_step(value, detail),
+            UNION_OF => self.member(detail, value).map(Step::Keep),
             ANY_KEYS..=IN_ORDER => {
                 if !self.arrays(detail) {
                     return None;
@@ -660,6 +666,19 @@ impl Denormalizer {
             }
             _ => None,
         }
+    }
+
+    // A value of one of these types. PHP converts the others in its own order.
+    fn member(&self, names: &str, value: &Zval) -> Option<Zval> {
+        if self.markup || self.convert && value.is_string() || self.filter {
+            return None;
+        }
+        let accepted = |scalar: Scalar| scalar.accepts(value);
+        if names.split('|').filter_map(Scalar::parse).any(accepted) {
+            return Some(copy(value));
+        }
+        let float = names.split('|').any(|name| name == "float");
+        float.then(|| self.scalar(Scalar::Float, value)).flatten()
     }
 
     // The value in the type of the attribute, or None if PHP must decide.
@@ -756,6 +775,7 @@ impl Denormalizer {
             &[
                 DATES,
                 r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer",
+                r"Symfony\Component\Serializer\Normalizer\UidNormalizer",
             ],
         ) {
             return Some(Step::Builtin(
@@ -1029,6 +1049,13 @@ impl Denormalizer {
     }
 }
 
+// The sorted types of a declaration, without null.
+fn members(names: &str) -> Vec<&str> {
+    let mut names: Vec<_> = names.split('|').filter(|name| *name != "null").collect();
+    names.sort_unstable();
+    names
+}
+
 // Whether the first key is an integer.
 fn indexed(items: &ZendHashTable) -> bool {
     let mut first = None;
@@ -1095,6 +1122,12 @@ fn describe(mut kind: Zval) -> PhpResult<Option<(i64, Zval, bool)>> {
             }
             (if list { LIST } else { ARRAY }, text(&value)?)
         }
+    } else if known(&kind, "UnionType") {
+        let scalar = |name| Scalar::parse(name).is_some_and(|scalar| scalar != Scalar::Mixed);
+        if !label.split('|').all(scalar) {
+            return Ok(None);
+        }
+        (UNION_OF, text(&label)?)
     } else if known(&kind, "ObjectType") || known(&kind, "BackedEnumType") {
         (OBJECTS, call(&kind, c"getclassname", [])?)
     } else {

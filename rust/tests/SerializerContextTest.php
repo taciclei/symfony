@@ -13,12 +13,17 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\Serializer\Attribute\Context;
 use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
+use Symfony\Component\Serializer\Exception\PartialDenormalizationException;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
+use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
 use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
+use Symfony\Component\Serializer\Normalizer\UidNormalizer;
 use Symfony\Component\Serializer\Serializer;
+use Symfony\Component\Uid\Ulid;
+use Symfony\Component\Uid\Uuid;
 
 final class SerializerContextTest extends TestCase
 {
@@ -129,12 +134,43 @@ final class SerializerContextTest extends TestCase
         }
     }
 
+    public function testIdentifiersAndUnionsAreDenormalized()
+    {
+        $serializer = self::serializer();
+        $row = ['id' => '01890a5d-ac96-774b-bcce-b302099a8057', 'code' => 'x', 'amount' => 3, 'ref' => 7];
+        for ($i = 0; $i < 3; ++$i) {
+            $data = $serializer->denormalize($row, ContextIdentified::class, 'json');
+            self::assertInstanceOf(Uuid::class, $data->id);
+            self::assertSame([$row['id'], 'x', 3.0, 7, null], [(string) $data->id, $data->code, $data->amount, $data->ref, $data->parent]);
+            $data = $serializer->denormalize(['code' => 5, 'amount' => 'free', 'ref' => null, 'parent' => '01E439TP9XJZ9RPFH3T1PYBCR8'] + $row, ContextIdentified::class, 'json');
+            self::assertSame([5, 'free', null, '01E439TP9XJZ9RPFH3T1PYBCR8'], [$data->code, $data->amount, $data->ref, (string) $data->parent]);
+            self::assertSame(8, $serializer->denormalize(['ref' => '8'] + $row, ContextIdentified::class, 'json', ['enable_type_conversion' => true])->ref);
+        }
+    }
+
+    public function testErrorsOfIdentifiersAndUnionsAreCollectedInOrder()
+    {
+        $serializer = self::serializer();
+        for ($i = 0; $i < 3; ++$i) {
+            try {
+                $serializer->denormalize([['id' => 'bad', 'code' => 1, 'amount' => 1.5, 'ref' => [], 'parent' => 3]], ContextIdentified::class.'[]', 'json', ['collect_denormalization_errors' => true]);
+                self::fail('The values must be rejected.');
+            } catch (PartialDenormalizationException $e) {
+                self::assertSame([
+                    '[0].id' => 'The data is not a valid "Symfony\Component\Uid\Uuid" string representation.',
+                    '[0].ref' => 'The type of the "ref" attribute for class "ContextIdentified" must be one of "int", "null", "string" ("array" given).',
+                    '[0].parent' => 'The data is not a valid "Symfony\Component\Uid\Ulid" string representation.',
+                ], array_column(array_map(static fn ($e) => [$e->getPath(), $e->getMessage()], $e->getNotNormalizableValueErrors()), 1, 0));
+            }
+        }
+    }
+
     private static function serializer(array $defaultContext = [], NormalizerInterface ...$first): Serializer
     {
         $factory = new ClassMetadataFactory(new AttributeLoader());
         $normalizer = new ObjectNormalizer($factory, propertyTypeExtractor: new ReflectionExtractor(), defaultContext: $defaultContext);
 
-        return new Serializer([...$first, new DateTimeNormalizer(), $normalizer], [], $defaultContext);
+        return new Serializer([...$first, new DateTimeNormalizer(), new UidNormalizer(), new ArrayDenormalizer(), $normalizer], [], $defaultContext);
     }
 }
 
@@ -163,6 +199,19 @@ class ContextArgument
     public function __construct(
         #[Context(['datetime_format' => 'd/m/Y'])]
         public readonly DateTimeImmutable $day,
+    ) {
+    }
+}
+
+class ContextIdentified
+{
+    public int|string|null $ref = null;
+    public ?Ulid $parent = null;
+
+    public function __construct(
+        public readonly Uuid $id,
+        public readonly string|int $code,
+        public readonly float|string $amount,
     ) {
     }
 }
