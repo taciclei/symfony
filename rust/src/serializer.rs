@@ -220,7 +220,9 @@ fn default_options(options: &ZendHashTable) -> bool {
         let value = entry.value.dereference();
         match entry.key.and_then(|key| key.as_str().ok()) {
             Some("allow_extra_attributes") => true,
-            Some("circular_reference_handler") => value.is_null(),
+            // PHP handles the cycles.
+            Some("circular_reference_handler") => true,
+            Some("skip_null_values") => value.is_null() || value.is_bool(),
             Some("circular_reference_limit") => value.long() == Some(1),
             Some("ignored_attributes") => empty(Some(value)),
             Some("exclude_from_cache_key") => value.array().is_some_and(|keys| {
@@ -235,7 +237,8 @@ fn default_options(options: &ZendHashTable) -> bool {
 #[derive(Default)]
 struct Options {
     groups: String,
-    skip_null: bool,
+    // The option of the normalizer replaces a missing one.
+    skip_null: Option<bool>,
 }
 
 fn group_key(value: &Zval, key: &mut String) -> bool {
@@ -256,14 +259,14 @@ fn group_key(value: &Zval, key: &mut String) -> bool {
 fn options(context: &ZendHashTable) -> Option<Options> {
     let mut result = Options {
         groups: String::new(),
-        skip_null: false,
+        skip_null: None,
     };
     let plain = visit(context, |entry| {
         let value = entry.value.dereference();
         match entry.key.and_then(|key| key.as_str().ok()) {
             Some("groups") => group_key(value, &mut result.groups),
             Some("skip_null_values") => {
-                result.skip_null = value.bool() == Some(true);
+                result.skip_null = value.bool();
                 value.is_bool()
             }
             Some("_read_attributes") => value.bool() == Some(true),
@@ -950,12 +953,25 @@ impl Run {
                 last.1 = Some(copy(&row[0]));
             }
             let value = self.value(value)?;
-            if !(self.options.skip_null && value.is_null()) {
+            if !(value.is_null() && self.skips_null()) {
                 add(&mut result, row[1].zend_str(), 0, value)?;
             }
         }
         self.path.pop();
         Ok(Some(result))
+    }
+
+    fn skips_null(&mut self) -> bool {
+        if let Some(skip) = self.options.skip_null {
+            return skip;
+        }
+        let skip = self
+            .field("defaultContext")
+            .and_then(Zval::array)
+            .and_then(|options| find_bytes(options, b"skip_null_values"))
+            .and_then(Zval::bool)
+            == Some(true);
+        *self.options.skip_null.insert(skip)
     }
 
     // Remember the properties behind the getters that the accessor has chosen.

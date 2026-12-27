@@ -1236,7 +1236,7 @@ pub fn symfony_rust_denormalize_object(
     }
     let options = Options {
         groups: choices.groups,
-        skip_null: false,
+        skip_null: None,
     };
     let Some(base) = Run::open(normalizer, format, context, options) else {
         return Ok(None);
