@@ -86,6 +86,18 @@ final class DiscriminatorMapTest extends TestCase
         }
     }
 
+    public function testTheFirstObjectOfAClassHasItsConstantDefaults()
+    {
+        [, $reversal] = $this->serializer->denormalize([['type' => 'refund'], ['type' => 'reversal']], MappedReturn::class.'[]');
+        self::assertSame(MappedNetwork::Sepa, $reversal->network);
+        try {
+            $this->serializer->denormalize([['amount' => 'x'], []], MappedCredit::class.'[]', null, ['collect_denormalization_errors' => true]);
+            self::fail('The data is invalid.');
+        } catch (PartialDenormalizationException $e) {
+            self::assertSame([MappedNetwork::Sepa, MappedNetwork::Sepa], array_column($e->getData(), 'network'));
+        }
+    }
+
     public function testTheDefaultTypeAndTheSerializedName()
     {
         for ($i = 0; $i < 3; ++$i) {
@@ -165,6 +177,35 @@ class MappedCard extends MappedPayment
 class MappedTransfer extends MappedPayment
 {
     public string $iban = 'FR76';
+}
+
+#[DiscriminatorMap('type', ['refund' => MappedRefund::class, 'reversal' => MappedReversal::class])]
+interface MappedReturn
+{
+}
+
+class MappedRefund implements MappedReturn
+{
+}
+
+class MappedReversal implements MappedReturn
+{
+    public MappedNetwork $network = MappedNetwork::Sepa;
+}
+
+class MappedCredit
+{
+    public MappedNetwork $network = MappedNetwork::Sepa;
+
+    public function __construct(
+        public int $amount = 1,
+    ) {
+    }
+}
+
+enum MappedNetwork: string
+{
+    case Sepa = 'sepa';
 }
 
 #[DiscriminatorMap('type', ['dog' => MappedAnimal::class, 'wolf' => MappedAnimal::class], 'dog')]

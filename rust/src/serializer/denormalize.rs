@@ -1,4 +1,3 @@
-use ext_php_rs::boxed::ZBox;
 use ext_php_rs::ffi::{
     ZEND_ACC_PUBLIC, ZEND_ACC_STATIC, zend_call_known_function, zend_property_info,
 };
@@ -6,6 +5,10 @@ use ext_php_rs::types::ZendObject;
 use ext_php_rs::zend::{ClassEntry, Function};
 
 use super::*;
+
+unsafe extern "C" {
+    fn object_init_ex(object: *mut Zval, class: *mut ClassEntry) -> std::ffi::c_int;
+}
 
 // Checked against the headers of the PHP used for this build.
 const ENUM: u32 = 1 << 28;
@@ -1177,7 +1180,7 @@ impl Denormalizer {
             ])?;
             self.report(report)?;
         }
-        ZendObject::new(entry).into_zval(false).map_err(Into::into)
+        blank(entry)
     }
 
     fn run(&mut self, attribute: &Zval, own: &Zval, step: Step) -> PhpResult<Zval> {
@@ -1394,9 +1397,18 @@ fn written_by_method(entry: &ClassEntry, attribute: &str) -> bool {
     })
 }
 
+// The first object of a class also resolves the constants in its defaults.
+fn blank(entry: &ClassEntry) -> PhpResult<Zval> {
+    let mut object = Zval::null();
+    // SAFETY: The result is a valid empty value. Zend reports a failure with
+    // an exception.
+    unsafe { object_init_ex(&mut object, std::ptr::from_ref(entry).cast_mut()) };
+    pending_exception()?;
+    Ok(object)
+}
+
 fn create(entry: &'static ClassEntry, arguments: &mut [Zval]) -> PhpResult<Zval> {
-    let object: ZBox<ZendObject> = ZendObject::new(entry);
-    let mut result = object.into_zval(false)?;
+    let mut result = blank(entry)?;
     // SAFETY: The caller owns one argument per parameter. The result owns the new
     // object, and Zend releases it when the constructor throws.
     unsafe {
