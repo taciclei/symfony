@@ -88,11 +88,11 @@ if (!trait_exists(ParameterBagMethods::class, false)) {
 
         public function get(string $key, mixed $default = null): mixed
         {
-            if (\defined('SYMFONY_RUST_ABI_1')) {
-                return $this->readValueScoped($key, $default);
+            if (\array_key_exists($key, $this->parameters)) {
+                return $this->parameters[$key];
             }
 
-            return \array_key_exists($key, $this->parameters) ? $this->parameters[$key] : $default;
+            return \defined('SYMFONY_RUST_ABI_1') ? $this->readValueScoped($key, $default) : $default;
         }
 
         /**
