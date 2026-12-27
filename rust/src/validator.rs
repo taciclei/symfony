@@ -12,6 +12,7 @@ use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use ext_php_rs::zend::{ClassEntry, ExecutorGlobals, Function};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ffi::{CStr, c_char, c_int};
 
 mod constraints;
 mod text;
@@ -94,7 +95,7 @@ const FOR_UNIQUE: u32 = 1 << 28;
 /// PHP reads a longer text itself if it has to validate the object anyway.
 const LONG: usize = 1 << 12;
 /// The classes whose refusals Rust counts.
-const REFUSALS: usize = 4;
+const REFUSALS: usize = 16;
 /// The refusals in a row before Rust leaves the next values of a class to PHP.
 const TRIES: u32 = 4;
 /// The most values that Rust leaves to PHP before it tries again.
@@ -237,6 +238,8 @@ unsafe extern "C" {
     /// Forget the last PCRE error, as a successful match does. False if the
     /// limits are too low for a match to be certain.
     fn symfony_zend_pcre_success() -> bool;
+    fn symfony_zend_ascii_pcre() -> bool;
+    fn zend_ini_long(name: *const c_char, length: usize, original: c_int) -> i64;
 }
 
 /// A function of a namespace would replace the one that PHP calls. A new
@@ -442,8 +445,9 @@ struct Proof<'a> {
     failures: Vec<Failure>,
     /// The first violation of the current property.
     current: usize,
-    /// Each constraint `All` that a value breaks, with the value and the group.
-    composites: HashSet<(*const ZendObject, *const Zval, Vec<u8>)>,
+    /// Each constraint `All` that a value breaks, with the value and the group,
+    /// and whether a JSON is still undecided.
+    composites: HashMap<(*const ZendObject, *const Zval, Vec<u8>), bool>,
     objects: u32,
     seen: Seen,
     /// The visited objects in their order, if PHP has to initialize them.
@@ -634,14 +638,21 @@ impl Proof<'_> {
         path: &Path,
         group: &[u8],
     ) -> Option<()> {
-        // PHP checks a constraint only once, even if it is in two groups.
-        if self.failures[self.current..]
-            .iter()
-            .any(|failure| failure.is_for(constraint, value))
-        {
-            return Some(());
+        // PHP does not repeat a constraint that has failed in another group.
+        let mut repeated = false;
+        for failure in &self.failures[self.current..] {
+            if failure.is_for(constraint, value) {
+                if !failure.is_undecided() {
+                    return Some(());
+                }
+                repeated = true;
+            }
         }
-        self.apply(constraint, value, path, group)
+        self.apply(constraint, value, path, group)?;
+        if repeated && let Some(failure) = self.failures.last_mut() {
+            failure.repeat();
+        }
+        Some(())
     }
 
     #[inline]
@@ -684,13 +695,14 @@ impl Proof<'_> {
                     std::ptr::from_ref(value),
                     group.to_vec(),
                 );
-                if self.composites.contains(&key) {
-                    return Some(());
+                if let Some(undecided) = self.composites.get(&key) {
+                    return (!undecided).then_some(());
                 }
                 let count = self.failures.len();
                 self.items(option(object, "constraints")?, value, path, group)?;
                 if self.failures.len() != count {
-                    self.composites.insert(key);
+                    let undecided = self.failures[count..].iter().any(Failure::is_undecided);
+                    self.composites.insert(key, undecided);
                 }
                 Some(())
             }
@@ -701,6 +713,14 @@ impl Proof<'_> {
     /// array. The older function leaves them to PHP.
     fn items(&mut self, constraints: &Zval, value: &Zval, path: &Path, group: &[u8]) -> Option<()> {
         self.translator?;
+        let values = value.array()?;
+        // A late refusal would waste the checks of a long list.
+        if !visit(values, |entry| {
+            let item = entry.value.dereference();
+            item.is_null() || item.is_scalar()
+        }) {
+            return None;
+        }
         let mut selected: Vec<&Zval> = Vec::new();
         for constraint in packed(constraints.array()?)? {
             let constraint = constraint.dereference();
@@ -722,16 +742,15 @@ impl Proof<'_> {
                 }
             }
         }
-        visit(value.array()?, |entry| {
+        visit(values, |entry| {
             let item = entry.value.dereference();
             let path = Path {
                 parent: Some(path),
                 step: entry.key.map_or(Step::Index(entry.index), Step::Key),
             };
-            (item.is_null() || item.is_scalar())
-                && selected
-                    .iter()
-                    .all(|constraint| self.apply(constraint, item, &path, group).is_some())
+            selected
+                .iter()
+                .all(|constraint| self.apply(constraint, item, &path, group).is_some())
         })
         .then_some(())
     }
@@ -967,6 +986,19 @@ fn forget_pattern_error() -> bool {
     unsafe { symfony_zend_pcre_success() }
 }
 
+/// Whether `forget_pattern_error()` will succeed, without any effect.
+fn can_forget_pattern_error() -> bool {
+    let limit = |name: &CStr| {
+        // SAFETY: PHP only reads the name of the option.
+        unsafe { zend_ini_long(name.as_ptr(), name.count_bytes(), 0) }
+    };
+    // SAFETY: This only reads the locale.
+    let ascii = unsafe { symfony_zend_ascii_pcre() };
+    ascii
+        && limit(c"pcre.backtrack_limit") >= 1_000_000
+        && limit(c"pcre.recursion_limit") >= 100_000
+}
+
 /// Leave the last encoding that mbstring remembers as PHP would, because the
 /// notice about an encoding such as BASE64 depends on it.
 fn leave_encoding(functions: u32) {
@@ -1032,7 +1064,7 @@ fn prove(
             translator: (describe || initialize).then_some(translator),
             failures: Vec::new(),
             current: 0,
-            composites: HashSet::new(),
+            composites: HashMap::new(),
             objects: OBJECTS,
             seen: Seen::new(),
             visited: initialize.then(Vec::new),
@@ -1079,6 +1111,12 @@ fn prove(
     if initialize {
         return visited.map(Outcome::Initialize);
     }
+    // The function changes the last error, so nothing can refuse the value later.
+    let failures = if functions & FOR_JSON != 0 {
+        Failure::decide(failures)?
+    } else {
+        failures
+    };
     let outcome = if failures.is_empty() {
         Outcome::Valid
     } else {

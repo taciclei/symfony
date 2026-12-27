@@ -9,7 +9,7 @@
 - `NotBlank`, `NotNull`, `Length`, `Email` in its HTML5 modes, `Positive`, `Negative`, `GreaterThan`, `LessThan` and their variants, `Range`, `Choice`, `Count`, `Type` with built-in types, and `Regex` with a pattern that PHP has already compiled.
 - `Uuid`, strict or not, with any list of versions, and `Ulid` in its three formats.
 - `EqualTo`, `NotEqualTo`, `IdenticalTo` and `NotIdenticalTo` between two numbers, texts or booleans, `IsTrue`, `IsFalse` and `IsNull`.
-- `Url` for ASCII texts of up to 1,000 bytes, `Date`, `Json` up to 64 KiB, and `Ip` in the versions `4`, `6` and `all`. PHP still parses the JSON with `json_validate()`, so `json_last_error()` does not change.
+- `Url` for ASCII texts of up to 1,000 bytes, `Date`, `Json` up to 64 KiB, and `Ip` in the versions `4`, `6` and `all`. PHP still parses the JSON with `json_validate()`, so `json_last_error()` does not change. Rust calls it last, when nothing else can leave the object to PHP, so no JSON is parsed twice. An object with a `Json` constraint and a translator that Rust does not know stays with PHP.
 - `All` when each item is a number, a text, a boolean or null, with the constraints above, and `Unique` for the same items except floats.
 
 ## What PHP keeps
@@ -77,6 +77,6 @@ One constraint that Rust did not know used to leave the whole object to PHP. The
 | Order with a URL that only PHP can check | 42.6 | 43.0 | 42.9 |
 | Order without any of these constraints | 28.9 | 1.24 | 1.23 |
 
-A comparison of about 2,500,000 random validations of these constraints, with and without the extension, found the same violations, exceptions, warnings and last errors of PCRE and JSON. About 330,000 of them used the initializer of Doctrine. The [tests](tests/ScalarConstraintsTest.php) run on both backends.
+A comparison of about 2,500,000 random validations of these constraints, with and without the extension, found the same violations, exceptions, warnings and last errors of PCRE and JSON. About 1,050,000 of them used the initializer of Doctrine. Long lists that `Unique` finally leaves to PHP cost a little more: 10,000 integers and one float take 1.5% more processor instructions than PHP alone. The [tests](tests/ScalarConstraintsTest.php) run on both backends.
 
 A comparison of about 270,000 random validations with the original source found the same violations, exceptions, warnings and state. So did about 216,000 more with the initializer of Doctrine and a test registry. The [tests](tests/ValidObjectTest.php) run on both backends. Another 576,000 validations, many of them with groups, found no difference either. For the violations, 1,746,001 random validations gave the same result except one: the case of `preg_last_error()` described with [Doctrine](#doctrine), with the same violations. The [tests of the violations](tests/ViolationsTest.php) compare every field with the original code.

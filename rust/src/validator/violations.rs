@@ -6,6 +6,7 @@ use ext_php_rs::boxed::ZBox;
 use ext_php_rs::ffi::{ZEND_ACC_ENUM, zend_hash_str_find, zend_property_info};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
+use ext_php_rs::zend::Function;
 
 unsafe extern "C" {
     /// `(string) $value`
@@ -94,6 +95,40 @@ impl Failure {
             }
     }
 
+    pub(super) fn is_undecided(&self) -> bool {
+        matches!(self.reason, Reason::Undecided(_))
+    }
+
+    /// The same constraint has already checked this value.
+    pub(super) fn repeat(&mut self) {
+        if let Reason::Undecided(repeated) = &mut self.reason {
+            *repeated = true;
+        }
+    }
+
+    /// Parse the JSON values in the order of PHP, which also sets the last error,
+    /// and keep the violations.
+    pub(super) fn decide(failures: Vec<Self>) -> Option<Vec<Self>> {
+        let validate = Function::try_from_function("json_validate")?;
+        let mut decided: Vec<Self> = Vec::with_capacity(failures.len());
+        for mut failure in failures {
+            if let Reason::Undecided(repeated) = failure.reason {
+                // SAFETY: No PHP code has run since the proof.
+                let (constraint, value) =
+                    unsafe { (&*failure.constraint, failure.value.as_ref()?) };
+                if repeated && decided.iter().any(|other| other.is_for(constraint, value)) {
+                    continue;
+                }
+                if validate.try_call(vec![value]).ok()?.bool()? {
+                    continue;
+                }
+                failure.reason = Reason::Value("0789c8ad-2d2b-49a4-8356-e2ce63998504");
+            }
+            decided.push(failure);
+        }
+        Some(decided)
+    }
+
     /// The constraint, the message, its parameters, the path, the invalid
     /// value, the number for the plural and the code.
     pub(super) fn describe(&self) -> Option<Zval> {
@@ -111,6 +146,8 @@ impl Failure {
                 parameters.add("{{ value }}", format(value)?)?;
                 ("message", code)
             }
+            // The caller decides before it describes.
+            Reason::Undecided(_) => return None,
             Reason::Duplicate(item) => {
                 // SAFETY: The item belongs to the value.
                 let item = unsafe { item.as_ref() }?;

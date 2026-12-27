@@ -7,12 +7,12 @@ use super::{
     FOR_LIST, FOR_NUMBER, FOR_RANGE, FOR_RANGE_TEXT, FOR_REGEX, FOR_TYPE, FOR_TYPES, FOR_ULID,
     FOR_ULID_PATTERN, FOR_UNIQUE, FOR_URL, FOR_URL_HOST, FOR_URL_IP, FOR_URL_LIST,
     FOR_URL_RELATIVE, FOR_UUID, FOR_UUID_LOOSE, FOR_UUID_VARIANT, LONG, Proof, STARTED,
-    forget_pattern_error, standard_casts, standard_functions,
+    can_forget_pattern_error, forget_pattern_error, standard_casts,
 };
 use crate::values::{Layout, packed, slot, visit};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
-use ext_php_rs::zend::{ClassEntry, Function};
+use ext_php_rs::zend::ClassEntry;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -61,6 +61,9 @@ pub(super) enum Reason {
     Many(usize),
     Type,
     Pattern,
+    /// PHP parses this JSON once the rest of the proof is certain. The flag tells
+    /// whether the same constraint has already checked it in another group.
+    Undecided(bool),
 }
 
 impl Reason {
@@ -74,6 +77,8 @@ impl Reason {
             }
         };
         Some(match self {
+            // The invalid value is a string.
+            Self::Undecided(_) => 0,
             Self::Value(_) => number(value),
             Self::Comparison(_) => number(value) | number(option(constraint, "value")?) | FOR_KIND,
             Self::Outside | Self::Low | Self::High => FOR_NUMBER,
@@ -843,16 +848,7 @@ impl Proof<'_> {
                     return None;
                 }
                 self.functions |= FOR_JSON;
-                // This function changes the last error, so only call it if PHP
-                // would call the same one now.
-                if self.visited.is_some() || STARTED.get() & standard_functions() & FOR_JSON == 0 {
-                    return Some(Check::Valid);
-                }
-                let validate = Function::try_from_function("json_validate")?;
-                Check::new(
-                    validate.try_call(vec![value]).ok()?.bool()?,
-                    Reason::Value("0789c8ad-2d2b-49a4-8356-e2ce63998504"),
-                )
+                Check::Failed(Reason::Undecided(false))
             }
             Kind::Ip => {
                 let text = value.zend_str()?.as_bytes();
@@ -893,6 +889,12 @@ impl Proof<'_> {
                 }
                 if !values.is_empty() {
                     self.functions |= FOR_UNIQUE;
+                }
+                // A late refusal would waste the comparison of a long list.
+                if !visit(values, |entry| {
+                    Item::new(entry.value.dereference()).is_some()
+                }) {
+                    return None;
                 }
                 let mut seen = HashSet::with_capacity(values.len());
                 let mut duplicate = Some(std::ptr::null());
@@ -1023,7 +1025,11 @@ impl Proof<'_> {
 
     /// PHP calls the initializers before it applies a pattern.
     fn forgets_pattern_error(&self) -> bool {
-        self.visited.is_some() || forget_pattern_error()
+        if self.visited.is_some() {
+            can_forget_pattern_error()
+        } else {
+            forget_pattern_error()
+        }
     }
 
     /// The errors of a text that is not empty, in the order of PHP.

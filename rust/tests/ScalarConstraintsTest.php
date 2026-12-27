@@ -190,6 +190,46 @@ final class ScalarConstraintsTest extends TestCase
         self::assertSame(['1' => [0, 0], '{' => [1, 4], '{}' => [0, 0], '[' => [1, 4], '[]' => [0, 0]], $violations);
     }
 
+    public function testJsonIsParsedInTheOrderOfTheGroups()
+    {
+        $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
+        $validator->getMetadataFor(ScalarValue::class)
+            ->addPropertyConstraint('value', new Assert\Json(groups: ['a', 'b']))
+            ->addPropertyConstraint('value', new Assert\Json(message: 'Other', groups: ['a']))
+            ->addPropertyConstraint('second', new Assert\Json(groups: ['b']));
+        $results = [];
+        foreach ([['{}', '['], ['{', '[]'], ['{', '['], ['[]', '1']] as [$value, $second]) {
+            $object = new ScalarValue($value, $second);
+            for ($i = 0; $i < 4; ++$i) {
+                $violations = $validator->validate($object, null, ['a', 'b']);
+                $results[$value.' '.$second][] = array_map(static fn ($violation) => $violation->getPropertyPath().' '.$violation->getMessage(), iterator_to_array($violations)) + [3 => json_last_error()];
+            }
+        }
+        $message = 'This value should be valid JSON.';
+        self::assertSame([
+            '{} [' => array_fill(0, 4, ['second '.$message, 3 => 4]),
+            '{ []' => array_fill(0, 4, ['value '.$message, 'value Other', 3 => 0]),
+            '{ [' => array_fill(0, 4, ['value '.$message, 'value Other', 'second '.$message, 4]),
+            '[] 1' => array_fill(0, 4, [3 => 0]),
+        ], $results);
+    }
+
+    public function testRustReadsAJsonOnlyIfItKeepsTheObject()
+    {
+        $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
+        $validator->getMetadataFor(ScalarValue::class)
+            ->addPropertyConstraint('value', new Assert\Json())
+            ->addPropertyConstraint('second', new Assert\Url());
+        for ($i = 0; $i < 4; ++$i) {
+            self::assertCount(1, $validator->validate(new ScalarValue('{', 'http://a.b')));
+        }
+        json_decode('1');
+        if (\function_exists('symfony_rust_violations')) {
+            symfony_rust_violations($validator, new ScalarValue('{', 'http://é.b'), null, null);
+        }
+        self::assertSame(\JSON_ERROR_NONE, json_last_error());
+    }
+
     /**
      * A contextual validator never calls Rust.
      *
@@ -231,7 +271,7 @@ final class ScalarValue
 {
     public string $other = 'other';
 
-    public function __construct(public mixed $value)
+    public function __construct(public mixed $value, public mixed $second = null)
     {
     }
 }
