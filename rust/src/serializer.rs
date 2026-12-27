@@ -211,8 +211,35 @@ fn neutral(name: &str) -> bool {
             | "datetime_format"
             | "datetime_timezone"
             | "datetime_cast"
+            | "datetime_force_timezone"
             | "messenger_serialization"
     )
+}
+
+// The options that #[Context] can give to an attribute in a plan, which holds
+// no objects.
+fn date_options(options: &Zval) -> bool {
+    options.array().is_some_and(|options| {
+        visit(options, |entry| {
+            let value = entry.value.dereference();
+            (value.is_null() || value.is_string() || value.is_bool())
+                && entry
+                    .key
+                    .and_then(|key| key.as_str().ok())
+                    .is_some_and(|name| name.starts_with("datetime_") && neutral(name))
+        })
+    })
+}
+
+fn merge(context: &mut Zval, options: &Zval) -> PhpResult {
+    for (name, value) in options.array().into_iter().flat_map(ZendHashTable::iter) {
+        insert(
+            context,
+            &crate::subscriber::event_name(name)?,
+            copy(value.dereference()),
+        )?;
+    }
+    Ok(())
 }
 
 fn default_options(options: &ZendHashTable) -> bool {
@@ -332,8 +359,9 @@ struct Run {
     options: Options,
     // Whether the plans handle all the options.
     planned: bool,
-    // Objects and attributes from the root to the current value.
-    path: Vec<(i64, Option<Zval>)>,
+    // Objects and attributes from the root to the current value, with the
+    // options of each attribute and the cache key of these options.
+    path: Vec<(i64, Option<Zval>, Zval)>,
     scalars: [Option<bool>; 6],
     // The cache key of the context, before the attributes of the path.
     cache_key: OnceCell<Zval>,
@@ -431,12 +459,16 @@ impl Run {
         let mut key = crate::registry::get(&context, &"cache_key".into_zval(false)?)?
             .and_then(|key| key.string())
             .ok_or_else(|| PhpException::from("Missing cache key."))?;
-        for (id, attribute) in &self.path {
+        for (id, attribute, own) in &self.path {
             insert(
                 &mut counters,
                 &id.into_zval(false)?,
                 1_i64.into_zval(false)?,
             )?;
+            if let Some(own) = own.array().and_then(|own| own.get_index(1)) {
+                key.push('-');
+                key.push_str(own.str().unwrap_or_default());
+            }
             if let Some(attribute) = attribute.as_ref().and_then(Zval::string) {
                 key.push('-');
                 key.push_str(&attribute);
@@ -448,7 +480,20 @@ impl Run {
             &"cache_key".into_zval(false)?,
             key.into_zval(false)?,
         )?;
+        self.inherit(&mut context)?;
         Ok(context)
+    }
+
+    // The options of the attributes in the path, outermost first.
+    fn own_options(&self) -> impl DoubleEndedIterator<Item = &Zval> {
+        self.path
+            .iter()
+            .filter_map(|(_, _, own)| own.array()?.get_index(0))
+    }
+
+    fn inherit(&self, context: &mut Zval) -> PhpResult {
+        self.own_options()
+            .try_for_each(|options| merge(context, options))
     }
 
     // Null means that this class needs the PHP implementation.
@@ -518,10 +563,17 @@ impl Run {
         Ok(())
     }
 
-    // Whether an attribute has no option of its own for these groups.
-    fn plain_attribute(&self, metadata: &Zval, context: &Zval) -> PhpResult<bool> {
+    // The options of an attribute for these groups, with their cache key, or
+    // null without options. None leaves the class to PHP.
+    fn attribute_options(&self, metadata: &Zval, context: &Zval) -> PhpResult<Option<Zval>> {
         if !is(metadata, &[METADATA]) {
-            return Ok(false);
+            return Ok(None);
+        }
+        if ["normalizationContexts", "serializedPaths"]
+            .iter()
+            .all(|name| empty(declared_field(metadata, METADATA, name)))
+        {
+            return Ok(Some(Zval::null()));
         }
         let groups = scoped(&self.normalizer, "getGroups", vec![context])?;
         let options = call(
@@ -529,7 +581,22 @@ impl Run {
             c"getnormalizationcontextforgroups",
             [copy(&groups)],
         )?;
-        Ok(empty(Some(&options)) && call(metadata, c"getserializedpath", [groups])?.is_null())
+        if !call(metadata, c"getserializedpath", [groups])?.is_null() || !date_options(&options) {
+            return Ok(None);
+        }
+        if empty(Some(&options)) {
+            return Ok(Some(Zval::null()));
+        }
+        let key = scoped(
+            &self.normalizer,
+            "getCacheKey",
+            vec![&Zval::null(), &options],
+        )?;
+        let mut own = Zval::new_array();
+        for value in [options, key] {
+            crate::listener_array(&mut own)?.push(value)?;
+        }
+        Ok(Some(own))
     }
 
     fn build(&self, data: &Zval, name: &str) -> PhpResult<Option<Zval>> {
@@ -567,15 +634,13 @@ impl Run {
             if !attribute.is_string() {
                 return Ok(None);
             }
-            if let Some(metadata) = lookup_string(metadata, &attribute)
-                && !(is(metadata, &[METADATA])
-                    && ["normalizationContexts", "serializedPaths"]
-                        .iter()
-                        .all(|name| empty(declared_field(metadata, METADATA, name)))
-                    || self.plain_attribute(metadata, &context)?)
-            {
+            let own = match lookup_string(metadata, &attribute) {
+                Some(metadata) => self.attribute_options(metadata, &context)?,
+                None => Some(Zval::null()),
+            };
+            let Some(own) = own else {
                 return Ok(None);
-            }
+            };
             let name = if converter.is_null() {
                 copy(&attribute)
             } else {
@@ -602,7 +667,7 @@ impl Run {
                 // SAFETY: The object owns its class. No PHP code runs.
                 !unsafe { symfony_zend_property_method(data.dereference(), name) }
             });
-            for value in [attribute, name, Zval::from(direct)] {
+            for value in [attribute, name, Zval::from(direct), own] {
                 crate::listener_array(&mut plan)?.push(value)?;
             }
         }
@@ -832,13 +897,15 @@ impl Run {
         if !is(normalizer, &[DATES]) || !is(value, &["DateTimeImmutable", "DateTime"]) {
             return None;
         }
-        let context = self.context.array()?;
         let [defaults] = DATES_LAYOUT.with(|layout| {
             Layout::read(layout, normalizer, DATES.as_bytes(), ["defaultContext"])
         })?;
         let defaults = defaults.array()?;
         let option = |name: &str| {
-            find_bytes(context, name.as_bytes())
+            self.own_options()
+                .rev()
+                .chain([&self.context])
+                .find_map(|options| find_bytes(options.array()?, name.as_bytes()))
                 .filter(|value| !value.is_null())
                 .or_else(|| find_bytes(defaults, name.as_bytes()))
                 .filter(|value| !value.is_null())
@@ -875,11 +942,13 @@ impl Run {
                 r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer",
             ],
         ) {
-            // These two only read the options of the caller.
+            // These two only read the options of the caller and the attributes.
+            let mut context = copy(&self.context);
+            self.inherit(&mut context)?;
             return call(
                 &normalizer,
                 c"normalize",
-                [value, copy(&self.format), copy(&self.context)],
+                [value, copy(&self.format), context],
             );
         }
         if !self.planned {
@@ -906,7 +975,7 @@ impl Run {
             return Ok(None);
         };
         if self.path.len() >= DEPTH
-            || self.path.iter().any(|(seen, _)| *seen == id)
+            || self.path.iter().any(|(seen, ..)| *seen == id)
             || self.counted(id)
         {
             return Ok(None);
@@ -915,9 +984,9 @@ impl Run {
         let Some(rows) = plan.array().and_then(packed) else {
             return Ok(None);
         };
-        let mut values = Vec::with_capacity(rows.len() / 3);
+        let mut values = Vec::with_capacity(rows.len() / 4);
         let mut undecided = false;
-        for row in rows.as_chunks::<3>().0 {
+        for row in rows.as_chunks::<4>().0 {
             let slot = row[0]
                 .zend_str()
                 .filter(|_| row[2].bool() == Some(true))
@@ -946,11 +1015,12 @@ impl Run {
         if undecided {
             self.refine(data, rows)?;
         }
-        self.path.push((id, None));
+        self.path.push((id, None, Zval::null()));
         let mut result = array_of(values.len());
         for (row, value) in values {
             if let Some(last) = self.path.last_mut() {
                 last.1 = Some(copy(&row[0]));
+                last.2 = copy(&row[3]);
             }
             let value = self.value(value)?;
             if !(value.is_null() && self.skips_null()) {
@@ -978,7 +1048,7 @@ impl Run {
     fn refine(&self, data: &Zval, rows: &[Zval]) -> PhpResult {
         let mut plan = array_of(rows.len());
         let mut changed = false;
-        for row in rows.as_chunks::<3>().0 {
+        for row in rows.as_chunks::<4>().0 {
             let reading = if row[2].bool() == Some(false)
                 && let Some(reading) = getter::decide(&self.accessor, data, &row[0])
             {
@@ -987,7 +1057,7 @@ impl Run {
             } else {
                 copy(&row[2])
             };
-            for value in [copy(&row[0]), copy(&row[1]), reading] {
+            for value in [copy(&row[0]), copy(&row[1]), reading, copy(&row[3])] {
                 crate::listener_array(&mut plan)?.push(value)?;
             }
         }

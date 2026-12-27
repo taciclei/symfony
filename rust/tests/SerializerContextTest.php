@@ -10,6 +10,13 @@
  */
 
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
+use Symfony\Component\Serializer\Attribute\Context;
+use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
+use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
+use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
+use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
+use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
 
@@ -48,9 +55,128 @@ final class SerializerContextTest extends TestCase
         self::assertSame([[1, 'json', ['_read_attributes', 'cache_key', 'circular_reference_limit_counters'], [spl_object_id($data->next) => 1]]], $calls);
     }
 
-    private static function serializer(array $defaultContext): Serializer
+    public function testAttributeContextAppliesToTheWholeAttribute()
     {
-        return new Serializer([new ObjectNormalizer(defaultContext: $defaultContext)], [], $defaultContext);
+        $serializer = self::serializer();
+        $data = new ContextDates();
+        $data->nested = new ContextDates();
+        $row = ['day' => '02/01/2026', 'local' => '2026-01-02 08:00', 'list' => ['2026'], 'plain' => '2026-01-02T03:00:00+00:00', 'nested' => null];
+        $nested = ['local' => '2026-01-02 08:00', 'list' => ['2026'], 'plain' => '02-01'] + $row;
+        for ($i = 0; $i < 3; ++$i) {
+            self::assertEquals(['nested' => $nested] + $row, $serializer->normalize($data));
+            self::assertEquals([['nested' => $nested] + $row, $row], $serializer->normalize([$data, new ContextDates()]));
+        }
+        self::assertSame('2026-01-02', $serializer->normalize($data, null, ['groups' => ['*', 'short'], 'datetime_format' => 'Y'])['day']);
+        self::assertSame('2026', $serializer->normalize($data, null, ['datetime_format' => 'Y'])['plain']);
+    }
+
+    public function testOtherNormalizersReceiveTheContextOfTheAttribute()
+    {
+        $spy = new class implements NormalizerInterface {
+            public array $contexts = [];
+
+            public function normalize(mixed $data, ?string $format = null, array $context = []): string
+            {
+                $this->contexts[] = $context;
+
+                return 'spy';
+            }
+
+            public function supportsNormalization(mixed $data, ?string $format = null, array $context = []): bool
+            {
+                return $data instanceof ArrayObject;
+            }
+
+            public function getSupportedTypes(?string $format): array
+            {
+                return [ArrayObject::class => true];
+            }
+        };
+        $serializer = self::serializer([], $spy);
+        $data = new ContextSpied();
+        $data->child = new ContextSpied();
+        for ($i = 0; $i < 3; ++$i) {
+            $serializer->normalize($data, 'json', ['groups' => ['*']]);
+        }
+        self::assertCount(6, $spy->contexts);
+        foreach ($spy->contexts as $i => $context) {
+            $options = $i % 2 ? ['datetime_timezone' => 'UTC'] : ['datetime_format' => 'Y', 'datetime_timezone' => 'UTC'];
+            self::assertSame(['groups', '_read_attributes', 'cache_key', 'circular_reference_limit_counters', ...array_keys($options)], array_keys($context));
+            self::assertSame($options, array_slice($context, 4));
+            self::assertSame($spy->contexts[$i % 2]['cache_key'], $context['cache_key']);
+            self::assertMatchesRegularExpression($i % 2 ? '/^\w{32}-\w{32}-value$/' : '/^\w{32}-\w{32}-child-\w{32}-value$/', $context['cache_key']);
+        }
+    }
+
+    public function testAttributeContextIsUsedToDenormalize()
+    {
+        $serializer = self::serializer();
+        $row = ['day' => '02/01/2026', 'local' => '2026-01-02 08:00', 'plain' => '2026-01-02T03:00:00+00:00'];
+        for ($i = 0; $i < 3; ++$i) {
+            $dates = $serializer->denormalize($row + ['nested' => ['plain' => '02-01', 'day' => '03/01/2026']], ContextDates::class, 'json');
+            self::assertSame('2026-01-02', $dates->day->format('Y-m-d'));
+            self::assertSame('2026-01-02T08:00:00+05:00', $dates->local->format('c'));
+            self::assertSame('2026-01-02T03:00:00+00:00', $dates->plain->format('c'));
+            self::assertSame(['01-02', '2026-01-03'], [$dates->nested->plain->format('m-d'), $dates->nested->day->format('Y-m-d')]);
+            self::assertSame('2026-01-02', $serializer->denormalize(['day' => '02/01/2026'], ContextArgument::class, 'json')->day->format('Y-m-d'));
+        }
+        try {
+            $serializer->denormalize(['nested' => ['day' => '2026-01-02']], ContextDates::class, 'json');
+            self::fail('The format must be enforced.');
+        } catch (NotNormalizableValueException $e) {
+            self::assertSame('nested.day', $e->getPath());
+            self::assertStringContainsString('using format "d/m/Y"', $e->getMessage());
+        }
+    }
+
+    private static function serializer(array $defaultContext = [], NormalizerInterface ...$first): Serializer
+    {
+        $factory = new ClassMetadataFactory(new AttributeLoader());
+        $normalizer = new ObjectNormalizer($factory, propertyTypeExtractor: new ReflectionExtractor(), defaultContext: $defaultContext);
+
+        return new Serializer([...$first, new DateTimeNormalizer(), $normalizer], [], $defaultContext);
+    }
+}
+
+class ContextDates
+{
+    #[Context(['datetime_format' => 'd/m/Y'])]
+    #[Context(['datetime_format' => 'Y-m-d'], groups: ['short'])]
+    public ?DateTimeImmutable $day;
+    #[Context(['datetime_format' => 'Y-m-d H:i', 'datetime_timezone' => '+05:00'])]
+    public ?DateTimeImmutable $local;
+    #[Context(['datetime_format' => 'Y'])]
+    public array $list;
+    public ?DateTimeInterface $plain;
+    #[Context(['datetime_format' => 'd-m'])]
+    public ?self $nested = null;
+
+    public function __construct()
+    {
+        $this->day = $this->local = $this->plain = new DateTimeImmutable('2026-01-02 03:00:00 UTC');
+        $this->list = [$this->day];
+    }
+}
+
+class ContextArgument
+{
+    public function __construct(
+        #[Context(['datetime_format' => 'd/m/Y'])]
+        public readonly DateTimeImmutable $day,
+    ) {
+    }
+}
+
+class ContextSpied
+{
+    #[Context(['datetime_format' => 'Y'], groups: ['*'])]
+    public ?self $child = null;
+    #[Context(['datetime_timezone' => 'UTC'])]
+    public ArrayObject $value;
+
+    public function __construct()
+    {
+        $this->value = new ArrayObject();
     }
 }
 

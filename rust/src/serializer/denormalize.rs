@@ -56,7 +56,8 @@ impl Scalar {
 }
 
 // The first field of a row. The others are the attribute, the class or the
-// scalar name, whether null is accepted and whether the write is direct.
+// scalar name, whether null is accepted, whether the write is direct and the
+// options of the attribute.
 const UNSUPPORTED: i64 = -1;
 const IGNORED: i64 = 0;
 const RAW: i64 = 1;
@@ -81,6 +82,8 @@ struct Write {
     attribute: Zval,
     direct: bool,
     step: Step,
+    // The options of the attribute, or null.
+    own: Zval,
 }
 
 struct Choices {
@@ -205,7 +208,7 @@ impl Denormalizer {
         Ok(())
     }
 
-    fn attribute_context(&mut self, attribute: &Zval, child: bool) -> PhpResult<Zval> {
+    fn attribute_context(&mut self, attribute: &Zval, own: &Zval, child: bool) -> PhpResult<Zval> {
         self.prepare()?;
         let mut context = copy(&self.context);
         let read = |name| {
@@ -220,6 +223,7 @@ impl Denormalizer {
             _ => attribute.clone(),
         };
         put(&mut context, PATH, text(&path)?)?;
+        merge(&mut context, own)?;
         if child {
             let key = read("cache_key").ok_or_else(|| PhpException::from("Missing cache key."))?;
             put(
@@ -326,22 +330,23 @@ impl Denormalizer {
                 == Some(true))
     }
 
-    // Whether the metadata adds no option for this attribute.
-    fn plain(&self, class: &Zval, attribute: &Zval, context: &Zval) -> PhpResult<bool> {
+    // The options that the metadata adds for this attribute, or null. None
+    // leaves the class to PHP.
+    fn own(&self, class: &Zval, attribute: &Zval, context: &Zval) -> PhpResult<Option<Zval>> {
         let normalizer = &self.base.normalizer;
         let metadata = scoped(normalizer, "getAttributeMetadata", vec![class, attribute])?;
         if metadata.is_null() {
-            return Ok(true);
+            return Ok(Some(Zval::null()));
+        }
+        if !is(&metadata, &[METADATA]) {
+            return Ok(None);
         }
         let groups = scoped(normalizer, "getGroups", vec![context])?;
-        Ok(is(
-            &metadata,
-            &[r"Symfony\Component\Serializer\Mapping\AttributeMetadata"],
-        ) && empty(Some(&call(
-            &metadata,
-            c"getdenormalizationcontextforgroups",
-            [groups],
-        )?)))
+        let options = call(&metadata, c"getdenormalizationcontextforgroups", [groups])?;
+        Ok(match empty(Some(&options)) {
+            true => Some(Zval::null()),
+            false => date_options(&options).then_some(options),
+        })
     }
 
     // One row per constructor parameter. None leaves the class to PHP.
@@ -376,9 +381,12 @@ impl Denormalizer {
             let truth =
                 |method| Ok::<_, PhpException>(call(parameter, method, [])?.bool() == Some(true));
             let attribute = call(parameter, c"getname", [])?;
-            if truth(c"ispassedbyreference")? || !self.plain(&name, &attribute, &context)? {
+            if truth(c"ispassedbyreference")? {
                 return Ok(None);
             }
+            let Some(own) = self.own(&name, &attribute, &context)? else {
+                return Ok(None);
+            };
             let key = if converter.is_null() {
                 copy(&attribute)
             } else {
@@ -436,7 +444,7 @@ impl Denormalizer {
                 }
             }
             let (kind, detail, nullable) = form.unwrap_or((UNSUPPORTED, Zval::null(), false));
-            let mut row = row(kind, &attribute, detail, nullable, allowed)?;
+            let mut row = row(kind, &attribute, detail, nullable, allowed, own)?;
             let values = crate::listener_array(&mut row)?;
             values.push(key)?;
             values.push(Zval::from(nulls))?;
@@ -512,7 +520,10 @@ impl Denormalizer {
         if !self.allows(&name, &attribute, &context)? {
             let ignored = self.extra();
             return ignored
-                .then(|| row(IGNORED, &attribute, Zval::null(), false, false))
+                .then(|| {
+                    let none = Zval::null();
+                    row(IGNORED, &attribute, none, false, false, Zval::null())
+                })
                 .transpose();
         }
         let declared = scoped(
@@ -520,13 +531,13 @@ impl Denormalizer {
             "getAttributeForMetadata",
             vec![&name, &attribute, &context],
         )?;
-        if !self.plain(&name, &declared, &context)? {
+        let Some(own) = self.own(&name, &declared, &context)? else {
             return Ok(None);
-        }
+        };
         let direct = direct(entry, &attribute);
         let mut kind = scoped(normalizer, "getType", vec![&name, &attribute])?;
         if kind.is_null() {
-            return row(RAW, &attribute, Zval::null(), true, direct).map(Some);
+            return row(RAW, &attribute, Zval::null(), true, direct, own).map(Some);
         }
         kind = scoped(
             normalizer,
@@ -536,7 +547,7 @@ impl Denormalizer {
         let Some((kind, detail, nullable)) = describe(kind)? else {
             return Ok(None);
         };
-        row(kind, &attribute, detail, nullable, direct).map(Some)
+        row(kind, &attribute, detail, nullable, direct, own).map(Some)
     }
 
     // Decide how to write a value before running any user code. None leaves
@@ -793,17 +804,17 @@ impl Denormalizer {
         let parameters = parameters.array().and_then(packed).unwrap_or_default();
         let mut arguments = Vec::with_capacity(parameters.len());
         for row in parameters {
-            let Some(row) = row.array().and_then(packed).filter(|row| row.len() == 9) else {
+            let Some(row) = row.array().and_then(packed).filter(|row| row.len() == 10) else {
                 return Ok(None);
             };
             let provided = row[4].bool() == Some(true);
-            let value = lookup_string(entries, &row[5]).filter(|_| provided);
+            let value = lookup_string(entries, &row[6]).filter(|_| provided);
             let step = match value {
                 Some(value) if value.is_null() => {
-                    (row[6].bool() == Some(true)).then(|| Step::Keep(Zval::null()))
+                    (row[7].bool() == Some(true)).then(|| Step::Keep(Zval::null()))
                 }
                 Some(value) => self.step(row, value),
-                None if row[7].bool() == Some(true) => Some(Step::Keep(copy(&row[8]))),
+                None if row[8].bool() == Some(true) => Some(Step::Keep(copy(&row[9]))),
                 None => None,
             };
             let Some(step) = step else {
@@ -811,7 +822,7 @@ impl Denormalizer {
             };
             // An invalid argument reaches the constructor unchanged.
             let raw = value.map(copy).unwrap_or_default();
-            arguments.push((copy(&row[1]), step, raw));
+            arguments.push((copy(&row[1]), step, copy(&row[5]), raw));
         }
         let mut writes = Vec::with_capacity(entries.len());
         for (key, value) in entries.iter() {
@@ -821,13 +832,13 @@ impl Denormalizer {
             }
             let consumed = parameters.iter().filter_map(Zval::array).any(|row| {
                 row.get_index(4).and_then(Zval::bool) == Some(true)
-                    && row.get_index(5).and_then(Zval::str) == key.str()
+                    && row.get_index(6).and_then(Zval::str) == key.str()
             });
             if consumed {
                 continue;
             }
             let row = self.row(&plan, class, entry, &key)?;
-            let Some(row) = row.array().and_then(packed).filter(|row| row.len() == 5) else {
+            let Some(row) = row.array().and_then(packed).filter(|row| row.len() == 6) else {
                 return Ok(None);
             };
             if row[0].long() == Some(IGNORED) {
@@ -840,12 +851,13 @@ impl Denormalizer {
                 attribute: copy(&row[1]),
                 direct: row[4].bool() == Some(true),
                 step,
+                own: copy(&row[5]),
             });
         }
         let errors = self.errors();
         let mut values = Vec::with_capacity(arguments.len());
-        for (attribute, step, raw) in arguments {
-            let value = self.run(&attribute, step);
+        for (attribute, step, own, raw) in arguments {
+            let value = self.run(&attribute, &own, step);
             values.push(self.caught(value)?.unwrap_or(raw));
         }
         let object = match create(entry, &mut values) {
@@ -856,14 +868,14 @@ impl Denormalizer {
             result => result?,
         };
         for write in writes {
-            let value = self.run(&write.attribute, write.step);
+            let value = self.run(&write.attribute, &write.own, write.step);
             let Some(value) = self.caught(value)? else {
                 continue;
             };
             if write.direct && assign(&object, &write.attribute, &value)? {
                 continue;
             }
-            let context = self.attribute_context(&write.attribute, false)?;
+            let context = self.attribute_context(&write.attribute, &write.own, false)?;
             let result = scoped(
                 &self.base.normalizer,
                 "setAttributeValue",
@@ -954,7 +966,7 @@ impl Denormalizer {
         ZendObject::new(entry).into_zval(false).map_err(Into::into)
     }
 
-    fn run(&mut self, attribute: &Zval, step: Step) -> PhpResult<Zval> {
+    fn run(&mut self, attribute: &Zval, own: &Zval, step: Step) -> PhpResult<Zval> {
         match step {
             Step::Keep(value) => Ok(value),
             Step::Items(items) => {
@@ -962,7 +974,7 @@ impl Denormalizer {
                 if items.is_empty() {
                     return Ok(result);
                 }
-                let shared = self.attribute_context(attribute, true)?;
+                let shared = self.attribute_context(attribute, own, true)?;
                 let path = shared
                     .array()
                     .and_then(|context| context.get(PATH))
@@ -982,7 +994,7 @@ impl Denormalizer {
             }
             step => {
                 let nested = matches!(step, Step::Nested(..));
-                let context = self.attribute_context(attribute, nested)?;
+                let context = self.attribute_context(attribute, own, nested)?;
                 self.object(step, context)
             }
         }
@@ -996,7 +1008,7 @@ impl Denormalizer {
                 [value, text(&class)?, copy(&self.base.format), context],
             ),
             Step::Nested(value, class) => self.nested(value, &class, context),
-            step => self.run(&Zval::null(), step),
+            step => self.run(&Zval::null(), &Zval::null(), step),
         }
     }
 
@@ -1102,7 +1114,14 @@ fn constant(value: &Zval) -> bool {
         .is_none_or(|items| visit(items, |item| constant(item.value)))
 }
 
-fn row(kind: i64, attribute: &Zval, detail: Zval, nullable: bool, direct: bool) -> PhpResult<Zval> {
+fn row(
+    kind: i64,
+    attribute: &Zval,
+    detail: Zval,
+    nullable: bool,
+    direct: bool,
+    own: Zval,
+) -> PhpResult<Zval> {
     let mut row = Zval::new_array();
     let values = crate::listener_array(&mut row)?;
     for value in [
@@ -1111,6 +1130,7 @@ fn row(kind: i64, attribute: &Zval, detail: Zval, nullable: bool, direct: bool) 
         detail,
         Zval::from(nullable),
         Zval::from(direct),
+        own,
     ] {
         values.push(value)?;
     }
