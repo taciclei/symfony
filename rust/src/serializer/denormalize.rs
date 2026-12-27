@@ -114,8 +114,9 @@ struct Denormalizer {
     context: Zval,
     ready: bool,
     depth: usize,
-    // The last class whose attributes were listed, and this list.
-    allowed: (Zval, Zval),
+    // The last class whose attributes were listed, this list, and the type
+    // property that it must not write.
+    allowed: (Zval, Zval, Zval),
 }
 
 pub(super) fn text(value: &str) -> PhpResult<Zval> {
@@ -245,20 +246,41 @@ impl Denormalizer {
     }
 
     // The rows of a class. Null means that PHP must build its objects.
-    fn class_plan(&mut self, class: &str, entry: &ClassEntry) -> PhpResult<(Zval, bool)> {
-        let key = text(&format!("d\0{class}\0{}", self.base.options.groups))?;
+    // The parent is the class whose discriminator map gave this one.
+    fn class_plan(
+        &mut self,
+        class: &str,
+        entry: &ClassEntry,
+        parent: Option<&str>,
+    ) -> PhpResult<(Zval, bool)> {
+        let groups = &self.base.options.groups;
+        let key = text(&match parent {
+            Some(parent) => format!("m\0{parent}\0{class}\0{groups}"),
+            None => format!("d\0{class}\0{groups}"),
+        })?;
         // PHP-FPM builds the plans again for each request, and a plan costs
         // more than one object. PHP handles the first object of each class.
         let seen = match self.cached(&key) {
             Some(plan) if plan.is_long() => plan.long().unwrap_or_default(),
-            Some(plan) => return Ok((key, plan.is_array())),
+            // A discriminator map is a list, and the rows of a class are not.
+            Some(plan) => {
+                let supported = plan.array().is_some_and(|rows| packed(rows).is_none());
+                return Ok((key, supported));
+            }
+            None if parent.is_some() => FIRST,
             None => 0,
         };
         if seen < FIRST {
             self.base.store(&key, (seen + 1).into_zval(false)?)?;
             return Ok((key, false));
         }
-        let supported = self.supported(class, entry)?;
+        if parent.is_none()
+            && let Some(map) = self.map(class)?
+        {
+            self.base.store(&key, map)?;
+            return Ok((key, false));
+        }
+        let supported = self.supported(class, entry, parent)?;
         let parameters = if supported {
             self.parameters(class, entry)?
         } else {
@@ -275,7 +297,71 @@ impl Denormalizer {
         Ok((key, supported))
     }
 
-    fn supported(&mut self, class: &str, entry: &ClassEntry) -> PhpResult<bool> {
+    // The key, property, default type and classes of a discriminator map.
+    fn map(&mut self, class: &str) -> PhpResult<Option<Zval>> {
+        if !self.base.known()? {
+            return Ok(None);
+        }
+        let Some(resolver) = self.base.resolver() else {
+            return Ok(None);
+        };
+        let mapping = call(&resolver, c"getmappingforclass", [text(class)?])?;
+        if mapping.is_null() {
+            return Ok(None);
+        }
+        if !is(&mapping, &[DISCRIMINATOR]) {
+            return Ok(Some(Zval::null()));
+        }
+        self.prepare()?;
+        let property = call(&mapping, c"gettypeproperty", [])?;
+        let key = match self.base.field("nameConverter").filter(|it| !it.is_null()) {
+            Some(converter) => call(
+                &copy(converter),
+                c"normalize",
+                [
+                    copy(&property),
+                    text(class)?,
+                    copy(&self.base.format),
+                    copy(&self.context),
+                ],
+            )?,
+            None => copy(&property),
+        };
+        let mut map = Zval::new_array();
+        for value in [
+            key,
+            property,
+            call(&mapping, c"getdefaulttype", [])?,
+            call(&mapping, c"gettypesmapping", [])?,
+        ] {
+            crate::listener_array(&mut map)?.push(value)?;
+        }
+        Ok(Some(map))
+    }
+
+    // The class that the map chooses. PHP reports the missing and wrong types.
+    fn mapped(&self, plan: &Zval, entries: &ZendHashTable) -> Option<String> {
+        let map = self.cached(plan)?;
+        let [key, property, default, classes] = packed(map.array()?)? else {
+            return None;
+        };
+        let find = |name| lookup_string(entries, name).filter(|value| !value.is_null());
+        let kind = match (find(key), find(property)) {
+            (Some(kind), _) => kind,
+            // PHP triggers a deprecation for this key.
+            (None, Some(_)) => return None,
+            (None, None) => default,
+        };
+        kind.str()?;
+        lookup_string(classes.array()?, kind)?.string()
+    }
+
+    fn supported(
+        &mut self,
+        class: &str,
+        entry: &ClassEntry,
+        parent: Option<&str>,
+    ) -> PhpResult<bool> {
         // Interfaces, traits, enumerations and both kinds of abstract class.
         const BLOCKED: u32 = 1 | 1 << 1 | 1 << 4 | 1 << 6 | ENUM;
         // SAFETY: Zend owns the optional constructor of the linked class.
@@ -297,11 +383,30 @@ impl Denormalizer {
             return Ok(false);
         }
         let name = text(class)?;
-        if let Some(resolver) = self.base.resolver()
-            && (!call(&resolver, c"getmappingforclass", [copy(&name)])?.is_null()
-                || !call(&resolver, c"getmappingformappedobject", [copy(&name)])?.is_null())
-        {
-            return Ok(false);
+        if let Some(resolver) = self.base.resolver() {
+            // PHP follows a map inside another one.
+            if parent.is_some_and(|parent| parent != class)
+                && !call(&resolver, c"getmappingforclass", [copy(&name)])?.is_null()
+            {
+                return Ok(false);
+            }
+            let property = self.type_property(&name)?;
+            if !property.is_null() {
+                scoped(
+                    &self.base.normalizer,
+                    "isDiscriminatorTypeProperty",
+                    vec![&name, &property],
+                )?;
+                let properties = self
+                    .base
+                    .field("typePropertiesCache")
+                    .and_then(Zval::array)
+                    .and_then(|known| find_bytes(known, class.as_bytes()))
+                    .and_then(Zval::array);
+                if properties.map(ZendHashTable::len) != Some(1) {
+                    return Ok(false);
+                }
+            }
         }
         self.prepare()?;
         let nested = scoped(
@@ -312,6 +417,39 @@ impl Denormalizer {
         Ok(empty(Some(&nested)))
     }
 
+    // The property with the type of a class in a discriminator map, or null.
+    fn type_property(&self, class: &Zval) -> PhpResult<Zval> {
+        let Some(resolver) = self.base.resolver() else {
+            return Ok(Zval::null());
+        };
+        let mapping = call(&resolver, c"getmappingformappedobject", [copy(class)])?;
+        if mapping.is_null() {
+            return Ok(mapping);
+        }
+        call(&mapping, c"gettypeproperty", [])
+    }
+
+    // Whether the metadata excludes the type property, which the list has.
+    fn excludes(&self, class: &Zval, property: &Zval, context: &Zval) -> PhpResult<bool> {
+        let normalizer = &self.base.normalizer;
+        let metadata = scoped(normalizer, "getAttributeMetadata", vec![class, property])?;
+        if metadata.is_null() {
+            return Ok(false);
+        }
+        if call(&metadata, c"isignored", [])?.bool() == Some(true) {
+            return Ok(true);
+        }
+        let own = call(&metadata, c"getgroups", [])?;
+        let groups = scoped(normalizer, "getGroups", vec![context])?;
+        let (Some(own), Some(groups)) = (own.array(), groups.array()) else {
+            return Ok(false);
+        };
+        let shared = |group: &Zval| {
+            group.str() == Some("*") || own.values().any(|name| name.str() == group.str())
+        };
+        Ok(!own.is_empty() && !groups.is_empty() && !groups.values().any(shared))
+    }
+
     fn allows(&mut self, class: &Zval, attribute: &Zval, context: &Zval) -> PhpResult<bool> {
         if self.allowed.0.str() != class.str() {
             let allowed = scoped(
@@ -319,9 +457,19 @@ impl Denormalizer {
                 "getAllowedAttributes",
                 vec![class, context, &true],
             )?;
-            self.allowed = (copy(class), allowed);
+            let mut excluded = Zval::null();
+            if allowed.is_array() {
+                let property = self.type_property(class)?;
+                if !property.is_null() && self.excludes(class, &property, context)? {
+                    excluded = property;
+                }
+            }
+            self.allowed = (copy(class), allowed, excluded);
         }
-        let allowed = &self.allowed.1;
+        let (_, allowed, excluded) = &self.allowed;
+        if excluded.is_string() && excluded.str() == attribute.str() {
+            return Ok(false);
+        }
         let normalizer = &self.base.normalizer;
         let listed = allowed.bool() == Some(false)
             || allowed
@@ -529,7 +677,9 @@ impl Denormalizer {
             return Ok(None);
         }
         if !self.allows(&name, &attribute, &context)? {
-            let ignored = self.extra();
+            let excluded = &self.allowed.2;
+            let excluded = excluded.is_string() && excluded.str() == attribute.str();
+            let ignored = excluded || self.extra();
             return ignored
                 .then(|| {
                     let none = Zval::null();
@@ -548,6 +698,10 @@ impl Denormalizer {
         let direct = direct(entry, &attribute);
         let mut kind = scoped(normalizer, "getType", vec![&name, &attribute])?;
         if kind.is_null() {
+            if self.ignored(entry, &attribute) {
+                let none = Zval::null();
+                return row(IGNORED, &attribute, none, false, false, own).map(Some);
+            }
             return row(RAW, &attribute, Zval::null(), true, direct, own).map(Some);
         }
         kind = scoped(
@@ -559,6 +713,28 @@ impl Denormalizer {
             return Ok(None);
         };
         row(kind, &attribute, detail, nullable, direct, own).map(Some)
+    }
+
+    // Whether nothing in the class can write this attribute, usually the type
+    // of a discriminator map. PHP asks the accessor and ignores its answer.
+    fn ignored(&self, entry: &ClassEntry, attribute: &Zval) -> bool {
+        const DYNAMIC: u32 = 1 << 15;
+        let name = attribute.str().unwrap_or_default();
+        name.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            && entry.ce_flags & DYNAMIC == 0
+            && entry.__set.is_null()
+            && entry.__call.is_null()
+            && entry.properties_info.get(name).is_none()
+            && !written_by_method(entry, name)
+            && declared_field(&self.base.accessor, ACCESSOR, "writeInfoExtractor").is_some_and(
+                |extractor| {
+                    is(
+                        extractor,
+                        &[r"Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor"],
+                    )
+                },
+            )
     }
 
     // Decide how to write a value before running any user code. None leaves
@@ -807,6 +983,15 @@ impl Denormalizer {
     }
 
     fn apply(&mut self, data: &Zval, class: &str) -> PhpResult<Option<Zval>> {
+        self.apply_to(data, class, None)
+    }
+
+    fn apply_to(
+        &mut self,
+        data: &Zval,
+        class: &str,
+        parent: Option<&str>,
+    ) -> PhpResult<Option<Zval>> {
         let Some(entries) = data.array().filter(|_| self.depth < DEPTH) else {
             return Ok(None);
         };
@@ -816,9 +1001,12 @@ impl Denormalizer {
         if entry.name() != Some(class) {
             return Ok(None);
         }
-        let (plan, supported) = self.class_plan(class, entry)?;
+        let (plan, supported) = self.class_plan(class, entry, parent)?;
         if !supported {
-            return Ok(None);
+            return match self.mapped(&plan, entries) {
+                Some(mapped) if parent.is_none() => self.apply_to(data, &mapped, Some(class)),
+                _ => Ok(None),
+            };
         }
         let known = self.cached(&plan).unwrap_or_default();
         let parameters = known
@@ -1192,20 +1380,18 @@ fn direct(entry: &ClassEntry, attribute: &Zval) -> bool {
         return false;
     };
     let blocked = ZEND_ACC_STATIC | READONLY | VIRTUAL | SET_VISIBILITY;
-    let name: Vec<u8> = attribute
-        .str()
-        .unwrap_or_default()
-        .bytes()
-        .filter(|byte| *byte != b'_')
-        .map(|byte| byte.to_ascii_lowercase())
-        .collect();
     info.flags & ZEND_ACC_PUBLIC != 0
         && info.flags & blocked == 0
         && info.hooks.is_null()
-        && !entry.function_table.iter().any(|(method, _)| {
-            let method = method.to_string().replace('_', "").to_ascii_lowercase();
-            method.starts_with("add") || method.as_bytes().ends_with(&name)
-        })
+        && !written_by_method(entry, attribute.str().unwrap_or_default())
+}
+
+fn written_by_method(entry: &ClassEntry, attribute: &str) -> bool {
+    let name = attribute.replace('_', "").to_ascii_lowercase();
+    entry.function_table.iter().any(|(method, _)| {
+        let method = method.to_string().replace('_', "").to_ascii_lowercase();
+        method.starts_with("add") || method.ends_with(&name)
+    })
 }
 
 fn create(entry: &'static ClassEntry, arguments: &mut [Zval]) -> PhpResult<Zval> {
