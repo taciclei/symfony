@@ -1,16 +1,20 @@
 //! What each standard constraint certainly accepts or refuses.
-use super::text::{EMAIL, Number, email, loose_uuid, uuid};
+use super::text::{EMAIL, Number, date, email, loose_uuid, uuid};
+use super::url::{Url, is_plain, url};
 use super::violations::option;
 use super::{
-    FOR_BYTES, FOR_CHOICES, FOR_EMAIL, FOR_KIND, FOR_LENGTH, FOR_LIST, FOR_NUMBER, FOR_RANGE,
-    FOR_RANGE_TEXT, FOR_REGEX, FOR_TYPE, FOR_TYPES, FOR_ULID, FOR_ULID_PATTERN, FOR_UUID,
+    FOR_BYTES, FOR_CHOICES, FOR_DATE, FOR_DAY, FOR_EMAIL, FOR_IP, FOR_JSON, FOR_KIND, FOR_LENGTH,
+    FOR_LIST, FOR_NUMBER, FOR_RANGE, FOR_RANGE_TEXT, FOR_REGEX, FOR_TYPE, FOR_TYPES, FOR_ULID,
+    FOR_ULID_PATTERN, FOR_URL, FOR_URL_HOST, FOR_URL_IP, FOR_URL_LIST, FOR_URL_RELATIVE, FOR_UUID,
     FOR_UUID_LOOSE, FOR_UUID_VARIANT, LONG, Proof, STARTED, forget_pattern_error, standard_casts,
+    standard_functions,
 };
 use crate::values::{Layout, packed, slot, visit};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
-use ext_php_rs::zend::ClassEntry;
+use ext_php_rs::zend::{ClassEntry, Function};
 use std::cmp::Ordering;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 unsafe extern "C" {
     /// Apply a pattern that PHP already compiled. False if there is none.
@@ -23,6 +27,8 @@ unsafe extern "C" {
     fn symfony_zend_compare(left: *const Zval, right: *const Zval) -> i32;
 }
 
+/// Do not read a longer document that PHP may have to read again.
+const JSON: usize = 1 << 16;
 // IS_STR_INTERNED and IS_STR_VALID_UTF8
 const INTERNED: u32 = 1 << 6;
 const VALID_UTF8: u32 = 1 << 9;
@@ -34,6 +40,8 @@ pub(super) enum Reason {
     Value(&'static str),
     /// The same, with the format of the constraint.
     Ulid(&'static str),
+    /// A URL whose host has no top-level domain.
+    Host,
     Charset,
     Long(usize),
     Short(usize),
@@ -119,6 +127,10 @@ enum Kind {
     IsNull,
     Uuid,
     Ulid,
+    Url,
+    Date,
+    Json,
+    Ip,
     Range,
     Choice,
     Count,
@@ -151,6 +163,10 @@ pub(super) enum Validator {
     IsNull,
     Uuid,
     Ulid,
+    Url,
+    Date,
+    Json,
+    Ip,
 }
 
 impl Validator {
@@ -192,7 +208,11 @@ impl Validator {
             IsFalse,
             IsNull,
             Uuid,
-            Ulid
+            Ulid,
+            Url,
+            Date,
+            Json,
+            Ip
         )
     }
 }
@@ -303,6 +323,13 @@ impl Known {
                 b"IsNull" => (Kind::IsNull, &[]),
                 b"Uuid" => (Kind::Uuid, &["versions", "strict", "normalizer"]),
                 b"Ulid" => (Kind::Ulid, &["format"]),
+                b"Url" => (
+                    Kind::Url,
+                    &["protocols", "relativeProtocol", "requireTld", "normalizer"],
+                ),
+                b"Date" => (Kind::Date, &[]),
+                b"Json" => (Kind::Json, &[]),
+                b"Ip" => (Kind::Ip, &["version", "normalizer"]),
                 b"Range" => (
                     Kind::Range,
                     &["min", "max", "minPropertyPath", "maxPropertyPath"],
@@ -346,6 +373,10 @@ impl Known {
             Kind::IsNull => Validator::IsNull,
             Kind::Uuid => Validator::Uuid,
             Kind::Ulid => Validator::Ulid,
+            Kind::Url => Validator::Url,
+            Kind::Date => Validator::Date,
+            Kind::Json => Validator::Json,
+            Kind::Ip => Validator::Ip,
         }
     }
 }
@@ -387,6 +418,11 @@ fn scalar(value: &Zval) -> Option<DataType> {
         kind @ (DataType::Long | DataType::Double | DataType::String) => Some(kind),
         _ => None,
     }
+}
+
+/// Whether the text is an address without any space or leading zero.
+fn is_address<T: std::str::FromStr>(text: &[u8]) -> bool {
+    std::str::from_utf8(text).is_ok_and(|text| text.parse::<T>().is_ok())
 }
 
 fn is_text(value: &Zval, text: &[u8]) -> bool {
@@ -672,6 +708,137 @@ impl Proof<'_> {
                     }
                     _ => Check::Valid,
                 }
+            }
+            Kind::Url => {
+                let text = value.zend_str()?.as_bytes();
+                if text.is_empty() {
+                    return Some(Check::Valid);
+                }
+                if !field(3).is_null() {
+                    return None;
+                }
+                self.functions |= FOR_URL;
+                let (relative, protocols) = (field(1).bool()?, field(0).array()?);
+                if relative {
+                    self.functions |= FOR_URL_RELATIVE;
+                }
+                let any = packed(protocols)
+                    .is_some_and(|names| names.len() == 1 && is_text(names[0].dereference(), b"*"));
+                let plain = |name: &Zval| {
+                    name.zend_str()
+                        .is_some_and(|name| is_plain(name.as_bytes()))
+                };
+                if !any {
+                    self.functions |= FOR_URL_LIST;
+                    if protocols.is_empty()
+                        || !visit(protocols, |name| plain(name.value.dereference()))
+                    {
+                        return None;
+                    }
+                }
+                let accepts = |protocol: &[u8]| {
+                    if any {
+                        return protocol.first().is_some_and(u8::is_ascii_alphabetic)
+                            && protocol
+                                .iter()
+                                .all(|byte| byte.is_ascii_alphanumeric() || b"+.-".contains(byte));
+                    }
+                    !visit(protocols, |name| {
+                        !name
+                            .value
+                            .dereference()
+                            .zend_str()
+                            .is_some_and(|name| name.as_bytes().eq_ignore_ascii_case(protocol))
+                    })
+                };
+                let found = url(text, relative, accepts)?;
+                if !forget_pattern_error() {
+                    return None;
+                }
+                let (host, certain) = match found {
+                    Url::Invalid => {
+                        return Some(Check::Failed(Reason::Value(
+                            "57c2f299-1154-4870-89bb-ef3b1f5ad229",
+                        )));
+                    }
+                    Url::Valid(host, certain) => (host, certain),
+                };
+                if !field(2).bool()? {
+                    return Some(Check::Valid);
+                }
+                if !certain {
+                    return None;
+                }
+                self.functions |= FOR_URL_HOST;
+                if !host.contains(&b'.') {
+                    return Some(Check::Failed(Reason::Host));
+                }
+                self.functions |= FOR_URL_IP;
+                Check::new(!is_address::<Ipv4Addr>(host), Reason::Host)
+            }
+            Kind::Date => {
+                let text = value.zend_str()?.as_bytes();
+                if text.is_empty() {
+                    return Some(Check::Valid);
+                }
+                self.functions |= FOR_DATE;
+                if !forget_pattern_error() {
+                    return None;
+                }
+                let Some(valid) = date(text) else {
+                    return Some(Check::Failed(Reason::Value(
+                        "69819696-02ac-4a99-9ff0-14e127c4d1bc",
+                    )));
+                };
+                self.functions |= FOR_DAY;
+                Check::new(valid, Reason::Value("3c184ce5-b31d-4de7-8b76-326da7b2be93"))
+            }
+            Kind::Json => {
+                let text = value.zend_str()?.as_bytes();
+                if text.is_empty() {
+                    return Some(Check::Valid);
+                }
+                if text.len() > JSON {
+                    return None;
+                }
+                self.functions |= FOR_JSON;
+                // This function changes the last error, so only call it if PHP
+                // would call the same one now.
+                if self.visited.is_some() || STARTED.get() & standard_functions() & FOR_JSON == 0 {
+                    return Some(Check::Valid);
+                }
+                let validate = Function::try_from_function("json_validate")?;
+                Check::new(
+                    validate.try_call(vec![value]).ok()?.bool()?,
+                    Reason::Value("0789c8ad-2d2b-49a4-8356-e2ce63998504"),
+                )
+            }
+            Kind::Ip => {
+                let text = value.zend_str()?.as_bytes();
+                if !field(1).is_null() {
+                    return None;
+                }
+                if text.is_empty() {
+                    return Some(Check::Valid);
+                }
+                let (short, long) = match field(0).zend_str()?.as_bytes() {
+                    b"4" => (true, false),
+                    b"6" => (false, true),
+                    b"all" => (true, true),
+                    _ => return None,
+                };
+                self.functions |= FOR_IP;
+                let valid = if !text.contains(&b':') {
+                    short && is_address::<Ipv4Addr>(text)
+                } else if !long {
+                    false
+                } else if !text.contains(&b'.') && is_address::<Ipv6Addr>(text) {
+                    true
+                } else {
+                    // PHP does not accept exactly the same texts.
+                    return None;
+                };
+                Check::new(valid, Reason::Value("b1b427ae-9f6f-41b0-aa9b-84511fbb3c5b"))
             }
             Kind::Range => {
                 if !field(2).is_null() || !field(3).is_null() {

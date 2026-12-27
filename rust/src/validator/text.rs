@@ -42,6 +42,33 @@ pub(super) fn email(value: &[u8], without_domain: bool) -> bool {
         })
 }
 
+/// Whether the date exists, or None if this is not a date.
+pub(super) fn date(value: &[u8]) -> Option<bool> {
+    if value.len() != 10 || value[4] != b'-' || value[7] != b'-' {
+        return None;
+    }
+    let number = |digits: &[u8]| {
+        digits.iter().try_fold(0, |number, digit| {
+            digit
+                .is_ascii_digit()
+                .then(|| number * 10 + u32::from(digit - b'0'))
+        })
+    };
+    let (year, month, day) = (
+        number(&value[..4])?,
+        number(&value[5..7])?,
+        number(&value[8..])?,
+    );
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        2 => 28 + u32::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    Some(year != 0 && (1..=days).contains(&day))
+}
+
 /// The text that UuidValidator checks when it is not strict.
 pub(super) fn loose_uuid(value: &[u8]) -> &[u8] {
     let wrapper = |byte: &u8| b"[]{}".contains(byte);
@@ -127,7 +154,7 @@ impl Number {
 
 #[cfg(test)]
 mod tests {
-    use super::{Number, email, loose_uuid, uuid};
+    use super::{Number, date, email, loose_uuid, uuid};
     use std::cmp::Ordering;
 
     #[test]
@@ -162,6 +189,25 @@ mod tests {
             format!("{}@b.c", "a".repeat(1000)).as_bytes(),
             false
         ));
+    }
+
+    #[test]
+    fn dates() {
+        for (value, expected) in [
+            ("2024-02-29", Some(true)),
+            ("1900-02-29", Some(false)),
+            ("2000-02-29", Some(true)),
+            ("2026-04-31", Some(false)),
+            ("2026-12-31", Some(true)),
+            ("2026-13-01", Some(false)),
+            ("2026-01-00", Some(false)),
+            ("0000-01-01", Some(false)),
+            ("2026-1-010", None),
+            ("2026-01-0a", None),
+            ("2026-01-01\n", None),
+        ] {
+            assert_eq!(date(value.as_bytes()), expected, "{value:?}");
+        }
     }
 
     #[test]

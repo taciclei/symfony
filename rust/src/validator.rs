@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 
 mod constraints;
 mod text;
+mod url;
 mod violations;
 
 use constraints::{Check, Reason};
@@ -79,6 +80,15 @@ const FOR_UUID_LOOSE: u32 = 1 << 15;
 const FOR_UUID_VARIANT: u32 = 1 << 16;
 const FOR_ULID: u32 = 1 << 17;
 const FOR_ULID_PATTERN: u32 = 1 << 18;
+const FOR_URL: u32 = 1 << 19;
+const FOR_URL_LIST: u32 = 1 << 20;
+const FOR_URL_RELATIVE: u32 = 1 << 21;
+const FOR_URL_HOST: u32 = 1 << 22;
+const FOR_URL_IP: u32 = 1 << 23;
+const FOR_DATE: u32 = 1 << 24;
+const FOR_DAY: u32 = 1 << 25;
+const FOR_JSON: u32 = 1 << 26;
+const FOR_IP: u32 = 1 << 27;
 
 /// PHP reads a longer text itself if it has to validate the object anyway.
 const LONG: usize = 1 << 12;
@@ -254,7 +264,7 @@ fn standard_functions() -> u32 {
         | group!(FOR_PROPERTY, r"mapping\" "property_exists")
         | group!(FOR_BYTES, r"constraints\" "mb_check_encoding")
         | group!(FOR_LENGTH, r"constraints\" "mb_strlen")
-        | group!(FOR_EMAIL | FOR_REGEX | FOR_ULID_PATTERN, r"constraints\" "preg_match")
+        | group!(FOR_EMAIL | FOR_REGEX | FOR_ULID_PATTERN | FOR_URL | FOR_DATE, r"constraints\" "preg_match")
         | group!(FOR_RANGE | FOR_RANGE_TEXT, r"constraints\" "is_numeric")
         | group!(FOR_TYPE, r"constraints\" "strtolower")
         | group!(FOR_LIST, r"constraints\" "array_is_list")
@@ -265,7 +275,13 @@ fn standard_functions() -> u32 {
         | group!(FOR_UUID, r"constraints\" "ctype_xdigit")
         | group!(FOR_UUID_LOOSE, r"constraints\" "trim")
         | group!(FOR_UUID_VARIANT, r"constraints\" "hexdec")
-        | group!(FOR_ULID, r"constraints\" "strspn");
+        | group!(FOR_ULID, r"constraints\" "strspn")
+        | group!(FOR_URL_LIST, r"constraints\" "implode")
+        | group!(FOR_URL_RELATIVE, r"constraints\" "str_replace")
+        | group!(FOR_URL_HOST, r"constraints\" "parse_url", r"constraints\" "str_contains")
+        | group!(FOR_URL_IP | FOR_IP, r"constraints\" "filter_var")
+        | group!(FOR_DAY, r"constraints\" "checkdate")
+        | group!(FOR_JSON, r"constraints\" "json_validate");
     FUNCTIONS.set((count, groups));
     groups
 }

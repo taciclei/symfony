@@ -80,6 +80,32 @@ final class ScalarConstraintsTest extends TestCase
         yield 'not false' => [new Assert\IsFalse(), '', [Assert\IsFalse::NOT_FALSE_ERROR]];
         yield 'null' => [new Assert\IsNull(), null];
         yield 'not null' => [new Assert\IsNull(), 0, [Assert\IsNull::NOT_NULL_ERROR]];
+        yield 'URL' => [new Assert\Url(), 'https://user:pass@api.example.com:8080/a%20b/?c[]=d#e'];
+        yield 'empty URL' => [new Assert\Url(), ''];
+        yield 'uppercase protocol' => [new Assert\Url(), 'HTTP://example.com'];
+        yield 'any protocol' => [new Assert\Url(protocols: ['*']), 'svn+ssh://example.com'];
+        yield 'relative URL' => [new Assert\Url(relativeProtocol: true), '//example.com/a'];
+        yield 'URL without a domain' => [new Assert\Url(requireTld: false), 'http://localhost:80'];
+        yield 'final point' => [new Assert\Url(), 'http://localhost.'];
+        yield 'other protocol' => [new Assert\Url(protocols: ['ftp']), 'https://example.com', [Assert\Url::INVALID_URL_ERROR]];
+        yield 'space in a URL' => [new Assert\Url(message: 'Non : {{ value }}'), 'https://example.com/a b', [Assert\Url::INVALID_URL_ERROR]];
+        yield 'final newline' => [new Assert\Url(), "https://example.com\n", [Assert\Url::INVALID_URL_ERROR]];
+        yield 'wrong encoding' => [new Assert\Url(), 'https://example.com/%4', [Assert\Url::INVALID_URL_ERROR]];
+        yield 'missing domain' => [new Assert\Url(tldMessage: 'Où ? {{ value }}'), 'https://localhost', [Assert\Url::MISSING_TLD_ERROR]];
+        yield 'address instead of a domain' => [new Assert\Url(), 'https://127.0.0.1/', [Assert\Url::MISSING_TLD_ERROR]];
+        yield 'text like an address' => [new Assert\Url(), 'https://127.0.0.256/'];
+        yield 'date' => [new Assert\Date(), '2024-02-29'];
+        yield 'missing day' => [new Assert\Date(), '2025-02-29', [Assert\Date::INVALID_DATE_ERROR]];
+        yield 'date and time' => [new Assert\Date(), '2025-02-28 10:00', [Assert\Date::INVALID_FORMAT_ERROR]];
+        yield 'JSON' => [new Assert\Json(), '{"a": [1, null]}'];
+        yield 'wrong JSON' => [new Assert\Json(), '{a: 1}', [Assert\Json::INVALID_JSON_ERROR]];
+        yield 'IPv4' => [new Assert\Ip(), '127.0.0.1'];
+        yield 'IPv6' => [new Assert\Ip(version: Assert\Ip::V6), '2001:db8::1'];
+        yield 'any address' => [new Assert\Ip(version: Assert\Ip::ALL), '::1'];
+        yield 'leading zero' => [new Assert\Ip(), '127.0.0.01', [Assert\Ip::INVALID_IP_ERROR]];
+        yield 'address with a space' => [new Assert\Ip(), ' 127.0.0.1', [Assert\Ip::INVALID_IP_ERROR]];
+        yield 'IPv6 instead of IPv4' => [new Assert\Ip(), '::1', [Assert\Ip::INVALID_IP_ERROR]];
+        yield 'IPv4 instead of IPv6' => [new Assert\Ip(version: Assert\Ip::V6), '127.0.0.1', [Assert\Ip::INVALID_IP_ERROR]];
     }
 
     /** @param list<string|null> $codes */
@@ -110,6 +136,15 @@ final class ScalarConstraintsTest extends TestCase
         yield 'object equal to a text' => [new Assert\EqualTo(self::UUID), $text];
         yield 'equal dates' => [new Assert\EqualTo('2026-01-01'), new \DateTimeImmutable('2026-01-01')];
         yield 'equal arrays' => [new Assert\IdenticalTo([1]), [1]];
+        yield 'URL with other characters' => [new Assert\Url(), 'https://münchen.de/é'];
+        yield 'IPv6 in a URL' => [new Assert\Url(requireTld: false), 'http://[::1]/'];
+        yield 'pattern as a protocol' => [new Assert\Url(protocols: ['https?']), 'http://example.com'];
+        yield 'very long URL' => [new Assert\Url(), 'https://example.com/'.str_repeat('a', 1000)];
+        yield 'port of a URL' => [new Assert\Url(), 'https://example.com:65535'];
+        yield 'object with a date' => [new Assert\Date(), new \ArrayObject(), [null]];
+        yield 'very long JSON' => [new Assert\Json(), '['.str_repeat(' ', 1 << 16).']'];
+        yield 'wrong IPv6' => [new Assert\Ip(version: Assert\Ip::V6), '1:::2', [Assert\Ip::INVALID_IP_ERROR]];
+        yield 'public address' => [new Assert\Ip(version: Assert\Ip::V4_ONLY_PUBLIC), '8.8.8.8'];
         yield 'path of a property' => [new Assert\EqualTo(propertyPath: 'other'), 'other'];
     }
 
@@ -119,6 +154,17 @@ final class ScalarConstraintsTest extends TestCase
     {
         eval('namespace Symfony\Component\Validator\Constraints; function ctype_xdigit($text) { return false; }');
         self::assertSame([Assert\Uuid::INVALID_CHARACTERS_ERROR], self::validate(new Assert\Uuid(), self::UUID, false));
+    }
+
+    public function testTheLastErrorIsTheOneOfTheLastText()
+    {
+        $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
+        $validator->getMetadataFor(ScalarValue::class)->addPropertyConstraint('value', new Assert\Json());
+        $violations = [];
+        foreach (['1', '{', '{}', '[', '[]'] as $text) {
+            $violations[$text] = [\count($validator->validate(new ScalarValue($text))), json_last_error()];
+        }
+        self::assertSame(['1' => [0, 0], '{' => [1, 4], '{}' => [0, 0], '[' => [1, 4], '[]' => [0, 0]], $violations);
     }
 
     /**

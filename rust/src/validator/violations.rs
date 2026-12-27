@@ -111,6 +111,10 @@ impl Failure {
                 parameters.add("{{ value }}", format(value)?)?;
                 ("message", code)
             }
+            Reason::Host => {
+                parameters.add("{{ value }}", format(value)?)?;
+                ("tldMessage", "8a5d387f-0716-46b4-844b-67367faf435a")
+            }
             Reason::Ulid(code) => {
                 parameters.add("{{ value }}", format(value)?)?;
                 parameters.add("{{ format }}", copy(option("format")?))?;
