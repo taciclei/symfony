@@ -19,12 +19,12 @@ A small JSON API with FrameworkBundle, SecurityBundle, Serializer and Validator,
 
 | Request | Original Symfony | This fork, no extension | This fork, with the extension | Time saved |
 | --- | ---: | ---: | ---: | ---: |
-| List of 30 products | 581.3 | 581.6 | **90.5** | 84% |
-| New order | 180.3 | 182.2 | **65.6** | 64% |
-| One product, from the cache | 143.0 | 145.7 | **85.8** | 40% |
-| Invalid order (422) | 214.7 | 218.4 | **133.5** | 38% |
-| Missing token (401) | 43.7 | 45.0 | **31.8** | 27% |
-| Unknown product (404) | 106.0 | 109.0 | **82.3** | 22% |
+| List of 30 products | 595.9 | 601.5 | **92.3** | 85% |
+| New order | 186.9 | 188.5 | **66.1** | 65% |
+| One product, from the cache | 143.2 | 145.2 | **83.8** | 41% |
+| Invalid order (422) | 221.5 | 224.1 | **135.1** | 39% |
+| Missing token (401) | 44.1 | 45.1 | **30.5** | 31% |
+| Unknown product (404) | 109.5 | 112.5 | **83.2** | 24% |
 
 The same API over HTTP, in requests per second with four PHP processes behind Caddy. All setups use an authoritative class map and `opcache.validate_timestamps=0`, as in production:
 
@@ -44,67 +44,72 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 
 | Component | Call | Original Symfony | Fork, no extension | Fork, with the extension | Time saved |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Serializer | Serialize a list of 20 objects to JSON | 214 | 214 | 21.2 | 90% |
-| Serializer | Create an object from JSON | 22.9 | 22.8 | 3.93 | 82% |
-| Validator | Validate 20 nested objects | 183 | 183 | 5.87 | 96% |
-| Validator | Validate an object with errors | 13.6 | 13.7 | 3.66 | 73% |
+| Serializer | Serialize a list of 20 objects to JSON | 228 | 230 | 22.4 | 90% |
+| Serializer | Create an object from JSON | 24.3 | 24.8 | 4.07 | 83% |
+| Serializer | Create 20 objects of two types from an array | 289 | 285 | 29.9 | 90% |
+| Serializer | Turn 20 objects with `#[SerializedPath]` into arrays | 163 | 159 | 5.85 | 96% |
+| Validator | Validate 20 nested objects | 197 | 193 | 6.26 | 97% |
+| Validator | Validate an object with errors | 15.1 | 15.3 | 4.04 | 73% |
+| Validator | Validate a basket of 50 lines and its callback | 275 | 262 | 12.7 | 95% |
+| Validator | Validate an array with `Collection` | 21.5 | 19.8 | 1.25 | 94% |
 | ObjectMapper | Map 100 objects | 1,226 | 1,101 | 165 | 86% |
 | PropertyAccess | Read a nested property | 0.98 | 0.98 | 0.36 | 62% |
 | Yaml | Parse a file of 20 services | 574 | 571 | 22.7 | 96% |
 | JsonPath | Filter 100 items | 434 | 433 | 82.2 | 81% |
-| JsonStreamer | Read a list of 1,000 objects | 11,345 | 11,642 | 5,196 | 54% |
+| JsonStreamer | Read a list of 1,000 objects | 11,631 | 12,208 | 5,271 | 55% |
+| JsonStreamer | Write a list of 1,000 objects | 411 | 413 | 130 | 68% |
 | Uid | Convert a UUID to base 58 | 1.66 | 1.64 | 0.23 | 86% |
 | Mime | Write mail headers with accents | 34.2 | 34.2 | 14.2 | 58% |
 | ErrorHandler | Prepare an exception for the log | 1.98 | 2.00 | 0.74 | 62% |
-| HttpFoundation | First request behind two private proxies | 8.20 | 8.11 | 2.71 | 66% |
-| EventDispatcher | Dispatch to one listener | 0.14 | 0.19 | 0.12 | 15% |
+| HttpFoundation | First request behind two private proxies | 8.49 | 8.20 | 2.73 | 68% |
+| EventDispatcher | Dispatch to one listener | 0.14 | 0.19 | 0.12 | 17% |
 | DependencyInjection | Get a shared service | 0.06 | 0.08 | 0.04 | 21% |
-| HttpKernel | Resolve a boolean controller argument | 0.23 | – | 0.11 | 51% |
-| Routing | Match a route in a deep tree | 3.26 | – | 0.29 | 90% |
+| HttpKernel | Resolve a boolean controller argument | 0.23 | – | 0.12 | 49% |
+| Routing | Match a route in a deep tree | 3.57 | – | 0.29 | 92% |
 | Config | Validate a mixed configuration tree | 2.94 | – | 0.55 | 81% |
 
-These calls were chosen as common uses. All 2,685 measured cases, including the slower ones:
+These calls were chosen as common uses. All 2,696 measured cases, including the slower ones:
 
 | Component | Faster cases | Slower cases | Median time saved |
 | --- | ---: | ---: | ---: |
-| [EventDispatcher](rust/PERFORMANCE.md#event-dispatcher) | 26 of 29 | 3 | 29% |
+| [EventDispatcher](rust/PERFORMANCE.md#event-dispatcher) | 28 of 29 | 1 | 28% |
 | [HttpFoundation](rust/PERFORMANCE.md#http-foundation) | 783 of 787 | 4 | 35% |
-| [Routing](rust/PERFORMANCE.md#routing) | 1096 of 1102 | 6 | 25% |
+| [Routing](rust/PERFORMANCE.md#routing) | 1101 of 1102 | 1 | 28% |
 | [HttpKernel](rust/PERFORMANCE.md#kernel-events) | 119 of 121 | 2 | 29% |
 | [Config](rust/PERFORMANCE.md#config-resources) | 80 of 81 | 1 | 51% |
 | [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 40% |
-| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 15 of 15 | 0 | 83% |
-| [Validator](rust/PERFORMANCE.md#validator-calls) | 7 of 8 | 1 | 90% |
+| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 20 of 20 | 0 | 86% |
+| [Validator](rust/PERFORMANCE.md#validator-calls) | 10 of 11 | 1 | 94% |
 | [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 4 of 4 | 0 | 32% |
 | [Yaml](rust/PERFORMANCE.md#yaml-calls) | 3 of 4 | 1 | 47% |
 | [JsonPath](rust/PERFORMANCE.md#json-path-calls) | 8 of 8 | 0 | 69% |
-| [JsonStreamer](rust/PERFORMANCE.md#json-streamer-calls) | 6 of 6 | 0 | 52% |
+| [JsonStreamer](rust/PERFORMANCE.md#json-streamer-calls) | 9 of 9 | 0 | 51% |
 | [Mime](rust/PERFORMANCE.md#mime-calls) | 5 of 5 | 0 | 39% |
 | [ErrorHandler](rust/PERFORMANCE.md#error-calls) | 3 of 3 | 0 | 38% |
 | [ObjectMapper](rust/PERFORMANCE.md#object-mapper-calls) | 7 of 7 | 0 | 86% |
 | [Uid](rust/PERFORMANCE.md#uid-calls) | 8 of 8 | 0 | 70% |
 
-The slowest results are an event that can stop its propagation (45% more time), the error for an invalid uploaded file (36%) and request parameters read through a property hook (about 20%). Starting a kernel takes about 10% more time.
+The slowest results are the error for an invalid parameter read through a property hook (15% more time), a dispatch without listeners (8%, or 6 ns), the error for an invalid uploaded file (6%) and a controller without arguments (5%, or 5 ns). Starting a kernel takes 10 to 12% more time.
 
 ### Latest changes
 
 | Case | Original Symfony | Extension before | Extension now |
 | --- | ---: | ---: | ---: |
-| 20 objects, `skip_null_values` by default | 539 | 569 | **28.9** |
-| 20 objects, date format in `#[Context]` | 589 | 370 | **34.5** |
-| Object with a UUID, from JSON | 107 | 67.3 | **9.4** |
-| Order checked by `Uuid`, `Url`, `Date`, `EqualTo` and `IsTrue` | 42.9 | 43.2 | **1.9** |
-| The same order with four violations | 45.2 | 45.2 | **5.4** |
-| Response with 10 headers, three of them integers | 4.52 | 5.30 | **2.18** |
-| First check of an address against the private subnets | 15.4 | 15.6 | **4.1** |
+| Order with 50 lines and a validation callback | 330 | 327 | **15.5** |
+| Array validated with `Collection` | 34.0 | 33.7 | **2.0** |
+| 20 objects with `#[SerializedPath]`, to JSON | 636 | 412 | **31** |
+| 20 objects of several types, from JSON | 739 | 761 | **83** |
+| 20 products written by JsonStreamer | 17.6 | 17.6 | **6.2** |
+| URL with a fixed host | 0.75 | 0.78 | **0.20** |
+| URL with an explicit `_query` | 1.38 | 1.55 | **0.38** |
 
-Times are in µs, with a serializer and a validator that have already seen the class. These changes are in this branch and not in release 0.2.0.
+Times are in µs, in a process that has already made the same call. These changes are in this branch and not in release 0.2.0.
 
 ### Try it
 
 [Packages](rust/PACKAGE.md#install) explains how to install the Linux binaries for PHP 8.5, and [taciclei/symfony-rust](https://github.com/taciclei/symfony-rust) how to install them with PIE. The extension does nothing with the official Symfony packages: the application must use those of this fork.
 
-Measured on 27 and 28 December 2026 with PHP 8.5.6 and OPcache on an Apple M1 Max, while other programs were running. Whole requests are medians of 9 runs in memory and of 9 rounds over HTTP, where the load generator shared the machine. [Performance by component](rust/PERFORMANCE.md) gives every measurement of the components with its samples, and [Symfony Rust core](rust/README.md) describes the implementation.
+Measured on 27 and 28 December 2026 with PHP 8.5.6 and OPcache on an Apple M1 Max, while other programs were running. Whole requests are medians of 9 runs in memory and of 9 rounds over HTTP, where the load generator shared the machine. The HTTP figures predate the latest changes. [Performance by component](rust/PERFORMANCE.md) gives every measurement of the components with its samples, and [Symfony Rust core](rust/README.md) describes the implementation.
 
 Installation
 ------------
