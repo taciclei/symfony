@@ -364,7 +364,7 @@ fn stops_at_key() -> bool {
         insert(&mut array, &string(b"\xff"), number).is_ok()
             && call("json_encode", vec![&array, &long(FLAGS)]).is_err()
             && ExecutorGlobals::take_exception()
-                .and_then(|error| error.get_property::<i64>("code").ok())
+                .and_then(|error| error.try_call_method("getCode", vec![]).ok()?.long())
                 == Some(Failure::Text as i64)
     })
 }
