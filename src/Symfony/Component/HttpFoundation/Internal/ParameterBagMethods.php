@@ -83,7 +83,11 @@ if (!trait_exists(ParameterBagMethods::class, false)) {
                 return $this->parameters;
             }
 
-            return $this->readArrayScoped($key);
+            if (!\is_array($value = $this->parameters[$key] ?? [])) {
+                throw new BadRequestException(\sprintf('Unexpected value for parameter "%s": expecting "array", got "%s".', $key, get_debug_type($value)));
+            }
+
+            return $value;
         }
 
         public function get(string $key, mixed $default = null): mixed

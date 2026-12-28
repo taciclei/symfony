@@ -6930,6 +6930,7 @@ typedef enum {
     SF_PARAMETER_ALL
 } symfony_parameter_method;
 
+extern bool symfony_parameter_read(int method, const zval *bag, zend_class_entry *scope, const zval *key, const zval *fallback, zval *result);
 static ZEND_COLD void parameter_scoped(INTERNAL_FUNCTION_PARAMETERS, symfony_parameter_method method, zval *key, zval *fallback)
 {
     zend_class_entry *scope = execute_data->func->common.scope;
@@ -7036,7 +7037,9 @@ static zend_always_inline void parameter_method(INTERNAL_FUNCTION_PARAMETERS, sy
     }
 
 scoped:
-    parameter_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, method, key, fallback);
+    if (input || !symfony_parameter_read(method, ZEND_THIS, execute_data->func->common.scope, key, fallback, return_value)) {
+        parameter_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, method, key, fallback);
+    }
 }
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(parameter_get_args, 0, 1, IS_MIXED, 0)
