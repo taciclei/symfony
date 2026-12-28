@@ -4188,15 +4188,17 @@ static zend_always_inline const zend_function *named_signature(zend_object *sign
 
     /* Use the declaring class and name on the live reflector. A listener
      * can reinitialize it without replacing the original controller. */
-    zend_class_entry *scope = signature->ce;
-    zend_property_info *class_info = zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("class"));
-    zend_property_info *name_info = zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("name"));
-    if (!class_info || !name_info || class_info->hooks || name_info->hooks
-        || class_info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || name_info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
-        return NULL;
+    static uint32_t slots[2];
+    if (UNEXPECTED(!slots[1])) {
+        const zend_property_info *class_info = zend_hash_str_find_ptr(&signature->ce->properties_info, ZEND_STRL("class"));
+        const zend_property_info *name_info = zend_hash_str_find_ptr(&signature->ce->properties_info, ZEND_STRL("name"));
+        if (!class_info || !name_info || class_info->hooks || name_info->hooks
+            || class_info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || name_info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+            return NULL;
+        }
+        slots[0] = class_info->offset, slots[1] = name_info->offset;
     }
-    zval *class_name = OBJ_PROP(signature, class_info->offset);
-    zval *name = OBJ_PROP(signature, name_info->offset);
+    zval *class_name = OBJ_PROP(signature, slots[0]), *name = OBJ_PROP(signature, slots[1]);
     if (Z_TYPE_P(class_name) != IS_STRING || Z_TYPE_P(name) != IS_STRING) {
         return NULL;
     }
