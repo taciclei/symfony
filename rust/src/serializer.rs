@@ -4,7 +4,7 @@ use ext_php_rs::ffi::{
     zend_hash_add, zend_hash_find, zend_hash_index_find, zend_hash_index_update, zend_hash_str_find,
 };
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
 use std::cell::{Cell, OnceCell};
 use std::ffi::{CStr, c_char};
@@ -23,6 +23,7 @@ const METADATA: &str = r"Symfony\Component\Serializer\Mapping\AttributeMetadata"
 const ACCESSOR: &str = r"Symfony\Component\PropertyAccess\PropertyAccessor";
 const DISCRIMINATOR: &str = r"Symfony\Component\Serializer\Mapping\ClassDiscriminatorMapping";
 const DATES: &str = r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer";
+const PROPERTY_PATH: &str = r"Symfony\Component\PropertyAccess\PropertyPath";
 const COUNTERS: &str = "circular_reference_limit_counters";
 // Leave deeper graphs to PHP, which checks its own stack limit.
 const DEPTH: usize = 64;
@@ -52,6 +53,7 @@ unsafe extern "C" {
     ) -> *const Zval;
     fn symfony_zend_public_slot(value: *const Zval, name: *const ZendStr) -> *const Zval;
     fn symfony_zend_property_method(value: *const Zval, name: *const ZendStr) -> bool;
+    fn symfony_zend_bag_find(parameters: *const ZendHashTable, key: *const Zval) -> *const Zval;
     fn symfony_zend_closure_scope(closure: *const Zval, name: *const c_char, length: usize)
     -> bool;
     fn symfony_zend_call_public(
@@ -244,6 +246,60 @@ fn merge(context: &mut Zval, options: &Zval) -> PhpResult {
             copy(value.dereference()),
         )?;
     }
+    Ok(())
+}
+
+// The keys of a #[SerializedPath], or None if a part of it is not a key.
+fn path_keys(path: &Zval) -> PhpResult<Option<Zval>> {
+    if !is(path, &[PROPERTY_PATH]) {
+        return Ok(None);
+    }
+    let elements = call(path, c"getelements", [])?;
+    let mut keys = Zval::new_array();
+    for (position, element) in elements.array().into_iter().flatten().enumerate() {
+        let position = position as i64;
+        if call(path, c"isindex", [position.into_zval(false)?])?.bool() != Some(true)
+            || call(path, c"isnullsafe", [position.into_zval(false)?])?.bool() != Some(false)
+        {
+            return Ok(None);
+        }
+        crate::listener_array(&mut keys)?.push(copy(element.1))?;
+    }
+    Ok(Some(keys))
+}
+
+// Whether a value can be added at this path without an object, a reference or
+// another value in the way.
+fn vacant(data: &Zval, path: &[Zval]) -> bool {
+    let mut current = data;
+    for key in path {
+        let Some(array) = current.array() else {
+            return false;
+        };
+        // SAFETY: The table owns the slot, and no PHP code runs.
+        match unsafe { symfony_zend_bag_find(array, key).as_ref() } {
+            Some(slot) if !slot.is_reference() => current = slot,
+            Some(_) => return false,
+            None => return true,
+        }
+    }
+    current.is_null()
+}
+
+fn place(target: &mut Zval, path: &[Zval], value: Zval) -> PhpResult {
+    let [key, rest @ ..] = path else {
+        return Ok(());
+    };
+    if rest.is_empty() {
+        return insert(target, key, value);
+    }
+    let table = crate::listener_array(target)?;
+    if let Some(child) = table.get_mut(crate::registry::key(key)?) {
+        return place(child, rest, value);
+    }
+    let mut child = Zval::new_array();
+    place(&mut child, rest, value)?;
+    table.insert(crate::registry::key(key)?, child)?;
     Ok(())
 }
 
@@ -566,8 +622,12 @@ impl Run {
     }
 
     // The options of an attribute for these groups, with their cache key, or
-    // null without options. None leaves the class to PHP.
-    fn attribute_options(&self, metadata: &Zval, context: &Zval) -> PhpResult<Option<Zval>> {
+    // null without options, and its path or null. None leaves the class to PHP.
+    fn attribute_options(
+        &self,
+        metadata: &Zval,
+        context: &Zval,
+    ) -> PhpResult<Option<(Zval, Zval)>> {
         if !is(metadata, &[METADATA]) {
             return Ok(None);
         }
@@ -575,7 +635,7 @@ impl Run {
             .iter()
             .all(|name| empty(declared_field(metadata, METADATA, name)))
         {
-            return Ok(Some(Zval::null()));
+            return Ok(Some((Zval::null(), Zval::null())));
         }
         let groups = scoped(&self.normalizer, "getGroups", vec![context])?;
         let options = call(
@@ -583,11 +643,18 @@ impl Run {
             c"getnormalizationcontextforgroups",
             [copy(&groups)],
         )?;
-        if !call(metadata, c"getserializedpath", [groups])?.is_null() || !date_options(&options) {
+        if !date_options(&options) {
             return Ok(None);
         }
+        let mut path = call(metadata, c"getserializedpath", [groups])?;
+        if !path.is_null() {
+            let Some(keys) = path_keys(&path)? else {
+                return Ok(None);
+            };
+            path = keys;
+        }
         if empty(Some(&options)) {
-            return Ok(Some(Zval::null()));
+            return Ok(Some((Zval::null(), path)));
         }
         let key = scoped(
             &self.normalizer,
@@ -598,7 +665,7 @@ impl Run {
         for value in [options, key] {
             crate::listener_array(&mut own)?.push(value)?;
         }
-        Ok(Some(own))
+        Ok(Some((own, path)))
     }
 
     fn build(&self, data: &Zval, name: &str) -> PhpResult<Option<Zval>> {
@@ -656,12 +723,14 @@ impl Run {
             }
             let own = match lookup_string(metadata, &attribute) {
                 Some(metadata) => self.attribute_options(metadata, &context)?,
-                None => Some(Zval::null()),
+                None => Some((Zval::null(), Zval::null())),
             };
-            let Some(own) = own else {
+            let Some((own, path)) = own else {
                 return Ok(None);
             };
-            let name = if converter.is_null() {
+            let name = if path.is_array() {
+                path
+            } else if converter.is_null() {
                 copy(&attribute)
             } else {
                 call(
@@ -675,8 +744,8 @@ impl Run {
                     ],
                 )?
             };
-            if !name.is_string()
-                || !matches!(
+            if !name.is_array()
+                && !matches!(
                     crate::registry::key(&name)?,
                     ext_php_rs::types::ArrayKey::ZendString(_)
                 )
@@ -1060,11 +1129,56 @@ impl Run {
             }
             let value = self.value(value)?;
             if !(value.is_null() && self.skips_null()) {
-                add(&mut result, row[1].zend_str(), 0, value)?;
+                match row[1].zend_str() {
+                    Some(name) => add(&mut result, Some(name), 0, value)?,
+                    None => self.nest(&mut result, data, row, value)?,
+                }
             }
         }
         self.path.pop();
         Ok(Some(result))
+    }
+
+    // Add a value at the path of its attribute.
+    fn nest(&self, result: &mut Zval, data: &Zval, row: &[Zval; 4], value: Zval) -> PhpResult {
+        let path = row[1].array().and_then(packed).unwrap_or_default();
+        if vacant(result, path) {
+            return place(result, path, value);
+        }
+        // PHP writes to objects, and reports a value in the way.
+        let class = copy(data)
+            .object()
+            .map(ZendObject::get_class_name)
+            .transpose()?;
+        let factory = self.field("classMetadataFactory").map(copy);
+        let metadata = call(
+            &factory.unwrap_or_default(),
+            c"getmetadatafor",
+            [copy(data)],
+        )?;
+        let metadata = call(&metadata, c"getattributesmetadata", [])?;
+        let context = copy(&self.context);
+        let groups = scoped(&self.normalizer, "getGroups", vec![&context])?;
+        let mut holder = Zval::new_array();
+        crate::listener_array(&mut holder)?.push(std::mem::replace(result, Zval::null()))?;
+        let target = crate::registry::entry_reference(&mut holder, &0_i64.into_zval(false)?)?;
+        scoped(
+            &self.normalizer,
+            "updateData",
+            vec![
+                &target,
+                &row[0],
+                &value,
+                &class,
+                &self.format,
+                &context,
+                &context,
+                &metadata,
+                &groups,
+            ],
+        )?;
+        *result = copy(&target);
+        Ok(())
     }
 
     // The type that the discriminator map gives to an object. A string is the
