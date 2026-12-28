@@ -16,6 +16,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Component\JsonPath\JsonCrawler;
 use Symfony\Component\JsonStreamer\JsonStreamReader;
+use Symfony\Component\JsonStreamer\JsonStreamWriter;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Stamp\BusNameStamp;
 use Symfony\Component\Messenger\Stamp\DelayStamp;
@@ -36,9 +37,12 @@ use Symfony\Component\ObjectMapper\ObjectMapper;
 use Symfony\Component\PropertyAccess\PropertyAccess;
 use Symfony\Component\PropertyAccess\PropertyPath;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
+use Symfony\Component\Serializer\Attribute\DiscriminatorMap;
+use Symfony\Component\Serializer\Attribute\SerializedPath;
 use Symfony\Component\Serializer\Encoder\CsvEncoder;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Serializer\Encoder\XmlEncoder;
+use Symfony\Component\Serializer\Exception\PartialDenormalizationException;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
@@ -49,6 +53,7 @@ use Symfony\Component\TypeInfo\Type;
 use Symfony\Component\Uid\Ulid;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Context\ExecutionContextInterface;
 use Symfony\Component\Validator\Validation;
 use Symfony\Component\Yaml\Yaml;
 
@@ -80,6 +85,30 @@ final class ApiProduct
     public function __construct(public readonly int $id, public readonly string $name, public readonly ApiPrice $price, public readonly DateTimeImmutable $created, public readonly array $tags)
     {
     }
+}
+
+#[DiscriminatorMap('type', ['card' => ApiCard::class, 'transfer' => ApiTransfer::class])]
+abstract class ApiPayment
+{
+    public int $amount = 0;
+}
+
+final class ApiCard extends ApiPayment
+{
+    public string $number = '';
+}
+
+final class ApiTransfer extends ApiPayment
+{
+    public string $iban = '';
+}
+
+final class ApiPost
+{
+    public int $id = 0;
+    public string $title = '';
+    #[SerializedPath('[meta][views]')]
+    public int $views = 0;
 }
 
 final class ApiStock
@@ -150,6 +179,28 @@ final class ApiOrder
     }
 }
 
+final class ApiBasket
+{
+    /** @param list<ApiLine> $lines */
+    public function __construct(
+        #[Assert\NotBlank]
+        #[Assert\Email]
+        public string $email,
+        #[Assert\Valid]
+        public array $lines,
+    ) {
+    }
+
+    // Rust does not know this constraint, so PHP keeps a part of this object.
+    #[Assert\Callback]
+    public function validateLines(ExecutionContextInterface $context): void
+    {
+        if (50 < count($this->lines)) {
+            $context->addViolation('Too many lines.');
+        }
+    }
+}
+
 $cases = [];
 if ('serializer' === $group) {
     $serializer = new Serializer([
@@ -178,6 +229,14 @@ if ('serializer' === $group) {
     for ($i = 0; $i < 20; ++$i) {
         $customers[] = new ApiCustomer($i, 'Customer '.$i, new DateTimeImmutable('@'.(1767225600 + $i)));
     }
+    $payments = $articles = [];
+    for ($i = 0; $i < 20; ++$i) {
+        $payments[] = $i % 2 ? ['type' => 'card', 'amount' => $i, 'number' => '4242'] : ['type' => 'transfer', 'amount' => $i, 'iban' => 'FR76'];
+        $articles[] = ['id' => $i, 'title' => 'Article '.$i, 'meta' => ['views' => $i * 10]];
+    }
+    $paymentObjects = $serializer->denormalize($payments, ApiPayment::class.'[]');
+    $articleObjects = $serializer->denormalize($articles, ApiPost::class.'[]');
+    $invalid = ['id' => 'one', 'title' => 2, 'meta' => ['views' => 'many']];
     $cases = [
         'csvEncode100' => [10, static fn () => $serializer->encode($rows, 'csv')],
         'csvDecode100' => [10, static fn () => $serializer->decode($csv, 'csv')],
@@ -190,6 +249,19 @@ if ('serializer' === $group) {
         'serializeArrays20' => [10, static fn () => $serializer->serialize(array_fill(0, 20, ['a' => 1, 'b' => ['c' => 'd']]), 'json')],
         'deserializeObject' => [1, static fn () => $serializer->deserialize($order, ApiOrder::class, 'json')],
         'deserializeList20' => [10, static fn () => $serializer->deserialize($lines, ApiLine::class.'[]', 'json')],
+        'normalizeTypes20' => [10, static fn () => $serializer->normalize($paymentObjects)],
+        'denormalizeTypes20' => [10, static fn () => $serializer->denormalize($payments, ApiPayment::class.'[]')],
+        'normalizePaths20' => [10, static fn () => $serializer->normalize($articleObjects)],
+        'denormalizePaths20' => [10, static fn () => $serializer->denormalize($articles, ApiPost::class.'[]')],
+        'denormalizeErrors3' => [4, static function () use ($serializer, $invalid): array {
+            try {
+                $serializer->denormalize($invalid, ApiPost::class, null, ['collect_denormalization_errors' => true]);
+            } catch (PartialDenormalizationException $e) {
+                return array_map(static fn ($error) => [$error->getPath(), $error->getMessage()], $e->getNotNormalizableValueErrors());
+            }
+
+            return [];
+        }],
         'messageEncode' => [1, static fn () => $messenger->encode($envelope)],
         'messageDecode' => [1, static fn () => $messenger->decode($encoded)],
         'messageStampsEncode' => [1, static fn () => $messenger->encode($stamped)],
@@ -203,6 +275,13 @@ if ('serializer' === $group) {
     $field = new ApiOrder('ada', new ApiLine('A-1', 2));
     $lines = [...$list, $invalid];
     $constraints = [new Assert\NotBlank(), new Assert\Email()];
+    $basket = static fn (int $count) => new ApiBasket('ada@example.com', array_map(static fn (int $i) => new ApiLine('A-'.$i, $i), range(1, $count)));
+    [$basket3, $basket50] = [$basket(3), $basket(50)];
+    $payload = ['email' => 'ada@example.com', 'lines' => [['sku' => 'A-1', 'quantity' => 2], ['sku' => 'A-2', 'quantity' => 1]]];
+    $shape = new Assert\Collection([
+        'email' => [new Assert\NotBlank(), new Assert\Email()],
+        'lines' => new Assert\All([new Assert\Collection(['sku' => new Assert\NotBlank(), 'quantity' => new Assert\Positive()])]),
+    ]);
     $cases = [
         'validObject' => [1, static fn () => $validator->validate($valid)],
         'validList20' => [10, static fn () => $validator->validate($list)],
@@ -212,6 +291,9 @@ if ('serializer' === $group) {
         'invalidField' => [1, static fn () => $validator->validate($field)],
         'invalidList20' => [10, static fn () => $validator->validate($lines)],
         'validValue' => [1, static fn () => $validator->validate('ada@example.com', $constraints)],
+        'validCallback3' => [2, static fn () => $validator->validate($basket3)],
+        'validCallback50' => [20, static fn () => $validator->validate($basket50)],
+        'validCollection' => [2, static fn () => $validator->validate($payload, $shape)],
     ];
 } elseif ('yaml' === $group) {
     $services = "services:\n    _defaults:\n        autowire: true\n        autoconfigure: true\n";
@@ -255,12 +337,27 @@ if ('serializer' === $group) {
         'filterMatch100' => [40, $find($catalog, '$.items[?match(@.name, "Product 1.*")].id')],
     ];
 } elseif ('json-streamer' === $group) {
-    // The generated readers depend on the sources, so that each process writes its own.
+    // The generated files depend on the sources, so that each process writes its own.
     $readers = sys_get_temp_dir().'/sf-json-readers-'.getmypid();
-    register_shutdown_function(static function () use ($readers): void {
-        array_map(unlink(...), glob($readers.'/*'));
-        rmdir($readers);
+    $writers = sys_get_temp_dir().'/sf-json-writers-'.getmypid();
+    register_shutdown_function(static function () use ($readers, $writers): void {
+        foreach ([$readers, $writers] as $files) {
+            array_map(unlink(...), glob($files.'/*'));
+            rmdir($files);
+        }
     });
+    $writer = JsonStreamWriter::create(streamWritersDir: $writers);
+    $stocks = static function (int $count): array {
+        $stocks = [];
+        for ($i = 0; $i < $count; ++$i) {
+            $stocks[] = $stock = new ApiStock();
+            [$stock->id, $stock->name, $stock->tags] = [$i, 'Product '.$i, ['new', 'tag'.$i]];
+            $stock->city = new ApiCity();
+            [$stock->city->name, $stock->city->quantity] = ['Paris', $i];
+        }
+
+        return $stocks;
+    };
     $reader = JsonStreamReader::create(streamReadersDir: $readers);
     $stream = static function (int $count, int $flags = 0) {
         $items = [];
@@ -285,7 +382,11 @@ if ('serializer' === $group) {
             return $names;
         };
     };
+    $write = static fn (array $data): Closure => static fn (): string => (string) $writer->write($data, $list);
     $cases = [
+        'writeListOf1' => [1, $write($stocks(1))],
+        'writeListOf20' => [10, $write($stocks(20))],
+        'writeListOf1000' => [200, $write($stocks(1000))],
         'listOf1' => [1, $read($stream(1), $list)],
         'listOf20' => [10, $read($stream(20), $list)],
         'listOf1000' => [200, $read($stream(1000), $list)],
