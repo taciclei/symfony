@@ -92,7 +92,9 @@ pub(super) enum Step {
     /// Write the key of the current entry.
     Key,
     Bracket(usize, u8, u8),
-    Assign(usize, Source),
+    /// Assign a variable. The steps that then write a property are known, whether
+    /// it has a value or not, unless its null value is written.
+    Assign(usize, Source, Option<(usize, usize)>),
     SetList(usize, usize),
     Unless(Condition, usize),
     Jump(usize),
@@ -482,7 +484,7 @@ impl<'a> Parser<'a> {
             return Some((value, rest));
         };
         let (source, rest) = self.source(rest)?;
-        self.steps.push(Step::Assign(value, source));
+        self.steps.push(Step::Assign(value, source, None));
         Some((value, rest))
     }
 
@@ -701,6 +703,15 @@ impl<'a> Parser<'a> {
 
     fn finish(&mut self) -> Option<()> {
         self.steps.push(Step::End);
+        for index in 1..self.steps.len() {
+            if let Step::Unless(Condition::WrittenNull(local), filled) = self.steps[index]
+                && let Step::Unless(Condition::NotNull(other), empty) = self.steps[filled]
+                && let Step::Assign(target, _, ends) = &mut self.steps[index - 1]
+                && [local, other] == [*target; 2]
+            {
+                *ends = Some((filled + 1, empty));
+            }
+        }
         self.plan.routines.push(Routine {
             steps: std::mem::take(&mut self.steps),
             values: self.names.len(),

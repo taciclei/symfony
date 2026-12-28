@@ -14,6 +14,7 @@ namespace Symfony\Component\JsonStreamer;
 use PHPStan\PhpDocParser\Parser\PhpDocParser;
 use Psr\Container\ContainerInterface;
 use Symfony\Component\Config\ConfigCacheFactoryInterface;
+use Symfony\Component\JsonStreamer\Exception\NotEncodableValueException;
 use Symfony\Component\JsonStreamer\Mapping\GenericTypePropertyMetadataLoader;
 use Symfony\Component\JsonStreamer\Mapping\PropertyMetadataLoader;
 use Symfony\Component\JsonStreamer\Mapping\PropertyMetadataLoaderInterface;
@@ -65,6 +66,11 @@ final class JsonStreamWriter implements StreamWriterInterface
     private array $streamWriters = [];
 
     /**
+     * @var array<string, callable>
+     */
+    private array $emptyWriters = [];
+
+    /**
      * @param Options $defaultOptions
      */
     public function __construct(
@@ -81,7 +87,8 @@ final class JsonStreamWriter implements StreamWriterInterface
     {
         $options += $this->defaultOptions;
         $path = $this->streamWriterGenerator->generate($type, $options);
-        $chunks = ($this->streamWriters[$path] ??= self::load($path))($data, $this->transformers, $options);
+        $writer = $data ? $this->streamWriters[$path] ??= self::load($path) : $this->emptyWriters[$path] ??= require $path;
+        $chunks = $writer($data, $this->transformers, $options);
 
         return new
         /**
@@ -163,20 +170,30 @@ final class JsonStreamWriter implements StreamWriterInterface
     private static function load(string $path): callable
     {
         if (!\function_exists('symfony_rust_json_stream_plan')
+            || null === ($plan = symfony_rust_json_stream_plan($path))
+            || !\function_exists('symfony_rust_json_stream_start')
             || !\function_exists('symfony_rust_json_stream_chunk')
-            || null === $plan = symfony_rust_json_stream_plan($path)
+            || !\function_exists('symfony_rust_json_stream_error')
         ) {
             return require $path;
         }
 
         return static function (mixed $data, ContainerInterface $transformers, array $options) use ($plan): \Traversable {
-            $state = $key = null;
-            while (null !== $chunk = symfony_rust_json_stream_chunk($plan, $data, $transformers, $options, $state, $key)) {
-                yield $key => $chunk;
+            try {
+                $chunk = symfony_rust_json_stream_start($plan, $data, $transformers, $options);
+                if (!\is_array($chunk)) {
+                    yield $chunk;
 
-                if (null === $state) {
                     return;
                 }
+
+                $key = 0;
+                [$chunk, $state] = $chunk;
+                do {
+                    yield $key => $chunk;
+                } while (null !== $state && null !== $chunk = symfony_rust_json_stream_chunk($plan, $data, $transformers, $options, $state, $key));
+            } catch (\JsonException $e) {
+                throw new NotEncodableValueException(symfony_rust_json_stream_error($plan).$e->getMessage(), 0, $e);
             }
         };
     }

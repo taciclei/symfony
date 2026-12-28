@@ -12,7 +12,7 @@ use ext_php_rs::ffi::{
 };
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ArrayKey, PhpRef, ZendHashTable, ZendIterator, ZendObject, ZendStr, Zval};
-use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
+use ext_php_rs::zend::ClassEntry;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_int};
@@ -35,27 +35,6 @@ unsafe extern "C" {
     fn php_format_date_obj(format: *const c_char, length: usize, date: *const Date)
     -> *mut ZendStr;
     fn php_date_get_interface_ce() -> *const ClassEntry;
-    fn zend_read_property(
-        scope: *const ClassEntry,
-        object: *mut ZendObject,
-        name: *const c_char,
-        length: usize,
-        silent: bool,
-        spare: *mut Zval,
-    ) -> *const Zval;
-    fn zend_throw_exception(
-        class: *const ClassEntry,
-        message: *const c_char,
-        code: i64,
-    ) -> *mut ZendObject;
-    fn zend_update_property_stringl(
-        scope: *const ClassEntry,
-        object: *mut ZendObject,
-        name: *const c_char,
-        length: usize,
-        value: *const c_char,
-        value_length: usize,
-    );
     fn php_stat(path: *const ZendStr, field: c_int, value: *mut Zval);
     fn zend_zval_value_name(value: *const Zval) -> *const c_char;
     fn zend_error(kind: c_int, format: *const c_char, ...);
@@ -68,7 +47,6 @@ struct Date {
 }
 
 const FS_INODE: c_int = 1;
-const FS_SIZE: c_int = 2;
 const FS_MTIME: c_int = 6;
 const E_WARNING: c_int = 2;
 const NO_AUTOLOAD: u32 = 0x80;
@@ -79,7 +57,6 @@ const RFC3339: &[u8] = b"Y-m-d\\TH:i:sP";
 /// The next generated files stay in PHP.
 const MAX_PLANS: usize = 4096;
 
-const MESSAGE: &CStr = c"message";
 const FAILURE: &str = r"Symfony\Component\JsonStreamer\Exception\NotEncodableValueException";
 const UNEXPECTED: &str = r"Symfony\Component\JsonStreamer\Exception\UnexpectedValueException";
 const OWNER: &[u8] = b"_current_object";
@@ -99,6 +76,8 @@ struct Memory {
     names: Vec<Zval>,
     services: Vec<Zval>,
     owner: Zval,
+    /// Whether its known transformers, or all of them, can be read once.
+    container: (*const ClassEntry, bool, bool),
     forms: Vec<(*const ClassEntry, Form)>,
     classes: Vec<*const ClassEntry>,
     buffer: Vec<u8>,
@@ -120,11 +99,11 @@ pub(crate) fn reset() {
     });
 }
 
+/// The component replaces a file, and never changes it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Version {
     inode: i64,
     modified: i64,
-    size: i64,
 }
 
 #[derive(Default)]
@@ -172,26 +151,31 @@ struct Loop {
     position: usize,
 }
 
-#[derive(Clone, Copy)]
+/// The options that were read, until PHP code can change them.
+#[derive(Default)]
 struct Settings {
-    null: bool,
-    canonical: bool,
-    /// Whether the format of the dates is the default one, or a given one.
-    date: Option<bool>,
+    /// Whether the null properties are written.
+    null: Option<bool>,
+    canonical: Option<bool>,
+    /// Whether the format of the dates is the default one, or a given one, if
+    /// Rust knows it.
+    date: Option<Option<bool>>,
 }
 
 struct Writer<'a> {
     plan: &'a Plan,
     transformers: &'a Zval,
     options: &'a Zval,
-    /// Whether the transformers can be read once.
     stable: bool,
-    settings: Option<Settings>,
+    fixed: bool,
+    settings: Settings,
     encoder: Encoder,
     /// The first value of the last frame.
     base: usize,
     services: Vec<Option<(Zval, Service)>>,
     memory: Box<Memory>,
+    /// The saved frames below those of the memory, or null.
+    below: Zval,
 }
 
 fn class_name(class: *const ClassEntry) -> &'static [u8] {
@@ -345,7 +329,7 @@ fn form(class: &ClassEntry) -> Form {
 impl<'a> Writer<'a> {
     fn new(loaded: &'a Loaded, transformers: &'a Zval, options: &'a Zval) -> Self {
         let plan = &loaded.plan;
-        let memory = loaded.memory.take().unwrap_or_else(|| {
+        let mut memory = loaded.memory.take().unwrap_or_else(|| {
             let names =
                 |names: &[String]| names.iter().map(|name| string(name.as_bytes())).collect();
             Box::new(Memory {
@@ -353,6 +337,7 @@ impl<'a> Writer<'a> {
                 names: names(&plan.properties),
                 services: names(&plan.services),
                 owner: string(OWNER),
+                container: (std::ptr::null(), false, false),
                 classes: vec![std::ptr::null(); plan.classes.len()],
                 forms: Vec::new(),
                 buffer: Vec::new(),
@@ -364,24 +349,36 @@ impl<'a> Writer<'a> {
                 loops: Vec::new(),
             })
         });
-        let class = transformers
-            .object()
-            .filter(|_| !plan.services.is_empty())
-            .map_or(b"".as_slice(), |object| class_name(object.ce));
-        // These two containers give the same transformers again.
-        let stable = class == br"Symfony\Component\DependencyInjection\Argument\ServiceLocator"
-            || class.starts_with(b"Psr\\Container\\ContainerInterface@anonymous\0")
-                && memchr::memmem::find(class, b"/JsonStreamWriter.php:").is_some();
+        if let Some(object) = transformers.object()
+            && !std::ptr::eq(memory.container.0, object.ce)
+        {
+            let class = class_name(object.ce);
+            // This container always gives the same transformers. A locator can
+            // create them again, which only matters for those that Rust does not
+            // know.
+            memory.container = if class
+                .starts_with(b"Psr\\Container\\ContainerInterface@anonymous\0")
+                && memchr::memmem::find(class, b"/JsonStreamWriter.php:").is_some()
+            {
+                (object.ce, true, true)
+            } else {
+                let name = br"Symfony\Component\DependencyInjection\Argument\ServiceLocator";
+                (object.ce, class == name, false)
+            };
+        }
+        let (_, stable, fixed) = memory.container;
         Self {
             plan,
             transformers,
             options,
             stable,
-            settings: None,
+            fixed,
+            settings: Settings::default(),
             encoder: Encoder::default(),
             base: 0,
             services: (0..plan.services.len()).map(|_| None).collect(),
             memory,
+            below: Zval::null(),
         }
     }
 
@@ -408,27 +405,53 @@ impl<'a> Writer<'a> {
 
     /// PHP code can change the settings that are read once.
     fn forget(&mut self) {
-        self.settings = None;
+        self.settings = Settings::default();
         self.encoder.precision = None;
     }
 
-    fn settings(&mut self) -> Settings {
-        *self.settings.get_or_insert_with(|| {
-            let option = |name: &[u8]| {
-                find_bytes(self.options.array()?, name).filter(|value| !value.is_null())
-            };
-            let zone = option(b"date_time_timezone").is_some_and(Zval::coerce_to_bool);
-            Settings {
-                null: option(b"include_null_properties").is_some_and(Zval::coerce_to_bool),
-                canonical: option(b"uid_format")
-                    .is_none_or(|format| format.str() == Some("canonical")),
-                date: match option(b"date_time_format") {
-                    _ if zone => None,
-                    Some(format) => format.is_string().then_some(false),
-                    None => Some(true),
-                },
-            }
+    fn option(&self, name: &[u8]) -> Option<&'a Zval> {
+        let options = self.options.array().filter(|options| !options.is_empty())?;
+        find_bytes(options, name).filter(|value| !value.is_null())
+    }
+
+    fn writes_null(&mut self) -> bool {
+        self.settings.null.unwrap_or_else(|| {
+            let option = self.option(b"include_null_properties");
+            *self
+                .settings
+                .null
+                .insert(option.is_some_and(Zval::coerce_to_bool))
         })
+    }
+
+    fn is_canonical(&mut self) -> bool {
+        self.settings.canonical.unwrap_or_else(|| {
+            let option = self.option(b"uid_format");
+            *self
+                .settings
+                .canonical
+                .insert(option.is_none_or(|format| format.str() == Some("canonical")))
+        })
+    }
+
+    /// The format of the dates, or nothing if their transformer is needed.
+    fn date_format(&mut self) -> Option<&'a [u8]> {
+        let format = |writer: &Self| writer.option(b"date_time_format");
+        let default = self.settings.date.unwrap_or_else(|| {
+            let zone = self.option(b"date_time_timezone");
+            *self
+                .settings
+                .date
+                .insert(if zone.is_some_and(Zval::coerce_to_bool) {
+                    None
+                } else {
+                    format(self).map_or(Some(true), |format| format.is_string().then_some(false))
+                })
+        })?;
+        if default {
+            return Some(RFC3339);
+        }
+        format(self)?.zend_str().map(|format| format.as_bytes())
     }
 
     /// Read a property without running PHP code. The value stays valid until
@@ -583,7 +606,7 @@ impl<'a> Writer<'a> {
             }
             _ => Service::Other,
         };
-        if self.stable && kind != Service::Other {
+        if self.fixed || self.stable && kind != Service::Other {
             self.services[index] = Some((copy(&service), kind));
         }
         Ok((service, kind))
@@ -646,30 +669,17 @@ impl<'a> Writer<'a> {
                 form
             }
         };
-        let settings = self.settings();
         match (service, form) {
             (Service::Uuid, Form::Uuid(offset)) | (Service::Ulid, Form::Ulid(offset))
-                if settings.canonical =>
+                if self.is_canonical() =>
             {
                 // SAFETY: The offset belongs to this exact class.
                 let uid = unsafe { crate::values::slot(object, offset) };
                 uid.is_string() && self.encoder.scalar(&mut self.memory.buffer, uid)
             }
-            (Service::Date, Form::Date) => {
-                let Some(default) = settings.date else {
-                    return false;
-                };
-                let format = if default {
-                    RFC3339
-                } else {
-                    self.options
-                        .array()
-                        .and_then(|options| find_bytes(options, b"date_time_format"))
-                        .and_then(Zval::zend_str)
-                        .map_or(b"".as_slice(), |format| format.as_bytes())
-                };
-                self.date(object, format)
-            }
+            (Service::Date, Form::Date) => self
+                .date_format()
+                .is_some_and(|format| self.date(object, format)),
             _ => false,
         }
     }
@@ -767,7 +777,7 @@ impl<'a> Writer<'a> {
         // SAFETY: These checks run no PHP code.
         let value = |writer: &Self, value: usize| unsafe { &*writer.local(value) };
         match condition {
-            Condition::WrittenNull(local) => value(self, *local).is_null() && self.settings().null,
+            Condition::WrittenNull(local) => value(self, *local).is_null() && self.writes_null(),
             Condition::NotNull(local) => !value(self, *local).is_null(),
             Condition::Null(local) => value(self, *local).is_null(),
             Condition::Bool(local, expected) => value(self, *local).bool() == Some(*expected),
@@ -938,6 +948,10 @@ impl<'a> Writer<'a> {
             drop(value);
             return pending_exception();
         }
+        // SAFETY: Every zval has flags, which are empty if nothing is to be freed.
+        if unsafe { value.u1.v.type_flags } == 0 {
+            std::mem::forget(value);
+        }
         Ok(())
     }
 
@@ -1006,7 +1020,13 @@ impl<'a> Writer<'a> {
     /// Run up to the next chunk, and return its key.
     fn run(&mut self) -> PhpResult<Option<i64>> {
         let plan = self.plan;
-        while let Some(frame) = self.memory.frames.last() {
+        loop {
+            let Some(frame) = self.memory.frames.last() else {
+                if self.resume()? {
+                    continue;
+                }
+                return Ok(None);
+            };
             let steps = &plan.routines[frame.routine].steps[..];
             let (depth, flags) = (frame.depth, frame.flags);
             let mut next = frame.step;
@@ -1055,8 +1075,30 @@ impl<'a> Writer<'a> {
                         };
                         self.memory.buffer.push(*list);
                     }
-                    Step::Assign(target, source) => {
-                        let value = self.value(source)?;
+                    Step::Assign(target, source, ends) => {
+                        let value = match self.peek(source) {
+                            Some(value) => {
+                                // SAFETY: No PHP code ran since the value was found.
+                                let value = unsafe { &*value };
+                                if value.is_null()
+                                    && let Some((_, empty)) = ends
+                                    && self.memory.values[self.base + target].is_null()
+                                    && !self.writes_null()
+                                {
+                                    next = *empty;
+                                    continue;
+                                }
+                                copy(value)
+                            }
+                            None => self.value(source)?,
+                        };
+                        if let Some((filled, empty)) = ends {
+                            if !value.is_null() {
+                                next = *filled;
+                            } else if !self.writes_null() {
+                                next = *empty;
+                            }
+                        }
                         let old =
                             std::mem::replace(&mut self.memory.values[self.base + target], value);
                         self.release(old)?;
@@ -1111,7 +1153,6 @@ impl<'a> Writer<'a> {
                 }
             }
         }
-        Ok(None)
     }
 
     /// Leave the last frame at this step, and return the key of its next chunk.
@@ -1123,40 +1164,69 @@ impl<'a> Writer<'a> {
 
     /// Whether the last chunk was the end of the document.
     fn is_done(&self) -> bool {
-        matches!(&self.memory.frames[..], [frame]
+        self.below.is_null()
+            && matches!(&self.memory.frames[..], [frame]
             if self.plan.routines[frame.routine].steps[frame.step] == Step::End)
     }
 
-    /// Keep the position in a PHP array, where PHP finds the values.
+    /// Keep the position in PHP arrays, where PHP finds the values. Each frame
+    /// has its own array, which ends with the one of the frame below. So the next
+    /// chunk only reads and writes the frames that it uses.
     fn save(&mut self) -> PhpResult<Zval> {
-        if let Some(frame) = self.memory.frames.last_mut() {
+        let memory = &mut *self.memory;
+        if let Some(frame) = memory.frames.last_mut() {
             frame.chunk += 1;
         }
-        let mut numbers = vec![self.memory.frames.len() as i64];
-        for frame in &self.memory.frames {
-            #[allow(clippy::cast_possible_wrap)]
-            numbers.extend([
-                frame.routine as i64,
-                frame.step as i64,
-                frame.depth,
-                frame.chunk,
-            ]);
+        let mut loops = memory.loops.drain(..);
+        let mut values = memory.values.drain(..);
+        for (index, frame) in memory.frames.iter().enumerate() {
+            let Routine {
+                values: count,
+                flags,
+                ..
+            } = self.plan.routines[frame.routine];
+            let used = memory
+                .frames
+                .get(index + 1)
+                .map_or(frame.loops + loops.len(), |next| next.loops)
+                - frame.loops;
+            let numbers = &mut memory.key;
+            numbers.clear();
+            let mut add = |number: usize| numbers.extend_from_slice(&number.to_ne_bytes());
+            add(frame.routine);
+            add(frame.step);
+            add(frame.depth.cast_unsigned() as usize);
+            add(frame.chunk.cast_unsigned() as usize);
+            for flag in &memory.flags[frame.flags..][..flags] {
+                add(usize::from(*flag));
+            }
+            for last in &loops.as_slice()[..used] {
+                add(last.position);
+            }
+            let mut state = ZendHashTable::new();
+            state.push(string(numbers))?;
+            // PHP frees them in this order when the reader stops.
+            for last in loops.by_ref().take(used) {
+                state.push(last.source)?;
+            }
+            for value in values.by_ref().take(count) {
+                state.push(value)?;
+            }
+            state.push(std::mem::replace(&mut self.below, Zval::null()))?;
+            self.below.set_hashtable(state);
         }
-        numbers.extend(self.memory.flags.iter().map(|flag| i64::from(*flag)));
-        numbers.extend(self.memory.loops.iter().map(|last| last.position as i64));
-        let bytes: Vec<u8> = numbers.into_iter().flat_map(i64::to_ne_bytes).collect();
-        let mut state = ZendHashTable::new();
-        state.push(string(&bytes))?;
-        // PHP frees them in this order when the reader stops.
-        for last in self.memory.loops.drain(..) {
-            state.push(last.source)?;
+        Ok(std::mem::replace(&mut self.below, Zval::null()))
+    }
+
+    /// Read the next saved frame, if there is one.
+    fn resume(&mut self) -> PhpResult<bool> {
+        let state = std::mem::replace(&mut self.below, Zval::null());
+        if state.is_null() {
+            return Ok(false);
         }
-        for value in self.memory.values.drain(..) {
-            state.push(value)?;
-        }
-        let mut result = Zval::new();
-        result.set_hashtable(state);
-        Ok(result)
+        self.restore(&state)
+            .map(|()| true)
+            .ok_or_else(|| PhpException::from("Invalid stream writer state."))
     }
 
     fn restore(&mut self, state: &Zval) -> Option<()> {
@@ -1165,25 +1235,21 @@ impl<'a> Writer<'a> {
             .next()?
             .zend_str()?
             .as_bytes()
-            .as_chunks::<8>()
+            .as_chunks()
             .0
             .iter()
-            .map(|bytes| i64::from_ne_bytes(*bytes));
-        let mut number = || numbers.next();
-        for _ in 0..number()? {
-            let routine = usize::try_from(number()?).ok()?;
-            let step = usize::try_from(number()?).ok()?;
-            let depth = number()?;
-            if step >= self.plan.routines.get(routine)?.steps.len() {
-                return None;
-            }
-            self.enter(routine, Zval::null(), depth);
-            let frame = self.memory.frames.last_mut()?;
-            frame.step = step;
-            frame.chunk = number()?;
+            .map(|bytes| usize::from_ne_bytes(*bytes));
+        let routine = numbers.next()?;
+        let step = numbers.next()?;
+        if step >= self.plan.routines.get(routine)?.steps.len() {
+            return None;
         }
+        self.enter(routine, Zval::null(), numbers.next()? as i64);
+        let frame = self.memory.frames.last_mut()?;
+        frame.step = step;
+        frame.chunk = numbers.next()? as i64;
         for flag in &mut self.memory.flags {
-            *flag = number()? != 0;
+            *flag = numbers.next()? != 0;
         }
         for position in numbers {
             let source = state.next()?;
@@ -1192,12 +1258,13 @@ impl<'a> Writer<'a> {
             }
             self.memory.loops.push(Loop {
                 source: source.shallow_clone(),
-                position: usize::try_from(position).ok()?,
+                position,
             });
         }
         for value in &mut self.memory.values {
             *value = state.next()?.shallow_clone();
         }
+        self.below = state.next()?.shallow_clone();
         Some(())
     }
 }
@@ -1207,77 +1274,26 @@ fn is_undefined(value: &Zval) -> bool {
     unsafe { u32::from(value.u1.v.type_) == IS_UNDEF }
 }
 
-/// PHP reports the encoding errors with the type of the data.
-#[cold]
-fn failure(plan: &Plan, error: PhpException) -> PhpException {
-    error.throw();
-    // SAFETY: The engine owns the pending exception. This copy keeps it.
-    let pending = unsafe { ExecutorGlobals::get().exception.as_mut() }.map(|error| {
-        let mut value = Zval::new();
-        value.set_object(error);
-        value
-    });
-    let json = ClassEntry::try_find("JsonException");
-    if let (Some(pending), Some(json)) = (pending, json)
-        && pending
-            .object()
-            .is_some_and(|error| error.get_class_entry().instance_of(json))
-        && let Some(class) = ClassEntry::try_find(FAILURE).or_else(|| {
-            // PHP loads no class while an exception is pending.
-            drop(ExecutorGlobals::take_exception());
-            let class = ClassEntry::try_find(FAILURE);
-            PhpException::from("").with_object(copy(&pending)).throw();
-            class
-        })
-    {
-        let mut text = plan.error.clone().into_bytes();
-        // SAFETY: Both classes are exceptions, whose message is a declared
-        // property. The engine chains the new exception to the pending one, and
-        // copies the text.
-        unsafe {
-            let mut spare = Zval::null();
-            let message = zend_read_property(
-                class,
-                pending.object().map_or(std::ptr::null_mut(), |error| {
-                    std::ptr::from_ref(error).cast_mut()
-                }),
-                MESSAGE.as_ptr(),
-                MESSAGE.count_bytes(),
-                true,
-                &raw mut spare,
-            );
-            if let Some(message) = message.as_ref().and_then(|message| message.zend_str()) {
-                text.extend_from_slice(message.as_bytes());
-            }
-            let error = zend_throw_exception(class, std::ptr::null(), 0);
-            if !error.is_null() {
-                zend_update_property_stringl(
-                    class,
-                    error,
-                    MESSAGE.as_ptr(),
-                    MESSAGE.count_bytes(),
-                    text.as_ptr().cast(),
-                    text.len(),
-                );
-            }
-        }
-    }
-    PhpException::from("The stream writer failed.")
-}
-
 /// Whether a plan is faster than its PHP code. Each call of Rust has a cost, and
-/// so have the calls of the property transformers, which are in PHP.
+/// so have the calls of the transformers that are in PHP.
 fn is_useful(plan: &Plan) -> bool {
+    let known = [
+        "DateTimeInterface",
+        r"Symfony\Component\Uid\Uuid",
+        r"Symfony\Component\Uid\Ulid",
+    ];
     let steps = plan.routines.iter().flat_map(|routine| &routine.steps);
     let gain: i32 = steps
         .map(|step| match step {
-            Step::Json(Json { source, .. }) | Step::Encode(Json { source, .. })
-                if matches!(source, Source::Transformed { owner: Some(_), .. }) =>
-            {
-                -2
-            }
-            Step::Json(_) | Step::Encode(_) | Step::Bool(_) => 1,
-            Step::Loop(_) => 3,
+            Step::Json(Json { source, .. }) | Step::Encode(Json { source, .. }) => match source {
+                Source::Transformed { owner: Some(_), .. } => -2,
+                Source::Transformed { service, .. } => {
+                    i32::from(known.contains(&plan.services[*service].as_str()))
+                }
+                _ => 1,
+            },
+            Step::Bool(_) => 1,
+            Step::Loop(_) => 4,
             _ => 0,
         })
         .sum();
@@ -1295,7 +1311,6 @@ fn load(path: &ZendStr) -> Option<usize> {
     let version = Version {
         inode: describe(FS_INODE)?,
         modified: describe(FS_MTIME)?,
-        size: describe(FS_SIZE)?,
     };
     PLANS.with_borrow_mut(|plans| {
         if let Some((known, plan)) = plans.files.get(path.as_bytes())
@@ -1328,58 +1343,111 @@ pub fn symfony_rust_json_stream_plan(path: &Zval) -> Option<i64> {
     load(path.dereference().zend_str()?).and_then(|plan| i64::try_from(plan).ok())
 }
 
-/// Write the next chunk of a document. The state is null before the first one
-/// and after the last one.
-#[php_function]
-pub fn symfony_rust_json_stream_chunk(
-    plan: i64,
-    data: &Zval,
-    transformers: &Zval,
-    options: &Zval,
-    mut state: PhpRef<'_>,
-    mut key: PhpRef<'_>,
-) -> PhpResult<Option<Zval>> {
-    let loaded = usize::try_from(plan)
+fn find(plan: i64) -> PhpResult<Rc<Loaded>> {
+    usize::try_from(plan)
         .ok()
         .and_then(|plan| PLANS.with_borrow(|plans| plans.known.get(plan).cloned()))
-        .ok_or_else(|| PhpException::from("Unknown stream writer."))?;
+        .ok_or_else(|| PhpException::from("Unknown stream writer."))
+}
+
+/// Run a writer up to its next chunk, and return it with its key and the state
+/// of the writer, which is null after the last chunk.
+fn chunk(
+    plan: i64,
+    data: Option<&Zval>,
+    transformers: &Zval,
+    options: &Zval,
+    state: Zval,
+) -> PhpResult<Option<(i64, Zval, Zval)>> {
+    let loaded = find(plan)?;
     let mut writer = Writer::new(&loaded, transformers.dereference(), options.dereference());
-    let previous = std::mem::replace(state.dereference_mut(), Zval::null());
-    if previous.is_null() {
+    if let Some(data) = data {
         writer.enter(loaded.plan.routines.len() - 1, copy(data), 0);
-    } else {
-        writer
-            .restore(&previous)
-            .ok_or_else(|| PhpException::from("Invalid stream writer state."))?;
     }
-    drop(previous);
-    let result = writer.run().and_then(|chunk| {
-        let text = chunk.map(|index| {
-            key.dereference_mut().set_long(index);
-            string(&writer.memory.buffer)
-        });
-        if text.is_some() && !writer.is_done() {
-            *state.dereference_mut() = writer.save()?;
-        }
-        Ok(text)
+    writer.below = state;
+    let result = writer.run().and_then(|key| {
+        let Some(key) = key else {
+            return Ok(None);
+        };
+        let text = string(&writer.memory.buffer);
+        let state = if writer.is_done() {
+            Zval::null()
+        } else {
+            writer.save()?
+        };
+        Ok(Some((key, text, state)))
     });
-    let mut memory = writer.memory;
+    let Writer {
+        mut memory, below, ..
+    } = writer;
     // PHP leaves the last function first.
     while let Some(frame) = memory.frames.pop() {
         memory.loops.truncate(frame.loops);
         memory.values.truncate(frame.values);
     }
+    drop(below);
     memory.flags.clear();
     for text in [&mut memory.buffer, &mut memory.encoded, &mut memory.key] {
         text.clear();
         text.shrink_to(MAX_SPARE);
     }
     loaded.memory.set(Some(memory));
-    result.map_err(|error| failure(&loaded.plan, error))
+    result
+}
+
+/// Write the first chunk of a document, whose key is zero. If it is not the last
+/// one, it comes with the state of the writer.
+#[php_function]
+pub fn symfony_rust_json_stream_start(
+    plan: i64,
+    data: &Zval,
+    transformers: &Zval,
+    options: &Zval,
+) -> PhpResult<Option<Zval>> {
+    let Some((_, text, state)) = chunk(plan, Some(data), transformers, options, Zval::null())?
+    else {
+        return Ok(None);
+    };
+    if state.is_null() {
+        return Ok(Some(text));
+    }
+    let mut pair = ZendHashTable::new();
+    pair.push(text)?;
+    pair.push(state)?;
+    let mut result = Zval::new();
+    result.set_hashtable(pair);
+    Ok(Some(result))
+}
+
+/// Write the next chunk. The state is null after the last one.
+#[php_function]
+pub fn symfony_rust_json_stream_chunk(
+    plan: i64,
+    _data: &Zval,
+    transformers: &Zval,
+    options: &Zval,
+    mut state: PhpRef<'_>,
+    mut key: PhpRef<'_>,
+) -> PhpResult<Option<Zval>> {
+    let previous = std::mem::replace(state.dereference_mut(), Zval::null());
+    let Some((index, text, next)) = chunk(plan, None, transformers, options, previous)? else {
+        return Ok(None);
+    };
+    key.dereference_mut().set_long(index);
+    *state.dereference_mut() = next;
+    Ok(Some(text))
+}
+
+/// The start of the message of the encoding errors.
+#[php_function]
+pub fn symfony_rust_json_stream_error(plan: i64) -> PhpResult<String> {
+    find(plan).map(|loaded| loaded.plan.error.clone())
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_json_stream_plan))
+        .function(wrap_function!(symfony_rust_json_stream_start))
         .function(wrap_function!(symfony_rust_json_stream_chunk))
+        .function(wrap_function!(symfony_rust_json_stream_error))
 }

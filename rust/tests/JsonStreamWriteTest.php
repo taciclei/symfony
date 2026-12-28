@@ -79,6 +79,43 @@ final class JsonStreamWriteTest extends TestCase
         yield 'arrays' => [$product, static fn () => new WriteProduct(1, attributes: [1 => ['a' => [], 'b' => [1, null, true, 2.5]], 'é' => ['x', 'y']])];
         yield 'arrays with objects' => [Type::list($product), static fn () => [new WriteProduct(1, attributes: ['a' => new WriteSerializable('a'), 'b' => 1]), new WriteProduct(2, attributes: [[new WriteSerializable('b')]])]];
         yield 'arrays with an error' => [$product, static fn () => new WriteProduct(1, attributes: ['a' => new WriteSerializable('a'), "\xff" => 1, 'b' => new WriteSerializable('b')]), [], NotEncodableValueException::class];
+        $nested = static function (int $depth, mixed $value = []) {
+            for (; $depth > 0; --$depth) {
+                $value = [$value];
+            }
+
+            return $value;
+        };
+        $rows = array_fill(0, 400, ['id' => 12345678901, 'name' => 'Product "é"', 'short' => 'a', 'price' => 19.9, 'ratio' => 1 / 3, 'n' => -7]);
+        $linked = [[1]];
+        $linked[] = &$linked;
+        yield 'array at the depth limit' => [$product, static fn () => new WriteProduct(1, attributes: $nested(510))];
+        foreach (['empty array' => [$nested(511)], 'array' => [$nested(512, 1)], 'text' => [$nested(512, "\xff")], 'number' => [$nested(512, \INF)]] as $name => [$value]) {
+            yield $name.' below the depth limit' => [$product, static fn () => new WriteProduct(1, attributes: $value), [], NotEncodableValueException::class];
+        }
+        foreach (['text' => ["\xff"], 'number' => [\INF], 'key' => ["\xff" => 1], 'number, then text' => [\NAN, "\xff"], 'text, then number' => ["\xff" => \INF], 'depth' => $nested(511), 'number, then object' => [\INF, new WriteSerializable('a')], 'recursion' => $linked] as $name => $end) {
+            yield 'large array that ends with a wrong '.$name => [$product, static fn () => new WriteProduct(1, attributes: [...$rows, ...array_values($end), $end]), [], NotEncodableValueException::class];
+        }
+        yield 'arrays by reference' => [$product, static function () use ($rows) {
+            foreach ($rows as &$row) {
+                $row['id'] = 1;
+            }
+
+            return new WriteProduct(1, attributes: $rows);
+        }];
+        yield 'nested objects between chunks' => [$product, static function () {
+            $product = new WriteProduct(0);
+            for ($i = 1; $i < 200; ++$i) {
+                $parent = new WriteProduct($i, str_repeat('x', $i % 50 ? 10 : 9000));
+                $parent->related = $product;
+                $product = $parent;
+            }
+
+            return $product;
+        }];
+        yield 'time zones' => [Type::list(Type::object(\DateTimeZone::class)), static fn () => [new \DateTimeZone('UTC'), new \DateTimeZone('Asia/Tokyo')]];
+        yield 'empty list' => [Type::list($product), static fn () => []];
+        yield 'null' => [Type::nullable($product), static fn () => null];
         yield 'uninitialized property' => [$product, static function () {
             $product = new WriteProduct(1);
             unset($product->name);
