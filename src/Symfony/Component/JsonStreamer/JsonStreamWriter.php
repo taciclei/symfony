@@ -81,7 +81,7 @@ final class JsonStreamWriter implements StreamWriterInterface
     {
         $options += $this->defaultOptions;
         $path = $this->streamWriterGenerator->generate($type, $options);
-        $chunks = ($this->streamWriters[$path] ??= require $path)($data, $this->transformers, $options);
+        $chunks = ($this->streamWriters[$path] ??= self::load($path))($data, $this->transformers, $options);
 
         return new
         /**
@@ -158,5 +158,26 @@ final class JsonStreamWriter implements StreamWriterInterface
         );
 
         return new self($transformersContainer, $propertyMetadataLoader, $streamWritersDir);
+    }
+
+    private static function load(string $path): callable
+    {
+        if (!\function_exists('symfony_rust_json_stream_plan')
+            || !\function_exists('symfony_rust_json_stream_chunk')
+            || null === $plan = symfony_rust_json_stream_plan($path)
+        ) {
+            return require $path;
+        }
+
+        return static function (mixed $data, ContainerInterface $transformers, array $options) use ($plan): \Traversable {
+            $state = $key = null;
+            while (null !== $chunk = symfony_rust_json_stream_chunk($plan, $data, $transformers, $options, $state, $key)) {
+                yield $key => $chunk;
+
+                if (null === $state) {
+                    return;
+                }
+            }
+        };
     }
 }

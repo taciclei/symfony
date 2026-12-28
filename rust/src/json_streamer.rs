@@ -10,6 +10,11 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::{CStr, c_char, c_int};
 
+mod encode;
+mod plan;
+mod writer;
+pub(crate) use writer::reset;
+
 unsafe extern "C" {
     fn zend_ini_long(name: *const c_char, length: usize, original: c_int) -> i64;
 }
@@ -417,7 +422,7 @@ pub fn symfony_rust_json_duplicate_keys(contents: &Zval, data: &Zval) -> Option<
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module
+    writer::register(module)
         .function(wrap_function!(symfony_rust_json_boundaries))
         .function(wrap_function!(symfony_rust_json_split))
         .function(wrap_function!(symfony_rust_json_split_dict))

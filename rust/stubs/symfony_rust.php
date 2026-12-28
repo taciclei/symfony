@@ -3604,3 +3604,11 @@ function symfony_rust_object_mapper_construct(#[SensitiveParameter] object $sour
 function symfony_rust_uid_convert(string $uid, int $length): ?string
 {
 }
+
+function symfony_rust_json_stream_plan(string $path): ?int
+{
+}
+
+function symfony_rust_json_stream_chunk(int $plan, #[SensitiveParameter] mixed $data, object $transformers, array $options, mixed &$state, mixed &$key): ?string
+{
+}

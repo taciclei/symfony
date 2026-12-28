@@ -35,6 +35,7 @@ extern "C" fn symfony_route_generator_reset() {
     STARTED.set(false);
     crate::validator::reset();
     crate::serializer::reset();
+    crate::json_streamer::reset();
 }
 
 unsafe extern "C" {
