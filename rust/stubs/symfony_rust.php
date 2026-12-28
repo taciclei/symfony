@@ -3337,6 +3337,17 @@ function symfony_rust_tagged_reset(mixed $service, mixed $methods, mixed $shutdo
 {
 }
 
+/**
+ * Name the only method to call on a service, or list the calls: a name, or
+ * the tuple of a method that receives the shutdown flag. False means that
+ * there is nothing to call, and null that PHP must read the list of methods.
+ *
+ * @return non-empty-string|non-empty-list<non-empty-string|array{string, bool, 'flag'}>|false|null
+ */
+function symfony_rust_reset_call(mixed $service, mixed $methods, mixed $shutdown): array|string|false|null
+{
+}
+
 function symfony_rust_container_reset(mixed $service, mixed $shutdown, mixed $resetter): ?int
 {
 }

@@ -14,6 +14,7 @@ namespace Symfony\Component\DependencyInjection;
 use ProxyManager\Proxy\LazyLoadingInterface;
 use Symfony\Component\VarExporter\LazyObjectInterface;
 
+use function symfony_rust_reset_call as resetCall;
 use function symfony_rust_tagged_reset as resetCalls;
 
 /**
@@ -44,15 +45,34 @@ class ServicesResetter implements ServicesResetterInterface
 
     /**
      * @param bool $shutdown Whether the services are being shut down
+     *
+     * @psalm-suppress UndefinedFunction
      */
     public function reset(bool $shutdown = false): void
     {
         $throwable = null;
         $native = \defined('SYMFONY_RUST_ABI_1');
+        $single = $native && \function_exists('symfony_rust_reset_call');
 
         try {
             foreach ($this->resettableServices as $id => $service) {
-                $this->resetInstance($service, (array) $this->resetMethods[$id], $throwable, $shutdown, $native);
+                if (!$single || null === $calls = resetCall($service, $this->resetMethods[$id] ?? null, $shutdown)) {
+                    $this->resetInstance($service, (array) $this->resetMethods[$id], $throwable, $shutdown, $native);
+
+                    continue;
+                }
+
+                // Most services have a single method to call, or none.
+                if (\is_string($calls)) {
+                    try {
+                        $service->$calls();
+                    } catch (\Throwable $e) {
+                        $throwable ??= $e;
+                        unset($e);
+                    }
+                } elseif ($calls) {
+                    $this->callMethods($service, $calls, $throwable);
+                }
             }
 
             if (null !== $this->resetMap) {
@@ -84,17 +104,7 @@ class ServicesResetter implements ServicesResetterInterface
         // tuples for methods that accept the shutdown argument.
         $calls = $native ? resetCalls($service, $methods, $shutdown) : null;
         if (\is_array($calls)) {
-            foreach ($calls as $call) {
-                try {
-                    if (\is_string($call)) {
-                        $service->$call();
-                    } else {
-                        $service->{$call[0]}(true);
-                    }
-                } catch (\Throwable $e) {
-                    $throwable ??= $e;
-                }
-            }
+            $this->callMethods($service, $calls, $throwable);
 
             return;
         }
@@ -140,6 +150,24 @@ class ServicesResetter implements ServicesResetterInterface
                 }
             } catch (\Throwable $e) {
                 // failing to reset one service should not prevent resetting the remaining ones
+                $throwable ??= $e;
+            }
+        }
+    }
+
+    /**
+     * @param list<string|array{string, bool, 'flag'}> $calls
+     */
+    private function callMethods(object $service, array $calls, ?\Throwable &$throwable): void
+    {
+        foreach ($calls as $call) {
+            try {
+                if (\is_string($call)) {
+                    $service->$call();
+                } else {
+                    $service->{$call[0]}(true);
+                }
+            } catch (\Throwable $e) {
                 $throwable ??= $e;
             }
         }
