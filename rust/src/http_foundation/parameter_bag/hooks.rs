@@ -2,7 +2,6 @@
 //! not an array, without a second PHP frame.
 
 use std::cell::Cell;
-use std::ffi::c_void;
 use std::mem::{ManuallyDrop, MaybeUninit, offset_of};
 use std::ptr;
 
@@ -30,7 +29,7 @@ unsafe extern "C" {
         result: *mut Zval,
         count: u32,
         arguments: *mut Zval,
-        named: *mut c_void,
+        names: *mut ZendHashTable,
     );
     fn zend_throw_exception_internal(exception: *mut ZendObject);
 }
