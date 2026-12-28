@@ -187,6 +187,19 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
     plain.then_some(result)
 }
 
+// The key of the plan of a class. The parent is the class whose map gave it.
+fn plan_key(class: &str, parent: Option<&str>, groups: &str) -> String {
+    match parent {
+        Some(parent) => ["m", parent, class, groups].join("\0"),
+        None => ["d", class, groups].join("\0"),
+    }
+}
+
+fn stored(normalizer: &Zval, key: &str) -> Option<Zval> {
+    let [_, _, plans] = own(normalizer)?;
+    find_bytes(plans.array()?, key.as_bytes()).map(copy)
+}
+
 impl Denormalizer {
     // Follow the order in which denormalize() completes its context.
     fn prepare(&mut self) -> PhpResult {
@@ -257,30 +270,30 @@ impl Denormalizer {
         lookup_string(plans, key).map(copy)
     }
 
-    // The key and the rows of a class, or its discriminator map as a list.
-    // Without an array, PHP must build the objects. The parent is the class
-    // whose map gave this one.
-    fn class_plan(&mut self, class: &str, parent: Option<&str>) -> PhpResult<(Zval, Zval)> {
-        let groups = &self.base.options.groups;
-        let key = text(&match parent {
-            Some(parent) => format!("m\0{parent}\0{class}\0{groups}"),
-            None => format!("d\0{class}\0{groups}"),
-        })?;
+    // The rows of a class, or its discriminator map as a list. Without an
+    // array, PHP must build the objects.
+    fn class_plan(
+        &mut self,
+        class: &str,
+        parent: Option<&str>,
+        key: &Zval,
+        plan: Option<Zval>,
+    ) -> PhpResult<Zval> {
         // PHP-FPM builds the plans again for each request, and a plan costs
         // more than one object. PHP handles the first object of each class.
-        let seen = match self.cached(&key) {
+        let seen = match plan {
             Some(plan) if plan.is_long() => plan.long().unwrap_or_default(),
-            Some(plan) => return Ok((key, plan)),
+            Some(plan) => return Ok(plan),
             None if parent.is_some() => FIRST,
             None => 0,
         };
         if seen < FIRST {
-            self.base.store(&key, (seen + 1).into_zval(false)?)?;
-            return Ok((key, Zval::null()));
+            self.base.store(key, (seen + 1).into_zval(false)?)?;
+            return Ok(Zval::null());
         }
         let plan = self.new_plan(class, parent)?;
-        self.base.store(&key, copy(&plan))?;
-        Ok((key, plan))
+        self.base.store(key, copy(&plan))?;
+        Ok(plan)
     }
 
     fn new_plan(&mut self, class: &str, parent: Option<&str>) -> PhpResult<Zval> {
@@ -295,11 +308,15 @@ impl Denormalizer {
         }
         let mut plan = Zval::null();
         if self.supported(class, entry, parent)?
+            && let Some(paths) = self.paths(class, parent)?
             && let Some(parameters) = self.parameters(class, entry)?
         {
-            // The input cannot use the empty key.
+            // The input cannot use the empty key, nor an integer.
             plan = Zval::new_array();
             insert(&mut plan, &text("")?, parameters)?;
+            if !empty(Some(&paths)) {
+                crate::listener_array(&mut plan)?.push(paths)?;
+            }
         }
         Ok(plan)
     }
@@ -398,13 +415,77 @@ impl Denormalizer {
                 }
             }
         }
+        Ok(true)
+    }
+
+    // The keys in the input and the paths of the attributes with a
+    // #[SerializedPath], one after the other. None leaves the class to PHP.
+    fn paths(&mut self, class: &str, parent: Option<&str>) -> PhpResult<Option<Zval>> {
         self.prepare()?;
+        let class_name = text(class)?;
+        let normalizer = &self.base.normalizer;
         let nested = scoped(
-            &self.base.normalizer,
+            normalizer,
             "getNestedAttributes",
-            vec![&name, &self.context],
+            vec![&class_name, &self.context],
         )?;
-        Ok(empty(Some(&nested)))
+        let mut result = Zval::new_array();
+        let Some(nested) = nested.array().filter(|nested| !nested.is_empty()) else {
+            return Ok(Some(result));
+        };
+        // A path can change the type that the class reads from its own map.
+        if parent == Some(class) {
+            return Ok(None);
+        }
+        let groups = scoped(normalizer, "getGroups", vec![&self.context])?;
+        let factory = self.base.field("classMetadataFactory").map(copy);
+        let metadata = call(
+            &factory.unwrap_or_default(),
+            c"getmetadatafor",
+            [copy(&class_name)],
+        )?;
+        let metadata = call(&metadata, c"getattributesmetadata", [])?;
+        for (attribute, _) in nested {
+            let Some(metadata) = metadata.array().and_then(|known| known.get(attribute)) else {
+                return Ok(None);
+            };
+            // PHP rejects an attribute with a name and a path.
+            if !is(metadata, &[METADATA])
+                || !empty(declared_field(metadata, METADATA, "serializedNames"))
+                    && !call(metadata, c"getserializedname", [copy(&groups)])?.is_null()
+            {
+                return Ok(None);
+            }
+        }
+        let converter = self.base.field("nameConverter").map(copy);
+        let converter = converter.filter(|it| !it.is_null());
+        for (attribute, path) in nested {
+            let attribute = crate::subscriber::event_name(attribute)?;
+            let mut key = copy(&attribute);
+            if let Some(converter) = &converter {
+                let name = |method, value: &Zval| {
+                    let (format, context) = (copy(&self.base.format), copy(&self.context));
+                    let arguments = [copy(value), copy(&class_name), format, context];
+                    convert(converter, method, arguments)
+                };
+                let Some(found) = name(c"normalize", &attribute) else {
+                    return Ok(None);
+                };
+                key = found;
+                if name(c"denormalize", &key).and_then(|name| name.string()) != attribute.string() {
+                    return Ok(None);
+                }
+            }
+            let known = result.array().into_iter().flat_map(ZendHashTable::values);
+            let known = known.step_by(2).any(|known| known.str() == key.str());
+            let Some(path) = path_keys(path).filter(|_| key.is_string() && !known) else {
+                return Ok(None);
+            };
+            let result = crate::listener_array(&mut result)?;
+            result.push(key)?;
+            result.push(path)?;
+        }
+        Ok(Some(result))
     }
 
     // The property with the type of a class in a discriminator map, or null.
@@ -532,16 +613,16 @@ impl Denormalizer {
             let key = if converter.is_null() {
                 copy(&attribute)
             } else {
-                call(
-                    &converter,
-                    c"normalize",
-                    [
-                        copy(&attribute),
-                        copy(&name),
-                        copy(&self.base.format),
-                        copy(&context),
-                    ],
-                )?
+                let arguments = [
+                    copy(&attribute),
+                    copy(&name),
+                    copy(&self.base.format),
+                    copy(&context),
+                ];
+                match convert(&converter, c"normalize", arguments) {
+                    Some(key) => key,
+                    None => return Ok(None),
+                }
             };
             if !matches!(
                 crate::registry::key(&key)?,
@@ -646,15 +727,16 @@ impl Denormalizer {
         let mut attribute = copy(key);
         if !converter.is_null() {
             let convert = |method, value: &Zval| {
-                call(
-                    &converter,
-                    method,
-                    [copy(value), copy(&name), copy(&format), copy(&context)],
-                )
+                let arguments = [copy(value), copy(&name), copy(&format), copy(&context)];
+                convert(&converter, method, arguments)
             };
-            attribute = convert(c"denormalize", key)?;
+            let Some(converted) = convert(c"denormalize", key) else {
+                return Ok(None);
+            };
+            attribute = converted;
             if attribute.str() == key.str()
-                && convert(c"normalize", &attribute)?.str() != attribute.str()
+                && convert(c"normalize", &attribute).and_then(|name| name.string())
+                    != attribute.string()
             {
                 return Ok(None);
             }
@@ -973,7 +1055,18 @@ impl Denormalizer {
     }
 
     fn apply(&mut self, data: &Zval, class: &str) -> PhpResult<Option<Zval>> {
-        self.apply_to(data, class, None)
+        self.find_and_apply(data, class, None)
+    }
+
+    fn find_and_apply(
+        &mut self,
+        data: &Zval,
+        class: &str,
+        parent: Option<&str>,
+    ) -> PhpResult<Option<Zval>> {
+        let key = plan_key(class, parent, &self.base.options.groups);
+        let plan = stored(&self.base.normalizer, &key);
+        self.apply_to(data, class, parent, &key, plan)
     }
 
     fn apply_to(
@@ -981,17 +1074,20 @@ impl Denormalizer {
         data: &Zval,
         class: &str,
         parent: Option<&str>,
+        key: &str,
+        plan: Option<Zval>,
     ) -> PhpResult<Option<Zval>> {
         let Some(entries) = data.array().filter(|_| self.depth < DEPTH) else {
             return Ok(None);
         };
-        let (plan, known) = self.class_plan(class, parent)?;
+        let key = text(key)?;
+        let known = self.class_plan(class, parent, &key, plan)?;
         let Some(rows) = known.array() else {
             return Ok(None);
         };
         if let Some(map) = packed(rows) {
             return match mapped(map, entries) {
-                Some(mapped) => self.apply_to(data, &mapped, Some(class)),
+                Some(mapped) => self.find_and_apply(data, &mapped, Some(class)),
                 None => Ok(None),
             };
         }
@@ -999,8 +1095,31 @@ impl Denormalizer {
             return Ok(None);
         };
         let parameters = rows.get("").map(copy).unwrap_or_default();
+        let paths = rows.get_index(0).map(copy).unwrap_or_default();
         drop(known);
         let parameters = parameters.array().and_then(packed).unwrap_or_default();
+        let gathered = match paths.array().and_then(packed) {
+            Some(paths) => {
+                let Some((mut first, rest)) = gather(data, paths)? else {
+                    return Ok(None);
+                };
+                // PHP reports a missing argument.
+                let missing = |row: &Zval| {
+                    let row = row.array().and_then(packed).unwrap_or_default();
+                    row.len() == 10
+                        && row[8].bool() == Some(false)
+                        && [&first, &rest]
+                            .iter()
+                            .all(|values| find_key(values, &row[6]).is_none())
+                };
+                if !self.collect && parameters.iter().any(missing) || !append(&mut first, &rest)? {
+                    return Ok(None);
+                }
+                first
+            }
+            None => Zval::null(),
+        };
+        let entries = gathered.array().unwrap_or(entries);
         let name = text(class)?;
         let mut arguments = Vec::with_capacity(parameters.len());
         // The arguments by name, once one of them is missing.
@@ -1043,7 +1162,7 @@ impl Denormalizer {
             let raw = value.map(copy).unwrap_or_default();
             arguments.push((copy(&row[1]), step, copy(&row[5]), raw));
         }
-        let Some(writes) = self.writes(&plan, entry, entries, parameters)? else {
+        let Some(writes) = self.writes(&key, entry, entries, parameters)? else {
             return Ok(None);
         };
         let errors = self.errors();
@@ -1075,7 +1194,7 @@ impl Denormalizer {
         }
         // PHP also writes the arguments of a refused constructor as properties.
         let object = blank(entry)?;
-        match self.writes(&plan, entry, entries, &[])? {
+        match self.writes(&key, entry, entries, &[])? {
             Some(writes) => self.write(&object, writes)?,
             None => return self.populate(data, class, object).map(Some),
         }
@@ -1330,6 +1449,96 @@ impl Denormalizer {
             [value, text(class)?, copy(&self.base.format), context],
         )
     }
+}
+
+// The values at these paths, under the keys of their attributes, and the other
+// values. None leaves an unusual value on a path to PHP.
+fn gather(data: &Zval, paths: &[Zval]) -> PhpResult<Option<(Zval, Zval)>> {
+    let mut rest = copy(data);
+    let mut first = Zval::null();
+    for [key, path] in paths.as_chunks::<2>().0 {
+        let path = path.array().and_then(packed).unwrap_or_default();
+        let value = match reach(&rest, path) {
+            Some(Some(value)) => copy(value),
+            Some(None) => continue,
+            None => return Ok(None),
+        };
+        if first.is_null() {
+            first = array_of(rest.array().map_or(0, ZendHashTable::len));
+        }
+        insert(&mut first, key, value)?;
+        prune(&mut rest, path)?;
+    }
+    if first.is_null() {
+        first = array_of(rest.array().map_or(0, ZendHashTable::len));
+    }
+    Ok(Some((first, rest)))
+}
+
+// Whether something else than an array is on the first path of a class. This
+// is only a shortcut for gather().
+fn blocked(plan: &Zval, data: &Zval) -> bool {
+    plan.array()
+        .and_then(|rows| rows.get_index(0)?.array()?.get_index(1)?.array())
+        .and_then(packed)
+        .is_some_and(|path| reach(data, path).is_none())
+}
+
+// Add the entries whose key is still free. PHP handles the integer keys.
+fn append(first: &mut Zval, rest: &Zval) -> PhpResult<bool> {
+    let table = crate::listener_array(first)?;
+    Ok(rest.array().is_none_or(|rest| {
+        visit(rest, |entry| {
+            let Some(key) = entry.key else {
+                return false;
+            };
+            let mut value = copy(entry.value);
+            // SAFETY: The array is not shared. A free key takes over the value.
+            let added =
+                unsafe { zend_hash_add(table, std::ptr::from_ref(key).cast_mut(), &raw mut value) };
+            if !added.is_null() {
+                std::mem::forget(value);
+            }
+            true
+        })
+    }))
+}
+
+fn find_key<'a>(values: &'a Zval, key: &Zval) -> Option<&'a Zval> {
+    lookup_string(values.array()?, key)
+}
+
+// The value at a path, if it exists. None means that something else than an
+// array is in the way.
+fn reach<'a>(data: &'a Zval, path: &[Zval]) -> Option<Option<&'a Zval>> {
+    let mut current = data;
+    for key in path {
+        // PHP would write into a reference.
+        let array = current.array().filter(|_| !current.is_reference())?;
+        // SAFETY: The table owns the slot, and no PHP code runs.
+        match unsafe { symfony_zend_bag_find(array, key).as_ref() } {
+            Some(slot) => current = slot,
+            None => return Some(None),
+        }
+    }
+    Some(Some(current))
+}
+
+// Remove a value and the arrays that it leaves empty. Return whether the
+// target is empty.
+fn prune(target: &mut Zval, path: &[Zval]) -> PhpResult<bool> {
+    let [key, rest @ ..] = path else {
+        return Ok(true);
+    };
+    let table = crate::listener_array(target)?;
+    if !rest.is_empty()
+        && let Some(child) = table.get_mut(crate::registry::key(key)?)
+        && !prune(child, rest)?
+    {
+        return Ok(false);
+    }
+    drop(table.remove(crate::registry::key(key)?));
+    Ok(table.is_empty())
 }
 
 // How many steps a value needs. The nested values wait until they are read.
@@ -1650,6 +1859,18 @@ pub fn symfony_rust_denormalize_object(
     if xml && !convert {
         return Ok(None);
     }
+    if !is(normalizer, &[OBJECT]) {
+        return Ok(None);
+    }
+    let key = plan_key(class, None, &choices.groups);
+    let plan = stored(normalizer, &key);
+    // PHP builds the objects of this class, or reports the value in the way.
+    if plan
+        .as_ref()
+        .is_some_and(|plan| plan.is_null() || blocked(plan, data))
+    {
+        return Ok(None);
+    }
     let options = Options {
         groups: choices.groups,
         skip_null: None,
@@ -1671,7 +1892,7 @@ pub fn symfony_rust_denormalize_object(
         depth: 0,
         allowed: Default::default(),
     }
-    .apply(data, class)
+    .apply_to(data, class, None, &key, plan)
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
