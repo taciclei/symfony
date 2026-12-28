@@ -13,8 +13,12 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\PropertyAccess\Exception\UnexpectedTypeException;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\Serializer\Attribute\Groups;
+use Symfony\Component\Serializer\Attribute\SerializedName;
 use Symfony\Component\Serializer\Attribute\SerializedPath;
+use Symfony\Component\Serializer\Exception\ExtraAttributesException;
 use Symfony\Component\Serializer\Exception\LogicException;
+use Symfony\Component\Serializer\Exception\MissingConstructorArgumentsException;
+use Symfony\Component\Serializer\Exception\PartialDenormalizationException;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
@@ -105,6 +109,116 @@ final class SerializedPathTest extends TestCase
             self::assertSame(['long' => 1], $this->serializer->normalize(new PathGroups(), null, ['groups' => ['long']]));
         }
     }
+
+    public function testValuesAreReadAtTheirPaths()
+    {
+        $data = ['title' => 'New', 'meta' => ['by' => ['name' => null], 'views' => 5, 'other' => 1], 'tags' => ['a', 'c'], 'top' => 9];
+        for ($i = 0; $i < 3; ++$i) {
+            $article = $this->serializer->denormalize($data, PathArticle::class);
+            self::assertSame(['views' => 5, 'title' => 'New', 'author' => null, 'tag' => 'c', 'first' => 9], (array) $article);
+        }
+    }
+
+    public function testMissingValuesKeepTheirDefaults()
+    {
+        foreach ([[], ['meta' => []], ['meta' => ['by' => ['age' => 3]], 'tags' => ['a']]] as $data) {
+            for ($i = 0; $i < 3; ++$i) {
+                self::assertEquals(new PathArticle(), $this->serializer->denormalize($data, PathArticle::class));
+            }
+        }
+    }
+
+    public function testAPathReplacesAKeyWithTheSameName()
+    {
+        for ($i = 0; $i < 3; ++$i) {
+            self::assertSame(5, $this->serializer->denormalize(['views' => 4, 'meta' => ['views' => 5]], PathArticle::class)->views);
+            self::assertSame(4, $this->serializer->denormalize(['views' => 4], PathArticle::class)->views);
+        }
+    }
+
+    public function testAPathThroughAScalarIsRejected()
+    {
+        for ($i = 0; $i < 3; ++$i) {
+            try {
+                $this->serializer->denormalize(['meta' => 5], PathArticle::class);
+                self::fail('The path goes through an integer.');
+            } catch (UnexpectedTypeException $e) {
+                self::assertStringContainsString('"integer" while trying to traverse path "[meta][views]" at property "views"', $e->getMessage());
+            }
+        }
+    }
+
+    public function testAReferenceOnAPathGoesToPhp()
+    {
+        for ($i = 0; $i < 3; ++$i) {
+            $by = ['name' => 'Bob', 'age' => 3];
+            $meta = ['views' => 5, 'by' => &$by];
+            $this->serializer->denormalize(['meta' => $meta], PathArticle::class);
+            // PHP removes the value that it reads through the reference.
+            self::assertSame(['age' => 3], $by);
+        }
+    }
+
+    public function testTheOtherKeysOfAPathAreExtra()
+    {
+        $context = ['allow_extra_attributes' => false];
+        for ($i = 0; $i < 3; ++$i) {
+            self::assertSame(5, $this->serializer->denormalize(['meta' => ['views' => 5]], PathArticle::class, null, $context)->views);
+            try {
+                $this->serializer->denormalize(['meta' => ['views' => 5, 'other' => 1]], PathArticle::class, null, $context);
+                self::fail('A key is unknown.');
+            } catch (ExtraAttributesException $e) {
+                self::assertSame(['meta'], $e->getExtraAttributes());
+            }
+        }
+    }
+
+    public function testConstructorArgumentsAndTheirErrors()
+    {
+        $context = ['collect_denormalization_errors' => true];
+        for ($i = 0; $i < 3; ++$i) {
+            $point = $this->serializer->denormalize(['at' => ['x' => 1, 'y' => 2]], PathPoint::class);
+            self::assertSame([1, 2], [$point->x, $point->y]);
+            try {
+                $this->serializer->denormalize(['at' => ['y' => 2]], PathPoint::class);
+                self::fail('An argument is missing.');
+            } catch (MissingConstructorArgumentsException $e) {
+                self::assertSame(['x'], $e->getMissingConstructorArguments());
+            }
+            try {
+                $this->serializer->denormalize([['at' => ['x' => 1, 'y' => 'b']], ['at' => ['y' => 2]]], PathPoint::class.'[]', null, $context);
+                self::fail('Two arguments are invalid.');
+            } catch (PartialDenormalizationException $e) {
+                self::assertSame(['[0].y', '[1].x'], array_map(static fn ($error) => $error->getPath(), $e->getNotNormalizableValueErrors()));
+            }
+        }
+    }
+
+    public function testANameAndAPathOnOnePropertyAreRejected()
+    {
+        for ($i = 0; $i < 3; ++$i) {
+            self::assertSame(['p' => ['q' => 1]], $this->serializer->normalize(new PathAndName()));
+            self::assertSame(1, $this->serializer->denormalize([], PathAndName::class)->value);
+            try {
+                $this->serializer->denormalize(['p' => ['q' => 2]], PathAndName::class);
+                self::fail('The attributes are incompatible.');
+            } catch (LogicException $e) {
+                self::assertSame('Found SerializedName and SerializedPath attributes on property "value" of class "PathAndName".', $e->getMessage());
+            }
+        }
+    }
+
+    public function testTwoPropertiesWithOnePathAreRejected()
+    {
+        for ($i = 0; $i < 3; ++$i) {
+            try {
+                $this->serializer->denormalize([], PathTwice::class);
+                self::fail('The path is ambiguous.');
+            } catch (LogicException $e) {
+                self::assertSame('Duplicate serialized path: "p,q" used for properties "first" and "second".', $e->getMessage());
+            }
+        }
+    }
 }
 
 class PathArticle
@@ -137,4 +251,30 @@ class PathGroups
     #[SerializedPath('[short][n]', groups: ['short'])]
     #[SerializedPath('[long]', groups: ['long'])]
     public int $number = 1;
+}
+
+class PathPoint
+{
+    public function __construct(
+        #[SerializedPath('[at][x]')]
+        public readonly int $x,
+        #[SerializedPath('[at][y]')]
+        public readonly int $y,
+    ) {
+    }
+}
+
+class PathAndName
+{
+    #[SerializedName('named')]
+    #[SerializedPath('[p][q]')]
+    public int $value = 1;
+}
+
+class PathTwice
+{
+    #[SerializedPath('[p][q]')]
+    public int $first = 1;
+    #[SerializedPath('[p][q]')]
+    public int $second = 1;
 }

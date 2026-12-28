@@ -106,9 +106,39 @@ PHP still handles a map inside another one when denormalizing, classes with two 
 
 PHP reads the first object of each map in a new normalizer. With a new normalizer for each call, 20 payments of one type take 111 µs instead of 629. Two or three small objects of different types take the same time as in PHP, but up to 8% more instructions. A new normalizer that writes a single object with one property still costs 7 to 12% more instructions than PHP, and nothing more from two properties or from the second object.
 
+## Nested paths
+
+One attribute such as `#[SerializedPath('[meta][views]')]` used to leave the whole object to PHP. Rust now writes the value at its path, and reads it from there. It accepts paths that share keys, numeric keys, groups, converted names, constructor parameters and values that are missing or invalid.
+
+"Large" is an object of 10 properties, among them a date, an enumeration, an author, two tags and one path. "Small" has an integer property and a path (lowest of 15 rounds, OPcache on the command line, µs):
+
+| Case | PHP | Before | Extension |
+| --- | ---: | ---: | ---: |
+| Normalize one large object | 31.4 | 20.2 | 1.9 |
+| Normalize 20 large objects | 614.6 | 405.3 | 30.7 |
+| Normalize 100 small objects | 657.3 | 690.5 | 24.0 |
+| Normalize one object with 5 paths | 21.2 | 21.6 | 0.8 |
+| Denormalize one large object | 108.4 | 67.1 | 8.6 |
+| Denormalize 20 large objects | 2,177.5 | 1,372.3 | 179.6 |
+| Denormalize 100 small objects | 1,406.0 | 1,394.0 | 131.7 |
+| Denormalize one object with 5 paths | 36.7 | 34.5 | 2.0 |
+| Denormalize a small object, invalid value at the path | 10.0 | 10.2 | 4.3 |
+
+When a value is already at the path, or an object or a scalar is in the way, PHP writes this attribute or reports the error. The other attributes stay in Rust.
+
+PHP still handles:
+
+- paths with a property (`meta.views`) or an optional key (`[meta?]`);
+- when denormalizing, a class with its own discriminator map, and a property with both a name and a path;
+- when denormalizing, data with a scalar, null, an object or a reference in the middle of a path.
+
+An input with a scalar in the middle of a path is always an error. It takes 3.2 µs instead of 2.8 in PHP, as before. The first two objects of a class, read by a new normalizer, take 37.3 µs instead of 35.8 (38.9 before).
+
+A random comparison of 200,000 sequences of calls with overlapping paths, groups, names, maps, objects and invalid data found the same results, errors and order of the calls, with one exception that is older than this change. When a property has both a name and a path, the exception of the name converter can come before the getters or the constructor run. The [tests](tests/SerializedPathTest.php) run on both backends.
+
 ## Limits
 
-Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, date and JSON options. It also accepts the [date options of an attribute](#default-context-context-uids-and-unions). PHP keeps callbacks, the maximum depth, nested paths, the other options of `#[Context]`, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
+Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, date and JSON options. It also accepts the [date options of an attribute](#default-context-context-uids-and-unions). PHP keeps callbacks, the maximum depth, [some nested paths](#nested-paths), the other options of `#[Context]`, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
 
 A plan stays valid for the life of the normalizer. Changing the metadata of a class after its first normalization has no effect on the plan.
 

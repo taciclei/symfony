@@ -250,22 +250,28 @@ fn merge(context: &mut Zval, options: &Zval) -> PhpResult {
 }
 
 // The keys of a #[SerializedPath], or None if a part of it is not a key.
-fn path_keys(path: &Zval) -> PhpResult<Option<Zval>> {
-    if !is(path, &[PROPERTY_PATH]) {
-        return Ok(None);
+fn path_keys(path: &Zval) -> Option<Zval> {
+    let field = |name| {
+        is(path, &[PROPERTY_PATH])
+            .then(|| declared_field(path, PROPERTY_PATH, name)?.array())
+            .flatten()
+    };
+    let all = |flags: &ZendHashTable, expected| {
+        visit(flags, |flag| {
+            flag.value.dereference().bool() == Some(expected)
+        })
+    };
+    if !all(field("isIndex")?, true) || !all(field("isNullSafe")?, false) {
+        return None;
     }
-    let elements = call(path, c"getelements", [])?;
     let mut keys = Zval::new_array();
-    for (position, element) in elements.array().into_iter().flatten().enumerate() {
-        let position = position as i64;
-        if call(path, c"isindex", [position.into_zval(false)?])?.bool() != Some(true)
-            || call(path, c"isnullsafe", [position.into_zval(false)?])?.bool() != Some(false)
-        {
-            return Ok(None);
-        }
-        crate::listener_array(&mut keys)?.push(copy(element.1))?;
+    for key in field("elements")?.values() {
+        crate::listener_array(&mut keys)
+            .ok()?
+            .push(copy(key))
+            .ok()?;
     }
-    Ok(Some(keys))
+    Some(keys)
 }
 
 // Whether a value can be added at this path without an object, a reference or
@@ -648,7 +654,7 @@ impl Run {
         }
         let mut path = call(metadata, c"getserializedpath", [groups])?;
         if !path.is_null() {
-            let Some(keys) = path_keys(&path)? else {
+            let Some(keys) = path_keys(&path) else {
                 return Ok(None);
             };
             path = keys;
