@@ -1965,7 +1965,7 @@ The [storefront](tools/benchmark-cached-controller.py) compared all cache files,
 
 ## Request context
 
-[RequestContext::fromRequest()](../src/Symfony/Component/Routing/RequestContext.php) reads the host, scheme, security and port with one native call. They use the same code and caches as the separate `Request` accessors. PHP keeps the base URL, path, method and query string.
+[RequestContext::fromRequest()](../src/Symfony/Component/Routing/RequestContext.php) reads the host, scheme, security and port with one native call. They use the same code and caches as the separate `Request` accessors. PHP keeps the base URL, path, method and query string. It writes them without the setters, which only a subclass can override. This part also applies without the extension.
 
 The accessors and setters run as before for subclasses of either class, a missing or non-integer port, and any request that the native reader declines, such as one with an untrusted host.
 

@@ -34,6 +34,9 @@ use Symfony\Component\Routing\Matcher\UrlMatcherInterface;
 use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RequestContextAwareInterface;
 
+use function symfony_rust_context_uri as contextUri;
+use function symfony_rust_route_assign as assignRoute;
+
 /**
  * Initializes the context from the request and sets request attributes based on a matching route.
  *
@@ -189,6 +192,9 @@ class RouterListener implements EventSubscriberInterface
                 }
 
                 $attributes['_route_mapping'] = $mapping;
+            } elseif (\defined('SYMFONY_RUST_ABI_1') && Request::class === $request::class && \function_exists('symfony_rust_route_assign') && assignRoute($request->attributes, $parameters)) {
+                // the attributes and the "_route_params" are set, and there is no default query
+                return;
             }
 
             $request->attributes->add($attributes);
@@ -246,6 +252,13 @@ class RouterListener implements EventSubscriberInterface
      */
     private function getRequestUri(Request $request): string
     {
+        if (\defined('SYMFONY_RUST_ABI_1') && Request::class === $request::class && RequestContext::class === $this->context::class && \function_exists('symfony_rust_context_uri')) {
+            $qs = $this->context->getQueryString();
+            if (null !== $uri = contextUri($this->context, '' === $qs ? '' : Request::normalizeQueryString($qs))) {
+                return $uri;
+            }
+        }
+
         $scheme = $this->context->getScheme();
         $port = 'https' === $scheme ? $this->context->getHttpsPort() : $this->context->getHttpPort();
         $qs = $request::normalizeQueryString($this->context->getQueryString());

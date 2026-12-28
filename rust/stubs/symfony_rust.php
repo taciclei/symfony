@@ -3337,6 +3337,32 @@ function symfony_rust_tagged_reset(mixed $service, mixed $methods, mixed $shutdo
 {
 }
 
+/**
+ * Name the only method to call on a service, or list the calls: a name, or
+ * the tuple of a method that receives the shutdown flag. False means that
+ * there is nothing to call, and null that PHP must read the list of methods.
+ *
+ * @return non-empty-string|non-empty-list<non-empty-string|array{string, bool, 'flag'}>|false|null
+ */
+function symfony_rust_reset_call(mixed $service, mixed $methods, mixed $shutdown): array|string|false|null
+{
+}
+
+/**
+ * Build the URI of an exact RequestContext with a normalized query string.
+ */
+function symfony_rust_context_uri(mixed $context, #[SensitiveParameter] mixed $query): ?string
+{
+}
+
+/**
+ * Add the parameters of a route to the attributes of a request, with those
+ * of the URL in "_route_params". False means that PHP must do it.
+ */
+function symfony_rust_route_assign(#[SensitiveParameter] mixed $attributes, #[SensitiveParameter] mixed $parameters): bool
+{
+}
+
 function symfony_rust_container_reset(mixed $service, mixed $shutdown, mixed $resetter): ?int
 {
 }

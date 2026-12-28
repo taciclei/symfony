@@ -112,6 +112,7 @@ unsafe extern "C" fn reset_resolution(_kind: i32, _number: i32) -> i32 {
     parameter_bag::reset();
     response::reset_json_bindings();
     session::layout::reset();
+    crate::http_kernel::router_listener::reset();
     0
 }
 
@@ -125,6 +126,7 @@ unsafe extern "C" fn finish_request() -> i32 {
     parameter_bag::reset();
     response::reset_json_bindings();
     session::layout::reset();
+    crate::http_kernel::router_listener::reset();
     // SAFETY: PHP invokes this hook before freeing request memory. The
     // reset routine ignores both arguments and calls no userland code.
     unsafe { symfony_zend_reset_read_slots(0, 0) }

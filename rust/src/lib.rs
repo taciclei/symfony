@@ -11,6 +11,7 @@ mod dependency_injection;
 mod dispatch;
 mod dispatcher_slots;
 mod error_handler;
+mod frameless;
 mod generic_event;
 mod http_foundation;
 mod http_kernel;

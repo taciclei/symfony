@@ -32,9 +32,15 @@ unsafe extern "C" fn startup(kind: i32, number: i32) -> i32 {
         if result != 0 {
             return result;
         }
-        let result = crate::dependency_injection::lookup::register();
-        if result != 0 {
-            return result;
+        for register in [
+            crate::dependency_injection::lookup::register,
+            crate::dependency_injection::reset_call::register,
+            crate::http_kernel::router_listener::register,
+        ] {
+            let result = register();
+            if result != 0 {
+                return result;
+            }
         }
     }
     // SAFETY: Forward the unmodified module arguments from Zend's MINIT.

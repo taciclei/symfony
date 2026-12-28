@@ -79,19 +79,30 @@ class RequestContext
      */
     public function fromRequest(Request $request): static
     {
-        $this->setBaseUrl($request->getBaseUrl());
-        $this->setPathInfo($request->getPathInfo());
-        $this->setMethod($request->getMethod());
+        // Subclasses can override the setters.
+        if ($exact = self::class === static::class) {
+            $this->baseUrl = rtrim($request->getBaseUrl(), '/');
+            $this->pathInfo = $request->getPathInfo();
+            $this->method = strtoupper($request->getMethod());
+        } else {
+            $this->setBaseUrl($request->getBaseUrl());
+            $this->setPathInfo($request->getPathInfo());
+            $this->setMethod($request->getMethod());
+        }
 
-        // Lowercase host and scheme, and an integer port. Subclasses can override the setters.
-        if (\defined('SYMFONY_RUST_ABI_1') && self::class === static::class && ($network = readNetwork($request, ['host', 'scheme', 'secure', 'port'])) && \is_int($network[3])) {
+        // Lowercase host and scheme, and an integer port.
+        if ($exact && \defined('SYMFONY_RUST_ABI_1') && ($network = readNetwork($request, ['host', 'scheme', 'secure', 'port'])) && \is_int($network[3])) {
             [$this->host, $this->scheme, $secure, $port] = $network;
             if ($secure) {
                 $this->httpsPort = $port;
             } else {
                 $this->httpPort = $port;
             }
-            $this->setQueryString($request->server->get('QUERY_STRING', ''));
+            if (\is_string($query = $request->server->get('QUERY_STRING', ''))) {
+                $this->queryString = $query;
+            } else {
+                $this->setQueryString($query);
+            }
 
             return $this;
         }

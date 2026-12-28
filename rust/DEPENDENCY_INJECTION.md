@@ -9107,6 +9107,31 @@ All 24 cases had lower median times. A separate CPU comparison rotated the pinne
 
 A separate [cached storefront comparison](tools/benchmark-cached-controller.py) used 21 rounds of 41 sequences with Doctrine, SQLite and Twig. The complete extension reduced the median for 18 requests from 1.664 to 1.518 ms without preload and from 1.636 to 1.455 ms with preload. It finished faster in 14 and 20 of 21 rounds respectively. The application measurement includes all earlier components.
 
+### Calls without a list
+
+Most services have one method to call between two requests, or none. For the services of the iterator, [symfony_rust_reset_call()](src/dependency_injection/reset_call.rs) returns its name as a string, or false. `ServicesResetter` then calls the method from its own loop, without an array and without another PHP frame. A service with several calls still gets a list. The tracked instances of the weak map keep the function above.
+
+This function also decides the optional methods, which used to send the whole list to PHP. A class cannot gain a method, so it looks in the method table of the object. An object with its own handler, such as a closure, keeps `method_exists()`. Custom proxies, references, sparse lists and older metadata return null, and the original code reads them. The function never calls PHP and keeps nothing between two services: each answer is read after the previous call.
+
+A stack trace taken inside a reset method no longer contains the private `resetInstance()` frame. When `zend.exception_ignore_args` is off, the first exception therefore no longer retains the failing service through the arguments of that frame.
+
+The [added tests](tests/ServiceResetCallsTest.php) run on both backends. A local comparison of 120,000 random resetters with the original class found no difference with or without the extension. They mix nested resets, exceptions, changing references, lazy objects, proxies, weak maps and destructors.
+
+The first line below is the resetter of a small FrameworkBundle application between two requests: 16 services and 14 calls. Reading its iterator takes 1.1 µs, and the methods themselves about 1.7 µs. The other lines count the instructions for 16 services of one class. "Before" is the extension without this change.
+
+| Resetter | PHP | Before | Now |
+| --- | ---: | ---: | ---: |
+| Application, in µs | 5.17 | 4.49 | 3.27 |
+| Application, instructions | 67,958 | 58,322 | 44,811 |
+| One method | 49,608 | 40,508 | 26,626 |
+| One optional method | 54,408 | 46,121 | 29,768 |
+| Missing optional method | 49,894 | 41,060 | 21,662 |
+| Two methods | 64,831 | 52,756 | 54,527 |
+| Shutdown method only | 41,528 | 29,287 | 19,142 |
+| Metadata of an older 8.2-dev container | 72,850 | 63,874 | 71,654 |
+
+Two methods cost 3% more than before, and the older metadata 12% more. Both stay below PHP.
+
 ## Generated service locators
 
 [Argument\\ServiceLocator](../src/Symfony/Component/DependencyInjection/Argument/ServiceLocator.php) receives compact arrays from [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php). Its public methods stay in PHP. OPcache can compile the parent's iterator with a user-function call to `get()`. Replacing that override with an internal method returned the keys during iteration in an early prototype. The PHP entry point also retains the caller's scalar type checks and named arguments.
