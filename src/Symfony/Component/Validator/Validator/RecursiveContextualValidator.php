@@ -53,6 +53,7 @@ class RecursiveContextualValidator implements ContextualValidatorInterface
 {
     private string $defaultPropertyPath;
     private array $defaultGroups;
+    private bool $hasKnownProperties = false;
 
     /**
      * Creates a validator for the given context.
@@ -66,10 +67,21 @@ class RecursiveContextualValidator implements ContextualValidatorInterface
         private array $objectInitializers = [],
         private ?ContainerInterface $groupProviderLocator = null,
         private bool $propertyMetadataExistenceCheck = false,
-        private bool $hasKnownProperties = false,
     ) {
         $this->defaultPropertyPath = $context->getPropertyPath();
         $this->defaultGroups = [$context->getGroup() ?: Constraint::DEFAULT_GROUP];
+    }
+
+    /**
+     * Lets Rust validate the properties that it knows.
+     *
+     * @internal
+     */
+    public function withKnownProperties(): static
+    {
+        $this->hasKnownProperties = true;
+
+        return $this;
     }
 
     public function atPath(string $path): static

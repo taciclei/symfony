@@ -3,10 +3,11 @@
 use super::constraints::{self, Known};
 use super::violations::{Failure, Path, Step};
 use super::{
-    CASCADE, CONSTRAINTS, ENCODINGS, Groups, PROXIES, Proof, Refusal, STARTED, USELESS, WAITING,
-    class_metadata, created_validators, find, first_object, has_initializers, leave_encoding,
-    loaded_class, loaded_metadata, property_metadata, property_value, standard_functions,
-    standard_property_reads, symfony_zend_is_lazy, validator_parts,
+    CASCADE, CONSTRAINTS, ENCODINGS, FOR_OBJECT, FOR_PROPERTY, Groups, PROXIES, Proof, Refusal,
+    STARTED, USELESS, WAITING, class_metadata, created_validators, find, first_object,
+    forget_reads, has_initializers, leave_encoding, loaded_class, loaded_metadata,
+    property_metadata, property_value, standard_functions, standard_property_reads,
+    symfony_zend_is_lazy, validator_parts,
 };
 use crate::registry::{copy, pending_exception};
 use crate::values::{Layout, lookup_string, packed, visit};
@@ -197,6 +198,8 @@ struct Run {
     /// The first property that remains.
     stop: usize,
     end: bool,
+    /// Whether Rust can go on from there.
+    again: bool,
     violations: Vec<Zval>,
     marks: Option<Marks>,
     /// The objects to initialize before a second proof.
@@ -265,6 +268,21 @@ fn is_known(known: &mut Vec<Known>, metadata: &[Zval], groups: Groups) -> Option
         .then_some(count)
 }
 
+/// Whether PHP also validates the objects in this property.
+fn has_objects(object: &ZendObject, metadata: &[Zval]) -> bool {
+    let null = Zval::new();
+    metadata.iter().any(|metadata| {
+        property_metadata(metadata).is_some_and(|[name, _, cascading, ..]| {
+            cascading
+                .long()
+                .is_some_and(|cascading| cascading & CASCADE != 0)
+                && property_value(object, name, &null).is_some_and(|value| {
+                    value.is_object() || value.array().is_some_and(|values| !values.is_empty())
+                })
+        })
+    })
+}
+
 /// Whether Rust saves more time than its calls take: it needs two constraints,
 /// or a nested value.
 fn is_useful(
@@ -274,24 +292,13 @@ fn is_useful(
     groups: Groups,
 ) -> bool {
     let mut count = 0;
-    let null = Zval::new();
     !visit(members, |entry| {
         let Some(metadata) = entry.value.dereference().array().and_then(packed) else {
             return true;
         };
         if let Some(constraints) = is_known(known, metadata, groups) {
             count += constraints;
-            if metadata.iter().any(|metadata| {
-                property_metadata(metadata).is_some_and(|[name, _, cascading, ..]| {
-                    cascading
-                        .long()
-                        .is_some_and(|cascading| cascading & CASCADE != 0)
-                        && property_value(object, name, &null).is_some_and(|value| {
-                            value.is_object()
-                                || value.array().is_some_and(|values| !values.is_empty())
-                        })
-                })
-            }) {
+            if has_objects(object, metadata) {
                 count += 2;
             }
         }
@@ -360,7 +367,12 @@ impl Node<'_> {
                     None => Some(0),
                 };
         stop = known_until;
-        if initialize {
+        // PHP initializes the objects after the previous properties.
+        let lists = initialize
+            && initialized.is_none()
+            && start < stop
+            && has_objects(object, properties[start]);
+        if lists || initialized.is_some() {
             stop = stop.min(start + 1);
         }
         let mut proof = Proof::<true>::new(
@@ -372,7 +384,7 @@ impl Node<'_> {
         proof.translator = Some(translator);
         proof.memory = Some(memory);
         proof.marks = (!last).then(Marks::default);
-        proof.visited = (initialize && initialized.is_none()).then(Vec::new);
+        proof.visited = lists.then(Vec::new);
         proof.initialized = initialized;
         if initialize {
             proof.proxies = PROXIES.map(loaded_class);
@@ -382,8 +394,12 @@ impl Node<'_> {
             step: Step::Start(self.path.zend_str()?.as_bytes()),
         };
         let mut index = start;
+        let mut refused = false;
         let mut node = Last::default();
         while index < stop {
+            if initialize && index != start && has_objects(object, properties[index]) {
+                break;
+            }
             let (failures, functions) = (proof.failures.len(), proof.functions);
             let counts = proof
                 .marks
@@ -405,14 +421,18 @@ impl Node<'_> {
                 }
                 continue;
             }
-            // PHP validates this property, and binds the functions.
+            // PHP validates this property, and binds its functions. Rust can still
+            // validate the nested objects, so they make their own first calls.
             if first {
                 if ready && valid {
-                    STARTED.set(started | proof.functions);
+                    STARTED.set(started | proof.own | FOR_OBJECT | FOR_PROPERTY);
                 }
+                forget_reads(&proof.reads);
             } else {
                 Refusal::wait(&properties[index][0], proof.open);
             }
+            refused = true;
+            proof.visited = None;
             proof.failures.truncate(failures);
             proof.functions = functions;
             if let (Some(marks), Some((objects, constraints))) = (&mut proof.marks, counts) {
@@ -429,14 +449,14 @@ impl Node<'_> {
             drop(proof);
             return self.prove(known, start, Some(index), None);
         }
-        if index == known_until && index < end {
+        let visited = proof.visited.take();
+        if index == known_until && index < end && visited.is_none() {
             Refusal::skip(&properties[index][0]);
         }
         let Proof {
             functions,
             failures,
             marks,
-            visited,
             ..
         } = proof;
         let mut violations = Vec::new();
@@ -449,6 +469,7 @@ impl Node<'_> {
         Some(Run {
             stop: index,
             end: index == end,
+            again: !refused && index < known_until,
             violations,
             marks,
             visited,
@@ -616,23 +637,13 @@ pub fn symfony_rust_validate_properties(
             }
             return Ok(result);
         };
-        let initialize = run.visited.is_some();
-        if let Some(visited) = run.visited.filter(|_| run.stop > start) {
-            node.initialize(&visited)?;
-            match node.run(start, None, Some(&visited)) {
-                Some(second) => {
-                    run = Run {
-                        visited: None,
-                        ..second
-                    }
-                }
-                None => {
-                    result.set_long(start as i64);
-                    return Ok(result);
-                }
-            }
-        } else {
-            run.visited = None;
+        if let Some(visited) = &run.visited {
+            node.initialize(visited)?;
+            let Some(second) = node.run(start, None, Some(visited)) else {
+                result.set_long(start as i64);
+                return Ok(result);
+            };
+            run = second;
         }
         if let Some(marks) = run.marks {
             node.remember(marks);
@@ -641,7 +652,7 @@ pub fn symfony_rust_validate_properties(
         if run.end {
             return Ok(result);
         }
-        if !initialize || run.stop == start {
+        if !run.again {
             result.set_long(run.stop as i64);
             return Ok(result);
         }

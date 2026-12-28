@@ -506,6 +506,10 @@ struct Proof<'a, const PART: bool> {
     /// What the context remembers, if PHP validates a part of the value.
     memory: Option<Memory<'a>>,
     marks: Option<Marks>,
+    /// The functions that the object itself needs, without the nested ones.
+    own: u32,
+    /// The first reads of the properties of nested objects.
+    reads: Vec<*const ZendObject>,
     /// The items of the lists that this proof has read.
     items: usize,
     /// The items of a list after which the proof stops if PHP has to bind a
@@ -542,6 +546,8 @@ impl<'a, const PART: bool> Proof<'a, PART> {
             proxies: [None; 2],
             memory: None,
             marks: None,
+            own: 0,
+            reads: Vec::new(),
             items: 0,
             limit: usize::MAX,
             stopped: false,
@@ -663,7 +669,13 @@ impl<const PART: bool> Proof<'_, PART> {
         // SAFETY: As above.
         let inherited = !std::ptr::eq(owner, class)
             && owner.as_bytes() != unsafe { class.as_ref()? }.as_bytes();
-        self.pending |= inherited && !was_read(reflection);
+        if inherited && !was_read(reflection) {
+            self.pending = true;
+            if PART && depth != 0 {
+                self.reads
+                    .extend(reflection.object().map(std::ptr::from_ref));
+            }
+        }
         let path = Path {
             parent,
             step: Step::Property(name.zend_str()?),
@@ -680,6 +692,9 @@ impl<const PART: bool> Proof<'_, PART> {
                 .is_some()
         })? {
             return None;
+        }
+        if PART && depth == 0 {
+            self.own = self.functions;
         }
         if cascading.long()? & CASCADE == 0 || value.is_null() {
             return Some(());
@@ -1010,6 +1025,14 @@ fn was_read(reflection: &Zval) -> bool {
     released.is_none()
 }
 
+/// PHP has not made these reads after all.
+fn forget_reads(reads: &[*const ZendObject]) {
+    for read in reads {
+        let released = READ.with_borrow_mut(|all| all.remove(read));
+        drop(released);
+    }
+}
+
 /// The groups that every object of a call is validated in.
 #[derive(Clone, Copy)]
 enum Groups<'a> {
@@ -1251,6 +1274,17 @@ fn leave_encoding(functions: u32) {
     }
 }
 
+/// Why Rust leaves a value to PHP.
+#[derive(Default)]
+struct Cause {
+    /// Rust will also refuse the next values.
+    certain: bool,
+    /// PHP has to bind a function, or to read a property first.
+    first: bool,
+    /// The proof has found such a property, even if it has failed later.
+    pending: bool,
+}
+
 enum Outcome {
     Valid,
     /// The objects that PHP has to initialize before a second proof.
@@ -1265,8 +1299,7 @@ fn prove(
     initialized: &Zval,
     groups: &Zval,
     describe: bool,
-    certain: &mut bool,
-    first: &mut bool,
+    cause: &mut Cause,
 ) -> Option<Outcome> {
     let value = value.dereference();
     let groups = Groups::read(groups.dereference())?;
@@ -1298,23 +1331,19 @@ fn prove(
             Some(values) => proof.objects_in(values, None, 0),
             None => proof.object(value, None, 0),
         };
-        *certain = proof.open;
+        cause.certain = proof.open;
+        cause.pending = proof.pending;
         proved?;
         if proof.initialized.is_some_and(|rest| !rest.is_empty()) {
             return None;
         }
-        Some((
-            proof.functions,
-            proof.pending,
-            proof.visited,
-            proof.failures,
-        ))
+        Some((proof.functions, proof.visited, proof.failures))
     })(&mut known);
     CONSTRAINTS.set(known);
-    let (functions, pending, visited, failures) = proved?;
-    can_replace(functions, first)?;
-    if pending {
-        *first = true;
+    let (functions, visited, failures) = proved?;
+    can_replace(functions, &mut cause.first)?;
+    if cause.pending {
+        cause.first = true;
         return None;
     }
     if initialize {
@@ -1373,8 +1402,7 @@ fn prove_constraints(
     value: &Zval,
     constraints: &Zval,
     groups: &Zval,
-    certain: &mut bool,
-    first: &mut bool,
+    cause: &mut Cause,
 ) -> Option<Outcome> {
     let group = match Groups::read(groups)? {
         Groups::Default => b"Default".as_slice(),
@@ -1409,16 +1437,16 @@ fn prove_constraints(
         proof.limit = FEW;
         let proved = proof.nested(&selected, value, &path, group);
         // Do not read a long list again and again.
-        *certain = proof.items > FEW;
+        cause.certain = proof.items > FEW;
         if proof.stopped {
-            can_replace(proof.functions, first)?;
+            can_replace(proof.functions, &mut cause.first)?;
         }
         proved?;
         Some((proof.functions, proof.failures))
     })(&mut known);
     CONSTRAINTS.set(known);
     let (functions, failures) = proved?;
-    can_replace(functions, first)?;
+    can_replace(functions, &mut cause.first)?;
     describe_all(functions, failures, translator, domain)
 }
 
@@ -1431,7 +1459,14 @@ pub fn symfony_rust_validates(
     initialized: &Zval,
     groups: Option<&Zval>,
 ) -> Zval {
-    answer(validator, value, initialized, groups, false)
+    answer(
+        validator,
+        value,
+        initialized,
+        groups,
+        false,
+        &mut Cause::default(),
+    )
 }
 
 /// The same, but an invalid value gives the list of its violations, with the
@@ -1443,7 +1478,14 @@ pub fn symfony_rust_violations(
     initialized: &Zval,
     groups: Option<&Zval>,
 ) -> Zval {
-    answer(validator, value, initialized, groups, true)
+    answer(
+        validator,
+        value,
+        initialized,
+        groups,
+        true,
+        &mut Cause::default(),
+    )
 }
 
 /// The value, or the first one of an array.
@@ -1460,7 +1502,8 @@ fn first_object(value: &Zval) -> Option<&ZendObject> {
 }
 
 /// The same, but null if Rust can validate some properties while PHP validates
-/// the others.
+/// the others. An empty list of initialized objects tells that
+/// `symfony_rust_validates()` has already refused the value.
 #[php_function]
 pub fn symfony_rust_validate_value(
     validator: &Zval,
@@ -1468,8 +1511,17 @@ pub fn symfony_rust_validate_value(
     initialized: &Zval,
     groups: Option<&Zval>,
 ) -> Zval {
-    let mut result = answer(validator, value, initialized, groups, true);
-    if result.is_false() {
+    let mut cause = Cause::default();
+    let mut result = Zval::new();
+    result.set_bool(false);
+    if initialized
+        .array()
+        .is_none_or(|objects| !objects.is_empty())
+    {
+        result = answer(validator, value, initialized, groups, true, &mut cause);
+    }
+    // PHP makes the first calls and reads, even of nested objects.
+    if result.is_false() && !cause.first && !cause.pending {
         let null = Zval::new();
         let groups = groups.unwrap_or(&null).dereference();
         if nodes::has_properties(validator, value.dereference(), groups) {
@@ -1505,22 +1557,15 @@ pub fn symfony_rust_validate_constraints(
     } else {
         std::ptr::from_ref(constraint).cast()
     };
-    let (mut certain, mut first) = (false, false);
+    let mut cause = Cause::default();
     let outcome = if !is_plain(value) || Refusal::is_skipped(&WAITING, key) {
         None
     } else {
         let null = Zval::new();
         let groups = groups.unwrap_or(&null).dereference();
-        let outcome = prove_constraints(
-            validator,
-            value,
-            constraints,
-            groups,
-            &mut certain,
-            &mut first,
-        );
+        let outcome = prove_constraints(validator, value, constraints, groups, &mut cause);
         match outcome {
-            None if !first => Refusal::add(&WAITING, key, certain),
+            None if !cause.first => Refusal::add(&WAITING, key, cause.certain),
             Some(_) => Refusal::forget(&WAITING, key),
             None => (),
         }
@@ -1563,6 +1608,7 @@ fn answer(
     initialized: &Zval,
     groups: Option<&Zval>,
     describe: bool,
+    cause: &mut Cause,
 ) -> Zval {
     let mut result = Zval::new();
     let first_call = !initialized.is_array();
@@ -1578,20 +1624,18 @@ fn answer(
         result.set_bool(false);
         return result;
     }
-    let (mut certain, mut first) = (false, false);
     let outcome = prove(
         validator,
         value,
         initialized,
         groups.unwrap_or(&Zval::new()),
         describe,
-        &mut certain,
-        &mut first,
+        cause,
     );
     if counted {
         match &outcome {
             // PHP loads what is missing, so the next proof can succeed.
-            None if !first => Refusal::add(&REFUSED, class, certain),
+            None if !cause.first => Refusal::add(&REFUSED, class, cause.certain),
             Some(Outcome::Valid | Outcome::Violations(_)) => Refusal::forget(&REFUSED, class),
             _ => (),
         }
