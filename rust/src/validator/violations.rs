@@ -22,19 +22,23 @@ pub(super) struct Path<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) enum Step<'a> {
+    /// The path of the value that Rust validates.
+    Start(&'a [u8]),
     Property(&'a ZendStr),
     Key(&'a ZendStr),
     Index(u64),
 }
 
 impl Path<'_> {
-    fn write(&self, text: &mut Vec<u8>) {
+    /// Append this path to a text that contains it from this position.
+    pub(super) fn write(&self, text: &mut Vec<u8>, start: usize) {
         if let Some(parent) = self.parent {
-            parent.write(text);
+            parent.write(text, start);
         }
         match self.step {
+            Step::Start(path) => text.extend_from_slice(path),
             Step::Property(name) => {
-                if !text.is_empty() {
+                if text.len() > start {
                     text.push(b'.');
                 }
                 text.extend_from_slice(name.as_bytes());
@@ -65,7 +69,7 @@ pub(super) struct Failure {
 impl Failure {
     pub(super) fn new(constraint: &Zval, value: &Zval, path: &Path, reason: Reason) -> Self {
         let mut text = Vec::new();
-        path.write(&mut text);
+        path.write(&mut text, 0);
         Self {
             constraint,
             value: if value.is_null() {

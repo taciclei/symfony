@@ -42,6 +42,8 @@ use Symfony\Component\Validator\Mapping\TraversalStrategy;
 use Symfony\Component\Validator\ObjectInitializerInterface;
 use Symfony\Component\Validator\Util\PropertyPath;
 
+use function symfony_rust_validate_properties as validateProperties;
+
 /**
  * Recursive implementation of {@link ContextualValidatorInterface}.
  *
@@ -64,6 +66,7 @@ class RecursiveContextualValidator implements ContextualValidatorInterface
         private array $objectInitializers = [],
         private ?ContainerInterface $groupProviderLocator = null,
         private bool $propertyMetadataExistenceCheck = false,
+        private bool $hasKnownProperties = false,
     ) {
         $this->defaultPropertyPath = $context->getPropertyPath();
         $this->defaultGroups = [$context->getGroup() ?: Constraint::DEFAULT_GROUP];
@@ -531,7 +534,7 @@ class RecursiveContextualValidator implements ContextualValidatorInterface
         }
 
         // Validate all properties against their constraints
-        foreach ($metadata->getConstrainedProperties() as $propertyName) {
+        foreach ($this->hasKnownProperties && null === $cascadedGroups ? $this->getUnknownProperties($object, $metadata, $propertyPath, $groups) : $metadata->getConstrainedProperties() as $propertyName) {
             // If constraints are defined both on the getter of a property as
             // well as on the property itself, then getPropertyMetadata()
             // returns two metadata objects, not just one
@@ -588,6 +591,24 @@ class RecursiveContextualValidator implements ContextualValidatorInterface
             $groups,
             $context
         );
+    }
+
+    /**
+     * Validates the properties that Rust knows, in their order, and yields the other ones.
+     */
+    private function getUnknownProperties(object $object, ClassMetadataInterface $metadata, string $propertyPath, array $groups): iterable
+    {
+        $properties = $metadata->getConstrainedProperties();
+        $position = 0;
+        while (null !== $position = validateProperties($this->context, $object, $metadata, $propertyPath, $groups, $position)) {
+            if (false === $position) {
+                $this->hasKnownProperties = false;
+
+                return yield from $properties;
+            }
+
+            yield $properties[$position++];
+        }
     }
 
     /**

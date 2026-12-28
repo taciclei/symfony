@@ -12,14 +12,17 @@ use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use ext_php_rs::zend::{ClassEntry, ExecutorGlobals, Function};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::ffi::{CStr, c_char, c_int};
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::thread::LocalKey;
 
 mod constraints;
+mod nodes;
 mod text;
 mod url;
 mod violations;
 
 use constraints::{Check, Reason};
+use nodes::{Marks, Memory};
 use violations::{Failure, Path, Step, list, option};
 
 const VALIDATOR: &[u8] = br"Symfony\Component\Validator\Validator\RecursiveValidator";
@@ -125,7 +128,11 @@ thread_local! {
     static FORMATTER_LAYOUT: Cell<Layout<2>> = const { Cell::new(Layout::EMPTY) };
     /// Whether mbstring may remember another encoding than UTF-8.
     static ENCODINGS: Cell<bool> = const { Cell::new(false) };
-    static REFUSED: Cell<[Refusal; REFUSALS]> = const { Cell::new([Refusal::NONE; REFUSALS]) };
+    static REFUSED: Refusals = const { Cell::new([Refusal::NONE; REFUSALS]) };
+    /// The same for the metadata of a property.
+    static WAITING: Refusals = const { Cell::new([Refusal::NONE; REFUSALS]) };
+    /// The same for a class whose properties are not worth a call.
+    static USELESS: Refusals = const { Cell::new([Refusal::NONE; REFUSALS]) };
 }
 
 /// Forget the classes and the functions of the request that ends.
@@ -146,13 +153,18 @@ pub(crate) fn reset() {
     drop(READ.take());
     ENCODINGS.set(false);
     REFUSED.set([Refusal::NONE; REFUSALS]);
+    USELESS.set([Refusal::NONE; REFUSALS]);
+    WAITING.set([Refusal::NONE; REFUSALS]);
+    nodes::reset();
 }
+
+type Refusals = Cell<[Refusal; REFUSALS]>;
 
 /// Rust should not read again and again values that it finally leaves to PHP.
 #[derive(Clone, Copy)]
 struct Refusal {
     /// The class of the value, or of the first object in an array.
-    class: *const ClassEntry,
+    class: *const c_void,
     /// The refusals in a row.
     count: u32,
     /// How many next values PHP validates without Rust.
@@ -167,40 +179,30 @@ impl Refusal {
     };
 
     fn class(value: &Zval) -> *const ClassEntry {
-        let object = match value.array() {
-            Some(values) => {
-                let mut first = None;
-                visit(values, |entry| {
-                    first = entry.value.dereference().object();
-                    false
-                });
-                first
-            }
-            None => value.object(),
-        };
-        object.map_or(std::ptr::null(), |object| object.ce)
+        first_object(value).map_or(std::ptr::null(), |object| object.ce)
     }
 
     /// Whether PHP validates this value alone.
-    fn is_skipped(class: *const ClassEntry) -> bool {
-        let mut refusals = REFUSED.get();
+    fn is_skipped<T>(table: &'static LocalKey<Refusals>, class: *const T) -> bool {
+        let mut refusals = table.get();
         let refusal = refusals
             .iter_mut()
-            .find(|refusal| refusal.skips != 0 && std::ptr::eq(refusal.class, class));
+            .find(|refusal| refusal.skips != 0 && refusal.class == class.cast());
         let Some(refusal) = refusal else {
             return false;
         };
         refusal.skips -= 1;
-        REFUSED.set(refusals);
+        table.set(refusals);
         true
     }
 
     /// `certain` if the class has a constraint that Rust does not know.
-    fn add(class: *const ClassEntry, certain: bool) {
-        let mut refusals = REFUSED.get();
+    fn add<T>(table: &'static LocalKey<Refusals>, class: *const T, certain: bool) {
+        let class: *const c_void = class.cast();
+        let mut refusals = table.get();
         let position = refusals
             .iter()
-            .position(|refusal| std::ptr::eq(refusal.class, class))
+            .position(|refusal| refusal.class == class)
             .unwrap_or_else(|| {
                 refusals.rotate_right(1);
                 refusals[0] = Self {
@@ -218,17 +220,40 @@ impl Refusal {
         if refusal.count > TRIES {
             refusal.skips = (1 << (refusal.count - TRIES).min(6)).min(SKIPS);
         }
-        REFUSED.set(refusals);
+        table.set(refusals);
     }
 
-    fn forget(class: *const ClassEntry) {
-        let mut refusals = REFUSED.get();
+    /// Whether PHP validates the next values of this property.
+    fn is_waiting(metadata: &Zval) -> bool {
+        let class = Self::metadata(metadata);
+        WAITING
+            .get()
+            .iter()
+            .any(|refusal| refusal.skips != 0 && refusal.class == class)
+    }
+
+    fn metadata(metadata: &Zval) -> *const c_void {
+        metadata
+            .object()
+            .map_or(std::ptr::null(), |object| std::ptr::from_ref(object).cast())
+    }
+
+    fn skip(metadata: &Zval) {
+        Self::is_skipped(&WAITING, Self::metadata(metadata));
+    }
+
+    fn wait(metadata: &Zval, certain: bool) {
+        Self::add(&WAITING, Self::metadata(metadata), certain);
+    }
+
+    fn forget<T>(table: &'static LocalKey<Refusals>, class: *const T) {
+        let mut refusals = table.get();
         if let Some(refusal) = refusals
             .iter_mut()
-            .find(|refusal| refusal.count != 0 && std::ptr::eq(refusal.class, class))
+            .find(|refusal| refusal.count != 0 && refusal.class == class.cast())
         {
             refusal.count = 0;
-            REFUSED.set(refusals);
+            table.set(refusals);
         }
     }
 }
@@ -342,6 +367,7 @@ fn standard_casts(object: &ZendObject) -> bool {
 }
 
 /// Find a property that ReflectionProperty reads without any code.
+#[inline(always)]
 fn property_slot<'a>(object: &'a ZendObject, name: &Zval) -> Option<(&'a Zval, bool)> {
     // SAFETY: A live object keeps its class, which owns the descriptor.
     let class: &ClassEntry = unsafe { object.ce.as_ref()? };
@@ -367,6 +393,7 @@ fn property_slot<'a>(object: &'a ZendObject, name: &Zval) -> Option<(&'a Zval, b
 
 /// Read a property as PropertyMetadata does: without any value, a property with
 /// a type is null. Refuse what warns or calls a magic method.
+#[inline(always)]
 fn property_value<'a>(object: &'a ZendObject, name: &Zval, null: &'a Zval) -> Option<&'a Zval> {
     let (value, typed) = property_slot(object, name)?;
     if value.get_type() != DataType::Undef {
@@ -408,6 +435,25 @@ impl Seen {
     }
 }
 
+#[inline(always)]
+fn class_metadata(metadata: &Zval) -> Option<[&Zval; 5]> {
+    CLASS_LAYOUT.with(|cache| {
+        Layout::read(
+            cache,
+            metadata,
+            CLASS,
+            [
+                "members",
+                "constraintsByGroup",
+                "groupSequence",
+                "groupSequenceProvider",
+                "traversalStrategy",
+            ],
+        )
+    })
+}
+
+#[inline(always)]
 fn property_metadata(metadata: &Zval) -> Option<[&Zval; 7]> {
     PROPERTY_LAYOUT.with(|cache| {
         Layout::read(
@@ -456,14 +502,62 @@ struct Proof<'a> {
     initialized: Option<&'a [Zval]>,
     /// The interfaces of objects that load without being lazy for the engine.
     proxies: [Option<&'a ClassEntry>; 2],
+    /// What the context remembers, if PHP validates a part of the value.
+    memory: Option<Memory<'a>>,
+    marks: Option<Marks>,
+}
+
+impl<'a> Proof<'a> {
+    #[inline(always)]
+    fn new(
+        groups: Groups<'a>,
+        metadata: &'a ZendHashTable,
+        validators: &'a ZendHashTable,
+        known: &'a mut Vec<constraints::Known>,
+    ) -> Self {
+        Self {
+            groups,
+            metadata,
+            validators,
+            known,
+            recognized: 0,
+            functions: 0,
+            pending: false,
+            open: false,
+            translator: None,
+            failures: Vec::new(),
+            current: 0,
+            composites: HashMap::new(),
+            objects: OBJECTS,
+            seen: Seen::new(),
+            visited: None,
+            initialized: None,
+            proxies: [None; 2],
+            memory: None,
+            marks: None,
+        }
+    }
 }
 
 impl Proof<'_> {
     fn object(&mut self, value: &Zval, path: Option<&Path>, depth: u32) -> Option<()> {
         let object = value.object()?;
+        if let Some(marks) = &mut self.marks {
+            // SAFETY: A live object keeps its class, which owns its name.
+            let metadata = unsafe { find(self.metadata, object.ce.as_ref()?.name)? };
+            marks.set_node(value, object, metadata.dereference(), path);
+        }
         self.objects = self.objects.checked_sub(1)?;
         if !self.seen.insert(object) {
             return Some(());
+        }
+        if let Some(memory) = self.memory
+            && let Some(names) = memory.objects.get_index(i64::from(object.handle))
+        {
+            return self.groups.are_in(names.array()?).then_some(());
+        }
+        if let Some(marks) = &mut self.marks {
+            marks.add_object(value);
         }
         if let Some(visited) = &mut self.visited {
             if self
@@ -492,20 +586,7 @@ impl Proof<'_> {
         // SAFETY: A class owns its name.
         let metadata = unsafe { find(self.metadata, class.name)? };
         self.open = true;
-        let [members, constraints, sequence, provider, traversal] = CLASS_LAYOUT.with(|cache| {
-            Layout::read(
-                cache,
-                metadata,
-                CLASS,
-                [
-                    "members",
-                    "constraintsByGroup",
-                    "groupSequence",
-                    "groupSequenceProvider",
-                    "traversalStrategy",
-                ],
-            )
-        })?;
+        let [members, constraints, sequence, provider, traversal] = class_metadata(metadata)?;
         if !sequence.is_null()
             || provider.bool()?
             || !matches!(traversal.long()?, IMPLICIT | NONE)
@@ -540,6 +621,7 @@ impl Proof<'_> {
         .then_some(())
     }
 
+    #[inline(always)]
     fn property(
         &mut self,
         object: &ZendObject,
@@ -577,6 +659,10 @@ impl Proof<'_> {
         };
         let null = Zval::new();
         let value = property_value(object, name, &null)?;
+        if let Some(marks) = &mut self.marks {
+            marks.set_node(value, object, metadata.dereference(), Some(&path));
+            marks.set_property(object, name.zend_str()?)?;
+        }
         let selected = self.groups;
         if !selected.select(constraints, |constraint, group| {
             self.constraint(constraint.dereference(), value, &path, group)
@@ -638,6 +724,10 @@ impl Proof<'_> {
         path: &Path,
         group: &[u8],
     ) -> Option<()> {
+        if let Some(marks) = &mut self.marks {
+            let composite = has_class(constraint, constraints::ALL);
+            marks.add_constraint(constraint, composite.then_some(group), self.memory)?;
+        }
         // PHP does not repeat a constraint that has failed in another group.
         let mut repeated = false;
         for failure in &self.failures[self.current..] {
@@ -658,17 +748,11 @@ impl Proof<'_> {
     #[inline]
     fn apply(&mut self, constraint: &Zval, value: &Zval, path: &Path, group: &[u8]) -> Option<()> {
         let object = constraint.object()?;
-        let known = match self.known.iter().find(|known| known.is(object.ce)) {
-            Some(known) => *known,
-            None => {
-                let Some(known) = constraints::Known::resolve(object.ce) else {
-                    self.open = true;
-                    return None;
-                };
-                self.known.push(known);
-                known
-            }
+        let Some(position) = constraints::Known::find(self.known, object) else {
+            self.open = true;
+            return None;
         };
+        let known = self.known[position];
         let validator = known.validator();
         if self.recognized & validator.bit() == 0 {
             let instance = self.validators.get(validator.name())?.dereference();
@@ -819,6 +903,11 @@ impl<'a> Groups<'a> {
         };
         // PHP uses the default group instead of an empty list or name, warns
         // about "*" and turns numeric names into integer keys.
+        if let [name] = names
+            && name.dereference().str() == Some("Default")
+        {
+            return Some(Self::Default);
+        }
         (!names.is_empty()
             && names.iter().all(|name| {
                 name.dereference().zend_str().is_some_and(|name| {
@@ -829,6 +918,16 @@ impl<'a> Groups<'a> {
                 })
             }))
         .then_some(Self::Named(names))
+    }
+
+    /// Whether PHP has validated an object in all these groups.
+    fn are_in(self, names: &ZendHashTable) -> bool {
+        match self {
+            Self::Default => names.get("Default").is_some(),
+            Self::Named(groups) => groups
+                .iter()
+                .all(|group| lookup_string(names, group.dereference()).is_some()),
+        }
     }
 
     /// Whether all the constraints of these groups pass the test.
@@ -922,6 +1021,7 @@ fn has_initializers(initializers: &Zval) -> Option<bool> {
     .then_some(!initializers.is_empty())
 }
 
+#[inline(always)]
 fn has_class(value: &Zval, name: &[u8]) -> bool {
     value.object().is_some_and(|object| {
         // SAFETY: A live object keeps its class, and a class its name.
@@ -1051,30 +1151,19 @@ fn prove(
     // not keep this cache borrowed.
     let mut known = CONSTRAINTS.take();
     let proved = (|known: &mut Vec<constraints::Known>| {
-        let mut proof = Proof {
+        let mut proof = Proof::new(
             groups,
-            metadata: loaded_metadata(metadata)?,
-            validators: created_validators(validators)?,
+            loaded_metadata(metadata)?,
+            created_validators(validators)?,
             known,
-            recognized: 0,
-            functions: 0,
-            pending: false,
-            open: false,
-            // The objects of an invalid value are initialized too.
-            translator: (describe || initialize).then_some(translator),
-            failures: Vec::new(),
-            current: 0,
-            composites: HashMap::new(),
-            objects: OBJECTS,
-            seen: Seen::new(),
-            visited: initialize.then(Vec::new),
-            initialized,
-            proxies: if initialize {
-                PROXIES.map(loaded_class)
-            } else {
-                [None; 2]
-            },
-        };
+        );
+        // The objects of an invalid value are initialized too.
+        proof.translator = (describe || initialize).then_some(translator);
+        proof.initialized = initialized;
+        if initialize {
+            proof.visited = Some(Vec::new());
+            proof.proxies = PROXIES.map(loaded_class);
+        }
         let proved = match value.array() {
             Some(values) => proof.objects_in(values, None, 0),
             None => proof.object(value, None, 0),
@@ -1156,6 +1245,39 @@ pub fn symfony_rust_violations(
     answer(validator, value, initialized, groups, true)
 }
 
+/// The value, or the first one of an array.
+fn first_object(value: &Zval) -> Option<&ZendObject> {
+    let Some(values) = value.array() else {
+        return value.object();
+    };
+    let mut first = None;
+    visit(values, |entry| {
+        first = entry.value.dereference().object();
+        false
+    });
+    first
+}
+
+/// The same, but null if Rust can validate some properties while PHP validates
+/// the others.
+#[php_function]
+pub fn symfony_rust_validate_value(
+    validator: &Zval,
+    value: &Zval,
+    initialized: &Zval,
+    groups: Option<&Zval>,
+) -> Zval {
+    let mut result = answer(validator, value, initialized, groups, true);
+    if result.is_false() {
+        let null = Zval::new();
+        let groups = groups.unwrap_or(&null).dereference();
+        if nodes::has_properties(validator, value.dereference(), groups) {
+            result.set_null();
+        }
+    }
+    result
+}
+
 /// Whether the validator has initializers.
 fn initializers_of(validator: &Zval) -> bool {
     validator_parts(validator)
@@ -1195,7 +1317,7 @@ fn answer(
     } else {
         std::ptr::null()
     };
-    if counted && first_call && Refusal::is_skipped(class) {
+    if counted && first_call && Refusal::is_skipped(&REFUSED, class) {
         ENCODINGS.set(true);
         result.set_bool(false);
         return result;
@@ -1213,8 +1335,8 @@ fn answer(
     if counted {
         match &outcome {
             // PHP loads what is missing, so the next proof can succeed.
-            None if !first => Refusal::add(class, certain),
-            Some(Outcome::Valid | Outcome::Violations(_)) => Refusal::forget(class),
+            None if !first => Refusal::add(&REFUSED, class, certain),
+            Some(Outcome::Valid | Outcome::Violations(_)) => Refusal::forget(&REFUSED, class),
             _ => (),
         }
     }
@@ -1242,7 +1364,8 @@ fn answer(
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module
+    nodes::register(module)
         .function(wrap_function!(symfony_rust_validates))
         .function(wrap_function!(symfony_rust_violations))
+        .function(wrap_function!(symfony_rust_validate_value))
 }

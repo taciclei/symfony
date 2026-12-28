@@ -236,6 +236,7 @@ impl Validator {
 }
 
 const FIELDS: usize = 7;
+pub(super) const ALL: &[u8] = br"Symfony\Component\Validator\Constraints\All";
 
 /// A constraint class with its slots, valid until the end of the request.
 #[derive(Clone, Copy)]
@@ -249,6 +250,16 @@ impl Known {
     #[inline]
     pub(super) fn is(&self, class: *const ClassEntry) -> bool {
         std::ptr::eq(self.class, class)
+    }
+
+    /// The position of the class of a constraint in this list.
+    #[inline]
+    pub(super) fn find(known: &mut Vec<Self>, constraint: &ZendObject) -> Option<usize> {
+        let class = constraint.ce;
+        known.iter().position(|known| known.is(class)).or_else(|| {
+            known.push(Self::resolve(class)?);
+            Some(known.len() - 1)
+        })
     }
 
     #[cold]
