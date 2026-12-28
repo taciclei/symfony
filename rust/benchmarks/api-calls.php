@@ -53,6 +53,7 @@ use Symfony\Component\TypeInfo\Type;
 use Symfony\Component\Uid\Ulid;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Context\ExecutionContextInterface;
 use Symfony\Component\Validator\Validation;
 use Symfony\Component\Yaml\Yaml;
 
@@ -178,6 +179,28 @@ final class ApiOrder
     }
 }
 
+final class ApiBasket
+{
+    /** @param list<ApiLine> $lines */
+    public function __construct(
+        #[Assert\NotBlank]
+        #[Assert\Email]
+        public string $email,
+        #[Assert\Valid]
+        public array $lines,
+    ) {
+    }
+
+    // Rust does not know this constraint, so PHP keeps a part of this object.
+    #[Assert\Callback]
+    public function validateLines(ExecutionContextInterface $context): void
+    {
+        if (50 < count($this->lines)) {
+            $context->addViolation('Too many lines.');
+        }
+    }
+}
+
 $cases = [];
 if ('serializer' === $group) {
     $serializer = new Serializer([
@@ -252,6 +275,13 @@ if ('serializer' === $group) {
     $field = new ApiOrder('ada', new ApiLine('A-1', 2));
     $lines = [...$list, $invalid];
     $constraints = [new Assert\NotBlank(), new Assert\Email()];
+    $basket = static fn (int $count) => new ApiBasket('ada@example.com', array_map(static fn (int $i) => new ApiLine('A-'.$i, $i), range(1, $count)));
+    [$basket3, $basket50] = [$basket(3), $basket(50)];
+    $payload = ['email' => 'ada@example.com', 'lines' => [['sku' => 'A-1', 'quantity' => 2], ['sku' => 'A-2', 'quantity' => 1]]];
+    $shape = new Assert\Collection([
+        'email' => [new Assert\NotBlank(), new Assert\Email()],
+        'lines' => new Assert\All([new Assert\Collection(['sku' => new Assert\NotBlank(), 'quantity' => new Assert\Positive()])]),
+    ]);
     $cases = [
         'validObject' => [1, static fn () => $validator->validate($valid)],
         'validList20' => [10, static fn () => $validator->validate($list)],
@@ -261,6 +291,9 @@ if ('serializer' === $group) {
         'invalidField' => [1, static fn () => $validator->validate($field)],
         'invalidList20' => [10, static fn () => $validator->validate($lines)],
         'validValue' => [1, static fn () => $validator->validate('ada@example.com', $constraints)],
+        'validCallback3' => [2, static fn () => $validator->validate($basket3)],
+        'validCallback50' => [20, static fn () => $validator->validate($basket50)],
+        'validCollection' => [2, static fn () => $validator->validate($payload, $shape)],
     ];
 } elseif ('yaml' === $group) {
     $services = "services:\n    _defaults:\n        autowire: true\n        autoconfigure: true\n";
