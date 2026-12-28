@@ -55,7 +55,7 @@ The added tests for [reading](tests/JsonStreamSplitTest.php) and [writing](tests
 
 A local comparison of 360,000 random lists and objects, a third of them damaged, found no difference with the original classes in elements, errors and duplicate keys. Another 200,000 ran after the root objects were added. They contained difficult strings, unusual spaces, elements around the chunk size and nesting around the limit of 512 levels.
 
-For writing, a local comparison of 400,000 random documents compared the chunks, the errors, the calls of PHP code and the destroyed objects. Almost half of them ended with an error. The only two differences were the order in which objects that refer to each other were destroyed.
+For writing, local comparisons on the final code ran 264,000 random documents: classes, hooks, iterators and transformers, and arrays with difficult strings, references, errors and up to 514 levels. The chunks, the errors and the calls of PHP code were the same. Only the order in which some objects are destroyed differed, as described above.
 
 ## Measurements
 
@@ -81,16 +81,16 @@ When the root is an object of 1,000 cities, `{"city1": {"name": "City 1", "quant
 
 `json_decode()` and the creation of the objects take most of the remaining time.
 
-A write to a text, with a writer that has already been used (lowest of at least 26 rounds). The products have a nested object, and the second line of the table adds a UUID and two dates:
+A write to a text, with a writer that has already been used (lowest of several alternating series). The products have a nested object, and the second line of the table adds a UUID and two dates:
 
 | Write | PHP | Extension |
 | --- | ---: | ---: |
-| 20 products | 17.5 | 7.0 |
-| 20 products with a UUID and dates | 42.1 | 18.9 |
-| 100 products | 82.6 | 30.8 |
-| 1 product | 1.85 | 1.51 |
-| 1 order of 10 lines | 13.8 | 5.8 |
-| 2,000 small objects, read in chunks | 274 | 81 |
-| 2,000 small objects from a generator | 306 | 150 |
+| 20 products | 17.6 | 6.2 |
+| 20 products with a UUID and dates | 41.5 | 17.8 |
+| 100 products | 80.8 | 25.9 |
+| 1 product | 1.87 | 1.48 |
+| 1 order of 10 lines | 13.7 | 5.0 |
+| 2,000 objects of four properties, read in chunks | 732 | 158 |
+| 2,000 objects of four properties from a generator | 809 | 277 |
 
 About 1.2 µs of each write is the choice of the generated file, which stays in PHP.
