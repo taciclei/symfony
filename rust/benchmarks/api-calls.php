@@ -103,7 +103,7 @@ final class ApiTransfer extends ApiPayment
     public string $iban = '';
 }
 
-final class ApiArticle
+final class ApiPost
 {
     public int $id = 0;
     public string $title = '';
@@ -235,7 +235,7 @@ if ('serializer' === $group) {
         $articles[] = ['id' => $i, 'title' => 'Article '.$i, 'meta' => ['views' => $i * 10]];
     }
     $paymentObjects = $serializer->denormalize($payments, ApiPayment::class.'[]');
-    $articleObjects = $serializer->denormalize($articles, ApiArticle::class.'[]');
+    $articleObjects = $serializer->denormalize($articles, ApiPost::class.'[]');
     $invalid = ['id' => 'one', 'title' => 2, 'meta' => ['views' => 'many']];
     $cases = [
         'csvEncode100' => [10, static fn () => $serializer->encode($rows, 'csv')],
@@ -252,10 +252,10 @@ if ('serializer' === $group) {
         'normalizeTypes20' => [10, static fn () => $serializer->normalize($paymentObjects)],
         'denormalizeTypes20' => [10, static fn () => $serializer->denormalize($payments, ApiPayment::class.'[]')],
         'normalizePaths20' => [10, static fn () => $serializer->normalize($articleObjects)],
-        'denormalizePaths20' => [10, static fn () => $serializer->denormalize($articles, ApiArticle::class.'[]')],
+        'denormalizePaths20' => [10, static fn () => $serializer->denormalize($articles, ApiPost::class.'[]')],
         'denormalizeErrors3' => [4, static function () use ($serializer, $invalid): array {
             try {
-                $serializer->denormalize($invalid, ApiArticle::class, null, ['collect_denormalization_errors' => true]);
+                $serializer->denormalize($invalid, ApiPost::class, null, ['collect_denormalization_errors' => true]);
             } catch (PartialDenormalizationException $e) {
                 return array_map(static fn ($error) => [$error->getPath(), $error->getMessage()], $e->getNotNormalizableValueErrors());
             }
