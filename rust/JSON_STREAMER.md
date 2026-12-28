@@ -29,17 +29,25 @@ Reading a text instead of a stream does not use this code.
 
 - The same text, in chunks with the same sizes and keys. The data is read only when a chunk is asked for.
 - Lists, dictionaries, iterators, generators, nested and recursive objects, unions, null properties and enums.
-- `DateTimeValueObjectTransformer` without a time zone, and `UuidValueObjectTransformer` and `UlidValueObjectTransformer` with the canonical format. Rust calls the other transformers, the hooks and the iterators in the same order as PHP.
-- Arrays without objects. PHP still encodes the others.
+- `DateTimeValueObjectTransformer` without a time zone, and `UuidValueObjectTransformer` and `UlidValueObjectTransformer` with the canonical format. Rust calls the other transformers, the hooks and the iterators in the same order as PHP. With `JsonStreamWriter::create()`, it asks the container only once for each transformer.
+- Arrays without objects, and their errors: malformed text, infinite numbers, recursion and depth. PHP still encodes the arrays that contain an object. The first array of a property that has one can be encoded twice. The next arrays of this property then stay in PHP.
+- Objects nested in others. Each level has its own state, so a chunk costs the same at any depth.
 
 ## Writing: what PHP keeps
 
 - The generation of the file, and the check that it is up to date.
-- Types that have too little to write, such as a scalar, an object of three properties or fewer, or an object whose properties mostly have a PHP transformer.
+- Empty and null values.
+- Types that have too little to write, such as a scalar, an object of three properties or fewer, or an object whose properties mostly have a PHP transformer. The transformers of `DateTimeZone`, `DateInterval`, `GMP` and `BcMath\Number` are in PHP.
 - Types with a function or a static method as a transformer.
 - Any generated line that Rust does not know.
 
-The choice is made once per type, before anything is written. A few cases are slower than PHP: an empty list of objects costs about 0.1 µs more, a document that ends with an encoding error 0.6 µs more, and the first use of a type by a new writer that stays in PHP about 0.15 µs more. When a write fails or stops early, objects that refer to each other can be destroyed in another order.
+The choice is made once per type, before anything is written. A few cases stay a little slower than PHP: a small document that ends with an encoding error costs 0.15 to 0.3 µs more, and the first use by a new writer of a type that stays in PHP about 0.15 µs more.
+
+## Writing: what differs from PHP
+
+- The objects that only the writer holds, such as those that a hook or an iterator creates, can be destroyed earlier or in another order. This also happens when the write succeeds: the last one is destroyed before the last chunk is returned, instead of after it.
+- The message of a `TypeError` raised by the call of a transformer does not end with `, called in … on line …`. The file, the line and the trace of an error differ too.
+- A container that returns an object without a public `transform()` method, and an iterable object that is not `Traversable` and changes between two chunks, do not give exactly the same result.
 
 ## Checks
 
