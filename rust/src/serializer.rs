@@ -573,6 +573,8 @@ impl Run {
     // Null means that this class needs the PHP implementation.
     fn plan(&mut self, data: &Zval) -> PhpResult<Zval> {
         self.key.clear();
+        let size = class_name(data).map_or(0, |name| name.as_bytes().len());
+        self.key.reserve(size + 1 + self.options.groups.len());
         self.key
             .extend_from_slice(class_name(data).map_or(b"", ZendStr::as_bytes));
         self.key.push(0);

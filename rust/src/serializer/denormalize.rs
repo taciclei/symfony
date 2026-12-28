@@ -187,6 +187,19 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
     plain.then_some(result)
 }
 
+// The key of the plan of a class. The parent is the class whose map gave it.
+fn plan_key(class: &str, parent: Option<&str>, groups: &str) -> String {
+    match parent {
+        Some(parent) => ["m", parent, class, groups].join("\0"),
+        None => ["d", class, groups].join("\0"),
+    }
+}
+
+fn stored(normalizer: &Zval, key: &str) -> Option<Zval> {
+    let [_, _, plans] = own(normalizer)?;
+    find_bytes(plans.array()?, key.as_bytes()).map(copy)
+}
+
 impl Denormalizer {
     // Follow the order in which denormalize() completes its context.
     fn prepare(&mut self) -> PhpResult {
@@ -257,30 +270,30 @@ impl Denormalizer {
         lookup_string(plans, key).map(copy)
     }
 
-    // The key and the rows of a class, or its discriminator map as a list.
-    // Without an array, PHP must build the objects. The parent is the class
-    // whose map gave this one.
-    fn class_plan(&mut self, class: &str, parent: Option<&str>) -> PhpResult<(Zval, Zval)> {
-        let groups = &self.base.options.groups;
-        let key = text(&match parent {
-            Some(parent) => format!("m\0{parent}\0{class}\0{groups}"),
-            None => format!("d\0{class}\0{groups}"),
-        })?;
+    // The rows of a class, or its discriminator map as a list. Without an
+    // array, PHP must build the objects.
+    fn class_plan(
+        &mut self,
+        class: &str,
+        parent: Option<&str>,
+        key: &Zval,
+        plan: Option<Zval>,
+    ) -> PhpResult<Zval> {
         // PHP-FPM builds the plans again for each request, and a plan costs
         // more than one object. PHP handles the first object of each class.
-        let seen = match self.cached(&key) {
+        let seen = match plan {
             Some(plan) if plan.is_long() => plan.long().unwrap_or_default(),
-            Some(plan) => return Ok((key, plan)),
+            Some(plan) => return Ok(plan),
             None if parent.is_some() => FIRST,
             None => 0,
         };
         if seen < FIRST {
-            self.base.store(&key, (seen + 1).into_zval(false)?)?;
-            return Ok((key, Zval::null()));
+            self.base.store(key, (seen + 1).into_zval(false)?)?;
+            return Ok(Zval::null());
         }
         let plan = self.new_plan(class, parent)?;
-        self.base.store(&key, copy(&plan))?;
-        Ok((key, plan))
+        self.base.store(key, copy(&plan))?;
+        Ok(plan)
     }
 
     fn new_plan(&mut self, class: &str, parent: Option<&str>) -> PhpResult<Zval> {
@@ -1042,7 +1055,18 @@ impl Denormalizer {
     }
 
     fn apply(&mut self, data: &Zval, class: &str) -> PhpResult<Option<Zval>> {
-        self.apply_to(data, class, None)
+        self.find_and_apply(data, class, None)
+    }
+
+    fn find_and_apply(
+        &mut self,
+        data: &Zval,
+        class: &str,
+        parent: Option<&str>,
+    ) -> PhpResult<Option<Zval>> {
+        let key = plan_key(class, parent, &self.base.options.groups);
+        let plan = stored(&self.base.normalizer, &key);
+        self.apply_to(data, class, parent, &key, plan)
     }
 
     fn apply_to(
@@ -1050,17 +1074,20 @@ impl Denormalizer {
         data: &Zval,
         class: &str,
         parent: Option<&str>,
+        key: &str,
+        plan: Option<Zval>,
     ) -> PhpResult<Option<Zval>> {
         let Some(entries) = data.array().filter(|_| self.depth < DEPTH) else {
             return Ok(None);
         };
-        let (plan, known) = self.class_plan(class, parent)?;
+        let key = text(key)?;
+        let known = self.class_plan(class, parent, &key, plan)?;
         let Some(rows) = known.array() else {
             return Ok(None);
         };
         if let Some(map) = packed(rows) {
             return match mapped(map, entries) {
-                Some(mapped) => self.apply_to(data, &mapped, Some(class)),
+                Some(mapped) => self.find_and_apply(data, &mapped, Some(class)),
                 None => Ok(None),
             };
         }
@@ -1135,7 +1162,7 @@ impl Denormalizer {
             let raw = value.map(copy).unwrap_or_default();
             arguments.push((copy(&row[1]), step, copy(&row[5]), raw));
         }
-        let Some(writes) = self.writes(&plan, entry, entries, parameters)? else {
+        let Some(writes) = self.writes(&key, entry, entries, parameters)? else {
             return Ok(None);
         };
         let errors = self.errors();
@@ -1167,7 +1194,7 @@ impl Denormalizer {
         }
         // PHP also writes the arguments of a refused constructor as properties.
         let object = blank(entry)?;
-        match self.writes(&plan, entry, entries, &[])? {
+        match self.writes(&key, entry, entries, &[])? {
             Some(writes) => self.write(&object, writes)?,
             None => return self.populate(data, class, object).map(Some),
         }
@@ -1428,7 +1455,7 @@ impl Denormalizer {
 // values. None leaves an unusual value on a path to PHP.
 fn gather(data: &Zval, paths: &[Zval]) -> PhpResult<Option<(Zval, Zval)>> {
     let mut rest = copy(data);
-    let mut first = array_of(rest.array().map_or(0, ZendHashTable::len));
+    let mut first = Zval::null();
     for [key, path] in paths.as_chunks::<2>().0 {
         let path = path.array().and_then(packed).unwrap_or_default();
         let value = match reach(&rest, path) {
@@ -1436,10 +1463,25 @@ fn gather(data: &Zval, paths: &[Zval]) -> PhpResult<Option<(Zval, Zval)>> {
             Some(None) => continue,
             None => return Ok(None),
         };
+        if first.is_null() {
+            first = array_of(rest.array().map_or(0, ZendHashTable::len));
+        }
         insert(&mut first, key, value)?;
         prune(&mut rest, path)?;
     }
+    if first.is_null() {
+        first = array_of(rest.array().map_or(0, ZendHashTable::len));
+    }
     Ok(Some((first, rest)))
+}
+
+// Whether something else than an array is on the first path of a class. This
+// is only a shortcut for gather().
+fn blocked(plan: &Zval, data: &Zval) -> bool {
+    plan.array()
+        .and_then(|rows| rows.get_index(0)?.array()?.get_index(1)?.array())
+        .and_then(packed)
+        .is_some_and(|path| reach(data, path).is_none())
 }
 
 // Add the entries whose key is still free. PHP handles the integer keys.
@@ -1817,6 +1859,18 @@ pub fn symfony_rust_denormalize_object(
     if xml && !convert {
         return Ok(None);
     }
+    if !is(normalizer, &[OBJECT]) {
+        return Ok(None);
+    }
+    let key = plan_key(class, None, &choices.groups);
+    let plan = stored(normalizer, &key);
+    // PHP builds the objects of this class, or reports the value in the way.
+    if plan
+        .as_ref()
+        .is_some_and(|plan| plan.is_null() || blocked(plan, data))
+    {
+        return Ok(None);
+    }
     let options = Options {
         groups: choices.groups,
         skip_null: None,
@@ -1838,7 +1892,7 @@ pub fn symfony_rust_denormalize_object(
         depth: 0,
         allowed: Default::default(),
     }
-    .apply(data, class)
+    .apply_to(data, class, None, &key, plan)
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
