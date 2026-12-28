@@ -208,6 +208,26 @@ final class SerializedPathTest extends TestCase
         }
     }
 
+    public function testTheConverterErrorComesAfterTheObjectIsUsed()
+    {
+        // The normalizer itself has no metadata, so only the converter sees the conflict.
+        $converter = new MetadataAwareNameConverter(new ClassMetadataFactory(new AttributeLoader()));
+        $serializer = new Serializer([new ObjectNormalizer(null, $converter, propertyTypeExtractor: new ReflectionExtractor())]);
+        $data = new PathConflict();
+        foreach (['read' => static fn () => $serializer->normalize($data), 'created' => static fn () => $serializer->denormalize(['value' => 2], PathConflict::class)] as $event => $operation) {
+            for ($i = 0; $i < 4; ++$i) {
+                PathConflict::$events = [];
+                try {
+                    $operation();
+                    self::fail('The attributes are incompatible.');
+                } catch (LogicException $e) {
+                    self::assertSame('Found SerializedName and SerializedPath attributes on property "value" of class "PathConflict".', $e->getMessage());
+                }
+                self::assertSame([$event], PathConflict::$events);
+            }
+        }
+    }
+
     public function testTwoPropertiesWithOnePathAreRejected()
     {
         for ($i = 0; $i < 3; ++$i) {
@@ -269,6 +289,33 @@ class PathAndName
     #[SerializedName('named')]
     #[SerializedPath('[p][q]')]
     public int $value = 1;
+}
+
+class PathConflict
+{
+    public static array $events = [];
+
+    #[SerializedName('named')]
+    #[SerializedPath('[p][q]')]
+    private int $value = 1;
+
+    public function __construct()
+    {
+        self::$events[] = 'created';
+    }
+
+    public function getValue(): int
+    {
+        self::$events[] = 'read';
+
+        return $this->value;
+    }
+
+    public function setValue(int $value): void
+    {
+        self::$events[] = 'written';
+        $this->value = $value;
+    }
 }
 
 class PathTwice

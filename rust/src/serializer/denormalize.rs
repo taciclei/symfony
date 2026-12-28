@@ -450,13 +450,16 @@ impl Denormalizer {
             let attribute = crate::subscriber::event_name(attribute)?;
             let mut key = copy(&attribute);
             if let Some(converter) = &converter {
-                let convert = |method, value: &Zval| {
+                let name = |method, value: &Zval| {
                     let (format, context) = (copy(&self.base.format), copy(&self.context));
                     let arguments = [copy(value), copy(&class_name), format, context];
-                    call(converter, method, arguments)
+                    convert(converter, method, arguments)
                 };
-                key = convert(c"normalize", &attribute)?;
-                if convert(c"denormalize", &key)?.str() != attribute.str() {
+                let Some(found) = name(c"normalize", &attribute) else {
+                    return Ok(None);
+                };
+                key = found;
+                if name(c"denormalize", &key).and_then(|name| name.string()) != attribute.string() {
                     return Ok(None);
                 }
             }
@@ -597,16 +600,16 @@ impl Denormalizer {
             let key = if converter.is_null() {
                 copy(&attribute)
             } else {
-                call(
-                    &converter,
-                    c"normalize",
-                    [
-                        copy(&attribute),
-                        copy(&name),
-                        copy(&self.base.format),
-                        copy(&context),
-                    ],
-                )?
+                let arguments = [
+                    copy(&attribute),
+                    copy(&name),
+                    copy(&self.base.format),
+                    copy(&context),
+                ];
+                match convert(&converter, c"normalize", arguments) {
+                    Some(key) => key,
+                    None => return Ok(None),
+                }
             };
             if !matches!(
                 crate::registry::key(&key)?,
@@ -711,15 +714,16 @@ impl Denormalizer {
         let mut attribute = copy(key);
         if !converter.is_null() {
             let convert = |method, value: &Zval| {
-                call(
-                    &converter,
-                    method,
-                    [copy(value), copy(&name), copy(&format), copy(&context)],
-                )
+                let arguments = [copy(value), copy(&name), copy(&format), copy(&context)];
+                convert(&converter, method, arguments)
             };
-            attribute = convert(c"denormalize", key)?;
+            let Some(converted) = convert(c"denormalize", key) else {
+                return Ok(None);
+            };
+            attribute = converted;
             if attribute.str() == key.str()
-                && convert(c"normalize", &attribute)?.str() != attribute.str()
+                && convert(c"normalize", &attribute).and_then(|name| name.string())
+                    != attribute.string()
             {
                 return Ok(None);
             }

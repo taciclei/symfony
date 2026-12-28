@@ -118,6 +118,16 @@ fn call<const N: usize>(receiver: &Zval, name: &CStr, mut args: [Zval; N]) -> Ph
         .ok_or_else(|| PhpException::from("Missing serializer method."))
 }
 
+// Call a name converter. PHP reports its error later, after it has read the
+// attributes or called the constructor.
+fn convert(converter: &Zval, method: &CStr, arguments: [Zval; 4]) -> Option<Zval> {
+    let name = call(converter, method, arguments).ok();
+    if name.is_none() {
+        drop(ExecutorGlobals::take_exception());
+    }
+    name
+}
+
 // The caller checks that the normalizer is an ObjectNormalizer.
 fn inherited<'a>(normalizer: &'a Zval, name: &'static str) -> Option<&'a Zval> {
     // SAFETY: The object owns the slot. The borrow ends before PHP code runs.
@@ -739,16 +749,16 @@ impl Run {
             } else if converter.is_null() {
                 copy(&attribute)
             } else {
-                call(
-                    &converter,
-                    c"normalize",
-                    [
-                        copy(&attribute),
-                        name.into_zval(false)?,
-                        copy(&self.format),
-                        copy(&context),
-                    ],
-                )?
+                let arguments = [
+                    copy(&attribute),
+                    name.into_zval(false)?,
+                    copy(&self.format),
+                    copy(&context),
+                ];
+                match convert(&converter, c"normalize", arguments) {
+                    Some(name) => name,
+                    None => return Ok(None),
+                }
             };
             if !name.is_array()
                 && !matches!(

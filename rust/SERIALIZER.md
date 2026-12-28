@@ -134,7 +134,7 @@ PHP still handles:
 
 An input with a scalar in the middle of a path is always an error. It takes 3.2 µs instead of 2.8 in PHP, as before. The first two objects of a class, read by a new normalizer, take 37.3 µs instead of 35.8 (38.9 before).
 
-A random comparison of 200,000 sequences of calls with overlapping paths, groups, names, maps, objects and invalid data found the same results, errors and order of the calls, with one exception that is older than this change. When a property has both a name and a path, the exception of the name converter can come before the getters or the constructor run. The [tests](tests/SerializedPathTest.php) run on both backends.
+A random comparison of 200,000 sequences of calls with overlapping paths, groups, names, maps, objects and invalid data found the same results, errors and order of the calls. The [tests](tests/SerializedPathTest.php) run on both backends.
 
 ## Limits
 
