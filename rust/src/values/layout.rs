@@ -43,12 +43,24 @@ impl<const N: usize> Layout<N> {
             layout = Self::resolve(object.ce, class_name, names)?;
             cache.set(layout);
         }
-        Some(layout.offsets.map(|offset| {
+        Some(layout.slots(object))
+    }
+
+    /// The same for the class of this layout only.
+    #[inline(always)]
+    pub(crate) fn read_known<'a>(&self, object: &'a Zval) -> Option<[&'a Zval; N]> {
+        let object = object.dereference().object()?;
+        std::ptr::eq(object.ce, self.class).then(|| self.slots(object))
+    }
+
+    #[inline(always)]
+    fn slots<'a>(&self, object: &'a ZendObject) -> [&'a Zval; N] {
+        self.offsets.map(|offset| {
             // SAFETY: The offset belongs to this exact class. The object owns
             // the slot, and no PHP code runs while it is borrowed. A lazy or
             // uninitialized object has undefined slots, which no reader accepts.
             unsafe { slot(object, offset) }
-        }))
+        })
     }
 
     pub(crate) fn offsets(&self) -> [usize; N] {

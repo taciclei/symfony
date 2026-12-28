@@ -1,7 +1,7 @@
 //! What ConstraintViolationBuilder needs for each violation, in the order of PHP.
-use super::constraints::Reason;
+use super::constraints::{Field, Reason};
 use crate::registry::copy;
-use crate::values::{slot, visit};
+use crate::values::{Entry, slot, visit};
 use ext_php_rs::boxed::ZBox;
 use ext_php_rs::ffi::{ZEND_ACC_ENUM, zend_hash_str_find, zend_property_info};
 use ext_php_rs::flags::DataType;
@@ -22,19 +22,31 @@ pub(super) struct Path<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) enum Step<'a> {
+    /// The path of the value that Rust validates.
+    Start(&'a [u8]),
     Property(&'a ZendStr),
     Key(&'a ZendStr),
     Index(u64),
 }
 
 impl Path<'_> {
-    fn write(&self, text: &mut Vec<u8>) {
+    /// The path of an item of the value.
+    pub(super) fn at<'b>(&'b self, entry: &Entry<'b>) -> Path<'b> {
+        Path {
+            parent: Some(self),
+            step: entry.key.map_or(Step::Index(entry.index), Step::Key),
+        }
+    }
+
+    /// Append this path to a text that contains it from this position.
+    pub(super) fn write(&self, text: &mut Vec<u8>, start: usize) {
         if let Some(parent) = self.parent {
-            parent.write(text);
+            parent.write(text, start);
         }
         match self.step {
+            Step::Start(path) => text.extend_from_slice(path),
             Step::Property(name) => {
-                if !text.is_empty() {
+                if text.len() > start {
                     text.push(b'.');
                 }
                 text.extend_from_slice(name.as_bytes());
@@ -65,7 +77,7 @@ pub(super) struct Failure {
 impl Failure {
     pub(super) fn new(constraint: &Zval, value: &Zval, path: &Path, reason: Reason) -> Self {
         let mut text = Vec::new();
-        path.write(&mut text);
+        path.write(&mut text, 0);
         Self {
             constraint,
             value: if value.is_null() {
@@ -148,6 +160,21 @@ impl Failure {
             }
             // The caller decides before it describes.
             Reason::Undecided(_) => return None,
+            Reason::Missing(field) | Reason::Extra(field) => {
+                let name = match field {
+                    // SAFETY: The fields or the value own this key.
+                    Field::Text(key) => quoted(unsafe { key.as_ref() }?.as_bytes()),
+                    Field::Index(index) => index.to_string().into_bytes(),
+                };
+                parameters.add("{{ field }}", text(&name))?;
+                match self.reason {
+                    Reason::Missing(_) => (
+                        "missingFieldsMessage",
+                        "2fa2158c-2a7f-484b-98aa-975522539ff8",
+                    ),
+                    _ => ("extraFieldsMessage", "7703c766-b5d5-4cef-ace7-ae0dd82304e9"),
+                }
+            }
             Reason::Duplicate(item) => {
                 // SAFETY: The item belongs to the value.
                 let item = unsafe { item.as_ref() }?;
@@ -376,6 +403,10 @@ fn format(value: &Zval) -> Option<Zval> {
     Some(text(&bytes))
 }
 
+fn quoted(text: &[u8]) -> Vec<u8> {
+    [b"\"", text, b"\""].concat()
+}
+
 fn write(value: &Zval, text: &mut Vec<u8>) -> Option<()> {
     match value.get_type() {
         DataType::Null => text.extend_from_slice(b"null"),
@@ -391,10 +422,7 @@ fn write(value: &Zval, text: &mut Vec<u8>) -> Option<()> {
         }
         DataType::String => {
             let string = value.zend_str()?.as_bytes();
-            text.reserve(string.len() + 2);
-            text.push(b'"');
-            text.extend_from_slice(string);
-            text.push(b'"');
+            text.extend_from_slice(&quoted(string));
         }
         DataType::Object(_) => {
             let object = value.object()?;

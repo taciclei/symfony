@@ -3489,6 +3489,18 @@ function symfony_rust_violations(object $validator, #[SensitiveParameter] mixed 
 {
 }
 
+function symfony_rust_validate_value(object $validator, #[SensitiveParameter] mixed $value, ?array $initialized, string|object|array|null $groups = null): bool|array|null
+{
+}
+
+function symfony_rust_validate_constraints(object $validator, #[SensitiveParameter] mixed $value, object|array $constraints, string|object|array|null $groups = null): bool|array
+{
+}
+
+function symfony_rust_validate_properties(object $context, #[SensitiveParameter] object $object, object $metadata, string $path, array $groups, int $position): int|false|null
+{
+}
+
 function symfony_rust_read_path(object|array $root, #[SensitiveParameter] mixed $path, array $cache): mixed
 {
 }

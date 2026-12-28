@@ -7,7 +7,7 @@ use super::{
     FOR_LIST, FOR_NUMBER, FOR_RANGE, FOR_RANGE_TEXT, FOR_REGEX, FOR_TYPE, FOR_TYPES, FOR_ULID,
     FOR_ULID_PATTERN, FOR_UNIQUE, FOR_URL, FOR_URL_HOST, FOR_URL_IP, FOR_URL_LIST,
     FOR_URL_RELATIVE, FOR_UUID, FOR_UUID_LOOSE, FOR_UUID_VARIANT, LONG, Proof, STARTED,
-    can_forget_pattern_error, forget_pattern_error, standard_casts,
+    can_forget_pattern_error, forget_pattern_error, has_class, standard_casts,
 };
 use crate::values::{Layout, packed, slot, visit};
 use ext_php_rs::flags::DataType;
@@ -33,6 +33,13 @@ const JSON: usize = 1 << 16;
 // IS_STR_INTERNED and IS_STR_VALID_UTF8
 const INTERNED: u32 = 1 << 6;
 const VALID_UTF8: u32 = 1 << 9;
+
+/// The key of an array.
+#[derive(Clone, Copy)]
+pub(super) enum Field {
+    Text(*const ZendStr),
+    Index(i64),
+}
 
 /// Why PHP adds a violation, with what the message needs.
 #[derive(Clone, Copy)]
@@ -61,6 +68,10 @@ pub(super) enum Reason {
     Many(usize),
     Type,
     Pattern,
+    /// The field of a `Collection` that is missing.
+    Missing(Field),
+    /// The field that a `Collection` does not expect.
+    Extra(Field),
     /// PHP parses this JSON once the rest of the proof is certain. The flag tells
     /// whether the same constraint has already checked it in another group.
     Undecided(bool),
@@ -79,6 +90,7 @@ impl Reason {
         Some(match self {
             // The invalid value is a string.
             Self::Undecided(_) => 0,
+            Self::Missing(Field::Index(_)) | Self::Extra(Field::Index(_)) => FOR_NUMBER,
             Self::Value(_) => number(value),
             Self::Comparison(_) => number(value) | number(option(constraint, "value")?) | FOR_KIND,
             Self::Outside | Self::Low | Self::High => FOR_NUMBER,
@@ -110,8 +122,9 @@ pub(super) enum Check {
     Failed(Reason),
     /// UuidValidator can add up to three violations.
     Several([Option<&'static str>; 3]),
-    /// The caller checks each item with the constraints of `All`.
-    Items,
+    /// The caller checks the items of `All`, or the fields of `Collection`. The
+    /// flags tell whether it can have extra or missing fields.
+    Composite(Option<(bool, bool)>),
 }
 
 impl Check {
@@ -144,6 +157,7 @@ enum Kind {
     Json,
     Ip,
     All,
+    Collection,
     Unique,
     Range,
     Choice,
@@ -182,6 +196,7 @@ pub(super) enum Validator {
     Json,
     Ip,
     All,
+    Collection,
     Unique,
 }
 
@@ -230,12 +245,61 @@ impl Validator {
             Json,
             Ip,
             All,
+            Collection,
             Unique
         )
     }
 }
 
 const FIELDS: usize = 7;
+const ALL: &[u8] = br"Symfony\Component\Validator\Constraints\All";
+const COLLECTION: &[u8] = br"Symfony\Component\Validator\Constraints\Collection";
+const REQUIRED: &[u8] = br"Symfony\Component\Validator\Constraints\Required";
+const OPTIONAL: &[u8] = br"Symfony\Component\Validator\Constraints\Optional";
+
+/// Whether PHP applies this constraint again in each group.
+pub(super) fn is_composite(constraint: &Zval) -> bool {
+    has_class(constraint, ALL) || has_class(constraint, COLLECTION)
+}
+
+/// Whether a `Collection` needs this field.
+pub(super) fn is_required(field: &Zval) -> Option<bool> {
+    let required = has_class(field, REQUIRED);
+    (required || has_class(field, OPTIONAL)).then_some(required)
+}
+
+/// Whether Rust knows this constraint and the ones that it contains.
+pub(super) fn is_known(known: &mut Vec<Known>, constraint: &Zval) -> bool {
+    let Some(object) = constraint.object() else {
+        return false;
+    };
+    let Some(kind) = Known::find(known, object).map(|known| known.kind) else {
+        return false;
+    };
+    let mut all = |constraints: &Zval| {
+        constraints.array().is_some_and(|constraints| {
+            visit(constraints, |entry| {
+                is_known(known, entry.value.dereference())
+            })
+        })
+    };
+    match kind {
+        Kind::All => option(object, "constraints").is_some_and(all),
+        Kind::Collection => option(object, "fields")
+            .and_then(Zval::array)
+            .is_some_and(|fields| {
+                visit(fields, |entry| {
+                    let field = entry.value.dereference();
+                    is_required(field).is_some()
+                        && field
+                            .object()
+                            .and_then(|field| option(field, "constraints"))
+                            .is_some_and(&mut all)
+                })
+            }),
+        _ => true,
+    }
+}
 
 /// A constraint class with its slots, valid until the end of the request.
 #[derive(Clone, Copy)]
@@ -249,6 +313,18 @@ impl Known {
     #[inline]
     pub(super) fn is(&self, class: *const ClassEntry) -> bool {
         std::ptr::eq(self.class, class)
+    }
+
+    /// What Rust knows about the class of a constraint.
+    #[inline(always)]
+    pub(super) fn find(known: &mut Vec<Self>, constraint: &ZendObject) -> Option<Self> {
+        let class = constraint.ce;
+        if let Some(known) = known.iter().find(|known| known.is(class)) {
+            return Some(*known);
+        }
+        let new = Self::resolve(class)?;
+        known.push(new);
+        Some(new)
     }
 
     #[cold]
@@ -349,6 +425,10 @@ impl Known {
                 b"Json" => (Kind::Json, &[]),
                 b"Ip" => (Kind::Ip, &["version", "normalizer"]),
                 b"All" => (Kind::All, &[]),
+                b"Collection" => (
+                    Kind::Collection,
+                    &["allowExtraFields", "allowMissingFields"],
+                ),
                 b"Unique" => (
                     Kind::Unique,
                     &["fields", "normalizer", "errorPath", "stopOnFirstError"],
@@ -401,6 +481,7 @@ impl Known {
             Kind::Json => Validator::Json,
             Kind::Ip => Validator::Ip,
             Kind::All => Validator::All,
+            Kind::Collection => Validator::Collection,
             Kind::Unique => Validator::Unique,
         }
     }
@@ -555,7 +636,7 @@ fn characters(text: &[u8]) -> usize {
         .sum()
 }
 
-impl Proof<'_> {
+impl<const PART: bool> Proof<'_, PART> {
     /// Whether PHP has already called these functions. If not, it also has to
     /// validate this value, so do not read a long text before.
     fn has_called(&mut self, functions: u32, text: &[u8]) -> bool {
@@ -877,7 +958,8 @@ impl Proof<'_> {
                 };
                 Check::new(valid, Reason::Value("b1b427ae-9f6f-41b0-aa9b-84511fbb3c5b"))
             }
-            Kind::All => Check::Items,
+            Kind::All => Check::Composite(None),
+            Kind::Collection => Check::Composite(Some((field(0).bool()?, field(1).bool()?))),
             Kind::Unique => {
                 let values = value.array()?;
                 if !field(0).array()?.is_empty()
