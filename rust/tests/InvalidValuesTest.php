@@ -10,9 +10,9 @@
  */
 
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\PropertyInfo\PropertyInfoExtractor;
+use Symfony\Component\PropertyInfo\PropertyTypeExtractorInterface;
 use Symfony\Component\Serializer\Exception\MissingConstructorArgumentsException;
 use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
 use Symfony\Component\Serializer\Exception\PartialDenormalizationException;
@@ -20,6 +20,7 @@ use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
 use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
+use Symfony\Component\TypeInfo\Type;
 
 final class InvalidValuesTest extends TestCase
 {
@@ -28,7 +29,17 @@ final class InvalidValuesTest extends TestCase
     protected function setUp(): void
     {
         $reflection = new ReflectionExtractor();
-        $types = new PropertyInfoExtractor([$reflection], [new PhpDocExtractor(), $reflection], [], [$reflection], [$reflection]);
+        $lists = new class implements PropertyTypeExtractorInterface {
+            public function getType(string $class, string $property, array $context = []): ?Type
+            {
+                return match ([$class, $property]) {
+                    [InvalidOrder::class, 'tags'] => Type::array(Type::string()),
+                    [InvalidOrder::class, 'lines'] => Type::array(Type::object(InvalidLine::class)),
+                    default => null,
+                };
+            }
+        };
+        $types = new PropertyInfoExtractor([$reflection], [$lists, $reflection], [], [$reflection], [$reflection]);
         $this->serializer = new Serializer([new DateTimeNormalizer(), new ArrayDenormalizer(), new ObjectNormalizer(propertyTypeExtractor: $types)]);
         $line = ['sku' => 'a', 'quantity' => 1];
         // Rust takes over after the first object of each class.
@@ -136,9 +147,7 @@ class InvalidOrder
 
     public int $id = 0;
     public float $total = 0.0;
-    /** @var string[] */
     public array $tags = [];
-    /** @var InvalidLine[] */
     public array $lines = [];
     public int|string $code = 0;
     private ?string $note = null;
