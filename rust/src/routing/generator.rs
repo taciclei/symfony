@@ -36,6 +36,7 @@ extern "C" fn symfony_route_generator_reset() {
     crate::validator::reset();
     crate::serializer::reset();
     crate::json_streamer::reset();
+    crate::dispatch::reset();
 }
 
 /// PHP generates the first URL of a request, so it binds the functions that it

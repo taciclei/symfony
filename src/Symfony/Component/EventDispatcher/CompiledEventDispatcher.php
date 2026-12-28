@@ -15,6 +15,7 @@ use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\StoppableEventInterface;
 
 use function symfony_rust_compiled_call as dispatchFirst;
+use function symfony_rust_compiled_dispatch as dispatchResolved;
 
 /**
  * Dispatches events to listeners a container described at compile time.
@@ -50,11 +51,11 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
             return $this->dispatcher->dispatch($event, $eventName);
         }
 
+        // Rust runs the first dispatch, except after an event that was stopped.
         if (null === $listeners = $this->optimized[$eventName] ?? null) {
-            if (\defined('SYMFONY_RUST_ABI_1') && dispatchFirst($this, $event, $eventName)) {
+            if (\defined('SYMFONY_RUST_COMPILED_FRAME') && dispatchFirst($this, $event, $eventName)) {
                 return $event;
             }
-
             $listeners = $this->optimize($eventName);
         }
 
@@ -62,32 +63,29 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
             return $event;
         }
 
-        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_compiled_store')) {
-            if ($event instanceof StoppableEventInterface) {
-                if ($event->isPropagationStopped()) {
-                    return $event;
+        if (!$event instanceof StoppableEventInterface) {
+            if (\is_array($listeners)) {
+                foreach ($listeners as $listener) {
+                    $listener($event, $eventName, $this);
                 }
-
-                return symfony_rust_compiled_dispatch([], [&$event, &$eventName, $this], $listeners, true);
-            }
-
-            if ($listeners instanceof \Closure) {
+            } else {
                 $listeners($event, $eventName, $this);
-
-                return $event;
-            }
-
-            foreach ($listeners as $listener) {
-                $listener($event, $eventName, $this);
             }
 
             return $event;
         }
 
-        $stoppable = $event instanceof StoppableEventInterface;
+        if (\defined('SYMFONY_RUST_COMPILED_FRAME')) {
+            // Rust reads the event and its name from this frame. It leaves the
+            // listeners that take an argument by reference to PHP.
+            if (true === $done = dispatchResolved([], [], $listeners, true)) {
+                return $event;
+            }
+            $listeners = \is_array($listeners) ? \array_slice($listeners, $done) : [$listeners];
+        }
 
         foreach ($listeners as $listener) {
-            if ($stoppable && $event->isPropagationStopped()) {
+            if ($event->isPropagationStopped()) {
                 break;
             }
 
@@ -218,23 +216,6 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
      */
     private function optimize(string $eventName): array
     {
-        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_compiled_store')) {
-            return symfony_rust_compiled_optimize([&$this->optimized], $this->listeners, $eventName,
-                function ($id, $method, $i) use ($eventName): \Closure {
-                    return function (...$args) use ($eventName, $i, $id, $method) {
-                        symfony_rust_compiled_call([
-                            fn ($listener) => symfony_rust_compiled_store([&$this->optimized, $this->listeners], $eventName, $i, $listener),
-                        ], $eventName, $i,
-                            fn () => symfony_rust_compiled_service([fn () => [&$this->services]], $this->locator, $id),
-                            static fn ($service) => $service->$method(...), $args);
-                    };
-                }, static function ($values) {
-                    foreach ($values as $key => $value) {
-                        yield $key => $value;
-                    }
-                });
-        }
-
         $this->optimized[$eventName] = [];
         $i = 0;
 

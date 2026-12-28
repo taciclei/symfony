@@ -155,9 +155,9 @@ The rows of this page that register a listener or a subscriber were measured bef
 
 [CompiledEventDispatcher](../src/Symfony/Component/EventDispatcher/CompiledEventDispatcher.php) reads the current delegate before consulting its cache. [Rust](src/compiled.rs) resolves a service only when reached. It releases the reference to the service cache before calling the locator and opens the current property again when the locator returns. The listener cache is opened only for publication. This lets a locator or a listener clone the dispatcher and call `shutdown()` on its copy without resetting the original. A reset on the original still takes effect.
 
-Rust checks the compiled map and the live cache before replacing a one-element list with its bound closure. A generator can dispatch a partial list between yields. Sparse and partially built lists keep their entries and order. The first call still uses the variadic wrapper. On subsequent calls PHP invokes a resolved closure directly for ordinary events, preserving by-reference parameters. For stoppable events PHP checks the first flag after selecting the list. Rust calls each listener and checks propagation before each subsequent call.
+PHP builds the lists that a first dispatch in Rust cannot store. Once a list is resolved, PHP calls the listeners of an ordinary event itself, because a call from Rust costs as much as one from PHP. For stoppable events Rust checks propagation before each listener and calls it.
 
-For stoppable events, a [direct handler](src/zend_bridge.c) and [Rust](src/dispatch.rs) reuse the standard dispatcher's checked call path for one closure or a list of up to 32. They copy the current event and name only after validating that every closure accepts its arguments by value. PHP has already checked the first listener, so a custom `isPropagationStopped()` is not called twice. Longer lists, observed calls and unsupported listeners use the [general call path](src/compiled.rs), which preserves the argument references. An exception ends the dispatch without retrying the call. Older binaries without the store helper retain PHP listener preparation.
+The [direct handler](src/zend_bridge.c) reads the event and its name from the frame of `dispatch()`, and [Rust](src/dispatch/compiled.rs) prepares one listener at a time. An event stopped early costs the same for 1 or 100 listeners. A listener with a by-reference parameter ends the work of Rust, and PHP continues at its position. An exception ends the dispatch without retrying the call.
 
 [Eight tests](tests/CompiledListenerTest.php) exercise clone isolation, suspension, exceptions, reentrant construction, references and propagation. Two fail against the [previous sources and binary](https://github.com/taciclei/symfony/commit/af26228facb185e00ce54ee028da4827d8291b31). A separate local comparison ran 4,096 seeded scenarios with four dispatches each. The PHP adapter, the candidate and the previous binary with the updated adapter matched the pinned results on PHP 8.5.6. The PHP 8.5.14 debug build matched its own reference.
 
@@ -165,7 +165,21 @@ A separate macOS arm64 run instrumented PHP 8.5.14 NTS and the existing C bridge
 
 The [six public workloads](PERFORMANCE.md#dispatcher-calls) check both returned event identity and the expected number of calls. Each workload warms its cache once. They exclude initial resolution. Events that continue through a propagation check still pay for the transition into the extension. Small differences on ordinary lists can change sign between runs.
 
-In a [separate comparison](performance/compiled-listener-comparison.csv) on PHP 8.5.6 NTS with CLI OPcache on macOS arm64, `compiledStoppable` took 132.81 ns with pinned Symfony, 234.73 ns with `ac57110677` and 222.11 ns with `c8131abf90`. These are medians over 21 rounds of 65,000 calls, rotating the three processes. The new path took less time in all 21 rounds against the previous extension. Its median was still 67.2% higher than pinned PHP. The PHP adapter still builds a reference array and enters the extension for the call.
+In a [separate comparison](performance/compiled-listener-comparison.csv) on PHP 8.5.6 NTS with CLI OPcache on macOS arm64, `compiledStoppable` took 132.81 ns with pinned Symfony, 234.73 ns with `ac57110677` and 222.11 ns with `c8131abf90`. These are medians over 21 rounds of 65,000 calls, rotating the three processes. The new path took less time in all 21 rounds against the previous extension. Its median was still 67.2% higher than pinned PHP. The PHP adapter built a reference array and entered the extension for the call.
+
+Without this array, and with ordinary events left to PHP, the lowest of 11 rounds of 20,000 calls and the instructions per call are:
+
+| Dispatch | Pinned PHP | Before | Now |
+| --- | ---: | ---: | ---: |
+| `compiledStoppable` | 132 ns | 191 ns | 136 ns |
+| `compiledFourListeners` | 242 ns | 238 ns | 238 ns |
+| `compiledEmpty` | 71 ns | 76 ns | 76 ns |
+| Stoppable, one listener | 1,958 | 2,852 | 1,960 |
+| Stoppable, 4 listeners | 4,519 | 4,773 | 3,682 |
+| Stoppable, 100 listeners | 85,060 | 205,889 | 56,709 |
+| Already stopped, 100 listeners | 1,485 | 14,013 | 1,385 |
+
+An empty dispatch has the same number of instructions as in PHP. The remaining difference is 2 to 5 ns.
 
 The 4,096 seeded scenarios matched pinned PHP with JIT off, with tracing JIT and on PHP 8.5.14 debug. The 288 original EventDispatcher tests and 79 additional listener and clone cases passed on the debug build. These tests and the same scenarios also passed with AddressSanitizer enabled for PHP 8.5.14 and the Zend bridge. The Rust library used its normal release settings. This run disabled Zend's allocator and leak detection.
 
@@ -195,9 +209,9 @@ PHP-FPM builds the dispatcher again for each request, so the first dispatch of a
 
 These are the lowest of 22 rounds on PHP 8.5.6 with CLI OPcache, macOS arm64, with a small locator written in PHP.
 
-A by-reference parameter, a magic, static or inaccessible method and a generator in the map use the wrappers of PHP from that listener on. A stopped event or an exception stores nothing, and the next dispatch starts again with the services already fetched. The dispatcher no longer raises a warning when a listener declares its third parameter by reference.
+A by-reference parameter, a magic, static or inaccessible method and a generator in the map use the wrappers of PHP from that listener on. An exception stores nothing, and the next dispatch starts again with the services already fetched. After a stopped event, the next dispatch uses the wrappers of PHP, so that an event stopped each time does not repeat the first dispatch. A nested dispatch that is stopped builds these wrappers at once, for the outer dispatch. The dispatcher no longer raises a warning when a listener declares its third parameter by reference.
 
-The [added tests](tests/CompiledFirstDispatchTest.php) run on both backends. A local comparison of 100,000 random dispatchers, with nested dispatches, exceptions and shutdowns, found 8 differences, against 6,900 with the previous extension. PHP forgets some listeners when the locator, or a nested dispatch of the same event, shuts the dispatcher down in the middle of a first dispatch. Rust can run them all.
+The tests of the [first](tests/CompiledFirstDispatchTest.php) and [following](tests/CompiledRepeatedDispatchTest.php) dispatches run on both backends. A local comparison of 100,000 random dispatchers, with nested dispatches, exceptions and shutdowns, found 8 differences, against 6,900 with the previous extension. PHP forgets some listeners when the locator, or a nested dispatch of the same event, shuts the dispatcher down in the middle of a first dispatch. Rust can run them all.
 
 ## Repeated listeners
 
