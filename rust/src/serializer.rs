@@ -21,6 +21,7 @@ const OBJECT: &str = r"Symfony\Component\Serializer\Normalizer\ObjectNormalizer"
 const SERIALIZER: &str = r"Symfony\Component\Serializer\Serializer";
 const METADATA: &str = r"Symfony\Component\Serializer\Mapping\AttributeMetadata";
 const ACCESSOR: &str = r"Symfony\Component\PropertyAccess\PropertyAccessor";
+const DISCRIMINATOR: &str = r"Symfony\Component\Serializer\Mapping\ClassDiscriminatorMapping";
 const DATES: &str = r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer";
 const COUNTERS: &str = "circular_reference_limit_counters";
 // Leave deeper graphs to PHP, which checks its own stack limit.
@@ -90,6 +91,10 @@ pub(crate) fn find_bytes<'a>(table: &'a ZendHashTable, key: &[u8]) -> Option<&'a
     // SAFETY: Both are live. The table owns the value, and no PHP code runs.
     unsafe { zend_hash_str_find(table, key.as_ptr().cast(), key.len()).as_ref() }
         .map(Zval::dereference)
+}
+
+fn entry<'a>(context: &'a Zval, name: &str) -> Option<&'a Zval> {
+    find_bytes(context.array()?, name.as_bytes())
 }
 
 fn call<const N: usize>(receiver: &Zval, name: &CStr, mut args: [Zval; N]) -> PhpResult<Zval> {
@@ -435,10 +440,7 @@ impl Run {
     fn child_context(&self) -> PhpResult<Zval> {
         let mut context = copy(&self.context);
         for name in ["_read_attributes", "cache_key"] {
-            let known = context
-                .array()
-                .is_some_and(|array| array.get(name).is_some());
-            if !known {
+            if entry(&context, name).is_none() {
                 let value = if name != "cache_key" {
                     Zval::from(true)
                 } else if let Some(key) = self.cache_key.get() {
@@ -455,9 +457,9 @@ impl Run {
             }
         }
         let name = COUNTERS.into_zval(false)?;
-        let mut counters = crate::registry::get(&context, &name)?.unwrap_or_else(Zval::new_array);
-        let mut key = crate::registry::get(&context, &"cache_key".into_zval(false)?)?
-            .and_then(|key| key.string())
+        let mut counters = entry(&context, COUNTERS).map_or_else(Zval::new_array, copy);
+        let mut key = entry(&context, "cache_key")
+            .and_then(Zval::string)
             .ok_or_else(|| PhpException::from("Missing cache key."))?;
         for (id, attribute, own) in &self.path {
             insert(
@@ -603,10 +605,28 @@ impl Run {
         if name == "stdClass" || !self.known()? {
             return Ok(None);
         }
-        if let Some(resolver) = self.resolver()
-            && !call(&resolver, c"getmappingformappedobject", [copy(data)])?.is_null()
-        {
-            return Ok(None);
+        let (mut type_property, mut type_reading) = (Zval::null(), Zval::null());
+        if let Some(resolver) = self.resolver() {
+            let mapping = call(&resolver, c"getmappingformappedobject", [copy(data)])?;
+            if !mapping.is_null() {
+                if !is(&mapping, &[DISCRIMINATOR]) {
+                    return Ok(None);
+                }
+                type_property = call(&mapping, c"gettypeproperty", [])?;
+                let name = name.into_zval(false)?;
+                type_reading = call(&resolver, c"gettypeformappedobject", [name])?;
+                let declared = data.dereference().object().is_some_and(|object| {
+                    object
+                        .get_class_entry()
+                        .properties_info
+                        .get(type_property.str().unwrap_or_default())
+                        .is_some()
+                });
+                // The value of the property can choose among several types.
+                if declared || !type_reading.is_string() {
+                    type_reading = Zval::new_array();
+                }
+            }
         }
         let context = self.child_context()?;
         let attributes = scoped(
@@ -663,11 +683,15 @@ impl Run {
             {
                 return Ok(None);
             }
-            let direct = attribute.zend_str().is_some_and(|name| {
-                // SAFETY: The object owns its class. No PHP code runs.
-                !unsafe { symfony_zend_property_method(data.dereference(), name) }
-            });
-            for value in [attribute, name, Zval::from(direct), own] {
+            let reading = if type_property.is_string() && attribute.str() == type_property.str() {
+                copy(&type_reading)
+            } else {
+                Zval::from(attribute.zend_str().is_some_and(|name| {
+                    // SAFETY: The object owns its class. No PHP code runs.
+                    !unsafe { symfony_zend_property_method(data.dereference(), name) }
+                }))
+            };
+            for value in [attribute, name, reading, own] {
                 crate::listener_array(&mut plan)?.push(value)?;
             }
         }
@@ -987,6 +1011,18 @@ impl Run {
         let mut values = Vec::with_capacity(rows.len() / 4);
         let mut undecided = false;
         for row in rows.as_chunks::<4>().0 {
+            if row[2].is_string() || row[2].is_array() {
+                let value = self.mapped_type(data, &row[2])?;
+                // The list can also have the property itself.
+                match values
+                    .iter_mut()
+                    .find(|(seen, _): &&mut (&[Zval; 4], _)| seen[0].str() == row[0].str())
+                {
+                    Some(seen) => seen.1 = value,
+                    None => values.push((row, value)),
+                }
+                continue;
+            }
             let slot = row[0]
                 .zend_str()
                 .filter(|_| row[2].bool() == Some(true))
@@ -1029,6 +1065,22 @@ impl Run {
         }
         self.path.pop();
         Ok(Some(result))
+    }
+
+    // The type that the discriminator map gives to an object. A string is the
+    // type of all the objects of the class without a dynamic property.
+    fn mapped_type(&self, data: &Zval, reading: &Zval) -> PhpResult<Zval> {
+        const LAZY: u32 = 3 << 30;
+        let plain = data
+            .dereference()
+            .object()
+            .is_some_and(|object| object.properties.is_null() && object.extra_flags & LAZY == 0);
+        match self.resolver() {
+            Some(resolver) if !plain || !reading.is_string() => {
+                call(&resolver, c"gettypeformappedobject", [copy(data)])
+            }
+            _ => Ok(copy(reading)),
+        }
     }
 
     fn skips_null(&mut self) -> bool {
