@@ -24,6 +24,7 @@ thread_local! {
     static PATH_TABLE: Cell<*const ZendHashTable> = const { Cell::new(std::ptr::null()) };
     static FUNCTIONS: Cell<u32> = const { Cell::new(0) };
     static STARTED: Cell<bool> = const { Cell::new(false) };
+    static COMPILED: Cell<bool> = const { Cell::new(false) };
 }
 
 #[unsafe(no_mangle)]
@@ -33,6 +34,7 @@ extern "C" fn symfony_route_generator_reset() {
     PATH_TABLE.set(std::ptr::null());
     FUNCTIONS.set(0);
     STARTED.set(false);
+    COMPILED.set(false);
     crate::validator::reset();
     crate::serializer::reset();
     crate::json_streamer::reset();
@@ -673,7 +675,9 @@ fn generate(
     kind: &Zval,
     complete: bool,
 ) -> Option<Zval> {
-    if !STARTED.get() {
+    // The compiled generator calls some functions itself, so it also needs a
+    // first URL when PHP has already generated one with the other generator.
+    if !COMPILED.replace(true) || !STARTED.get() {
         return None;
     }
     let mut kind = kind.dereference().long()?;
