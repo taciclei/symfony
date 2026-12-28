@@ -1,6 +1,6 @@
 //! Validate the known properties of an object whose other parts need PHP.
 //! PHP keeps the class, the unknown properties and the order of both.
-use super::constraints::Known;
+use super::constraints::{self, Known};
 use super::violations::{Failure, Path, Step};
 use super::{
     CASCADE, CONSTRAINTS, ENCODINGS, Groups, PROXIES, Proof, Refusal, STARTED, USELESS, WAITING,
@@ -257,10 +257,7 @@ fn is_known(known: &mut Vec<Known>, metadata: &[Zval], groups: Groups) -> Option
                     groups
                         .select(constraints, |constraint, _| {
                             count += 1;
-                            constraint
-                                .dereference()
-                                .object()
-                                .is_some_and(|constraint| Known::find(known, constraint).is_some())
+                            constraints::is_known(known, constraint.dereference())
                         })
                         .unwrap_or(false)
                 })
@@ -366,7 +363,7 @@ impl Node<'_> {
         if initialize {
             stop = stop.min(start + 1);
         }
-        let mut proof = Proof::new(
+        let mut proof = Proof::<true>::new(
             groups,
             loaded_metadata(metadata)?,
             created_validators(validators)?,

@@ -600,7 +600,7 @@ class RecursiveContextualValidator implements ContextualValidatorInterface
     {
         $properties = $metadata->getConstrainedProperties();
         $position = 0;
-        while (null !== $position = validateProperties($this->context, $object, $metadata, $propertyPath, $groups, $position)) {
+        while (null !== $position = \function_exists('symfony_rust_validate_properties') ? validateProperties($this->context, $object, $metadata, $propertyPath, $groups, $position) : false) {
             if (false === $position) {
                 $this->hasKnownProperties = false;
 

@@ -1,7 +1,7 @@
 //! Validate a whole object in one call, and describe each violation for PHP.
 //! Every case that is not certain is left to PHP before anything runs.
 use crate::registry::copy;
-use crate::values::{Layout, builtin_function, lookup_string, packed, slot, visit};
+use crate::values::{Entry, Layout, builtin_function, lookup_string, packed, slot, visit};
 use ext_php_rs::ffi::{
     ZEND_ACC_PRIVATE, ZEND_ACC_STATIC, std_object_handlers, zend_hash_find, zend_hash_str_find,
     zend_property_info, zend_read_static_property,
@@ -21,7 +21,7 @@ mod text;
 mod url;
 mod violations;
 
-use constraints::{Check, Reason};
+use constraints::{Check, Field, Reason};
 use nodes::{Marks, Memory};
 use violations::{Failure, Path, Step, list, option};
 
@@ -473,7 +473,8 @@ fn property_metadata(metadata: &Zval) -> Option<[&Zval; 7]> {
     })
 }
 
-struct Proof<'a> {
+/// `PART` if PHP validates another part of the value, so that the context counts.
+struct Proof<'a, const PART: bool> {
     groups: Groups<'a>,
     metadata: &'a ZendHashTable,
     validators: &'a ZendHashTable,
@@ -505,9 +506,15 @@ struct Proof<'a> {
     /// What the context remembers, if PHP validates a part of the value.
     memory: Option<Memory<'a>>,
     marks: Option<Marks>,
+    /// The items of the lists that this proof has read.
+    items: usize,
+    /// The items of a list after which the proof stops if PHP has to bind a
+    /// function anyway, and whether it has stopped.
+    limit: usize,
+    stopped: bool,
 }
 
-impl<'a> Proof<'a> {
+impl<'a, const PART: bool> Proof<'a, PART> {
     #[inline(always)]
     fn new(
         groups: Groups<'a>,
@@ -535,14 +542,17 @@ impl<'a> Proof<'a> {
             proxies: [None; 2],
             memory: None,
             marks: None,
+            items: 0,
+            limit: usize::MAX,
+            stopped: false,
         }
     }
 }
 
-impl Proof<'_> {
+impl<const PART: bool> Proof<'_, PART> {
     fn object(&mut self, value: &Zval, path: Option<&Path>, depth: u32) -> Option<()> {
         let object = value.object()?;
-        if let Some(marks) = &mut self.marks {
+        if PART && let Some(marks) = &mut self.marks {
             // SAFETY: A live object keeps its class, which owns its name.
             let metadata = unsafe { find(self.metadata, object.ce.as_ref()?.name)? };
             marks.set_node(value, object, metadata.dereference(), path);
@@ -551,12 +561,13 @@ impl Proof<'_> {
         if !self.seen.insert(object) {
             return Some(());
         }
-        if let Some(memory) = self.memory
+        if PART
+            && let Some(memory) = self.memory
             && let Some(names) = memory.objects.get_index(i64::from(object.handle))
         {
             return self.groups.are_in(names.array()?).then_some(());
         }
-        if let Some(marks) = &mut self.marks {
+        if PART && let Some(marks) = &mut self.marks {
             marks.add_object(value);
         }
         if let Some(visited) = &mut self.visited {
@@ -659,7 +670,7 @@ impl Proof<'_> {
         };
         let null = Zval::new();
         let value = property_value(object, name, &null)?;
-        if let Some(marks) = &mut self.marks {
+        if PART && let Some(marks) = &mut self.marks {
             marks.set_node(value, object, metadata.dereference(), Some(&path));
             marks.set_property(object, name.zend_str()?)?;
         }
@@ -724,8 +735,8 @@ impl Proof<'_> {
         path: &Path,
         group: &[u8],
     ) -> Option<()> {
-        if let Some(marks) = &mut self.marks {
-            let composite = has_class(constraint, constraints::ALL);
+        if PART && let Some(marks) = &mut self.marks {
+            let composite = constraints::is_composite(constraint);
             marks.add_constraint(constraint, composite.then_some(group), self.memory)?;
         }
         // PHP does not repeat a constraint that has failed in another group.
@@ -738,21 +749,27 @@ impl Proof<'_> {
                 repeated = true;
             }
         }
-        self.apply(constraint, value, path, group)?;
+        self.apply(constraint, value, path, group, false)?;
         if repeated && let Some(failure) = self.failures.last_mut() {
             failure.repeat();
         }
         Some(())
     }
 
-    #[inline]
-    fn apply(&mut self, constraint: &Zval, value: &Zval, path: &Path, group: &[u8]) -> Option<()> {
+    #[inline(never)]
+    fn apply(
+        &mut self,
+        constraint: &Zval,
+        value: &Zval,
+        path: &Path,
+        group: &[u8],
+        nested: bool,
+    ) -> Option<()> {
         let object = constraint.object()?;
-        let Some(position) = constraints::Known::find(self.known, object) else {
+        let Some(known) = constraints::Known::find(self.known, object) else {
             self.open = true;
             return None;
         };
-        let known = self.known[position];
         let validator = known.validator();
         if self.recognized & validator.bit() == 0 {
             let instance = self.validators.get(validator.name())?.dereference();
@@ -772,71 +789,140 @@ impl Proof<'_> {
             Check::Several(codes) => codes.into_iter().flatten().try_for_each(|code| {
                 self.fail(constraint, object, value, path, Reason::Value(code))
             }),
-            Check::Items => {
-                // PHP checks it again in another group.
-                let key = (
-                    std::ptr::from_ref(object),
-                    std::ptr::from_ref(value),
-                    group.to_vec(),
-                );
-                if let Some(undecided) = self.composites.get(&key) {
-                    return (!undecided).then_some(());
-                }
-                let count = self.failures.len();
-                self.items(option(object, "constraints")?, value, path, group)?;
-                if self.failures.len() != count {
-                    let undecided = self.failures[count..].iter().any(Failure::is_undecided);
-                    self.composites.insert(key, undecided);
-                }
-                Some(())
+            Check::Composite(fields) => {
+                self.composite(constraint, value, path, group, fields, nested)
             }
         }
     }
 
-    /// Apply the constraints of `All` to each item that is not an object or an
-    /// array. The older function leaves them to PHP.
+    /// Apply `All`, or `Collection` with the flags of its fields.
+    #[inline(never)]
+    fn composite(
+        &mut self,
+        constraint: &Zval,
+        value: &Zval,
+        path: &Path,
+        group: &[u8],
+        fields: Option<(bool, bool)>,
+        nested: bool,
+    ) -> Option<()> {
+        let object = constraint.object()?;
+        let read = |proof: &mut Self| match fields {
+            Some(flags) => proof.fields(object, constraint, value, path, group, flags),
+            None => proof.items(option(object, "constraints")?, value, path, group),
+        };
+        // PHP checks it again in another group. It repeats one inside another
+        // constraint, even for an array that several rows share.
+        if nested {
+            return read(self);
+        }
+        let key = (
+            std::ptr::from_ref(object),
+            std::ptr::from_ref(value),
+            group.to_vec(),
+        );
+        if let Some(undecided) = self.composites.get(&key) {
+            return (!undecided).then_some(());
+        }
+        let count = self.failures.len();
+        read(self)?;
+        if self.failures.len() != count {
+            let undecided = self.failures[count..].iter().any(Failure::is_undecided);
+            self.composites.insert(key, undecided);
+        }
+        Some(())
+    }
+
+    /// Apply the constraints of `All` to each item that is not an object. The
+    /// older function leaves them to PHP.
     fn items(&mut self, constraints: &Zval, value: &Zval, path: &Path, group: &[u8]) -> Option<()> {
         self.translator?;
         let values = value.array()?;
         // A late refusal would waste the checks of a long list.
-        if !visit(values, |entry| {
-            let item = entry.value.dereference();
-            item.is_null() || item.is_scalar()
+        if !visit(values, |entry| is_plain(entry.value.dereference())) {
+            return None;
+        }
+        let selected = select(packed(constraints.array()?)?, group)?;
+        self.items += values.len();
+        let mut remaining = self.limit;
+        visit(values, |entry| {
+            if remaining == 0 && self.functions & !STARTED.get() != 0 {
+                self.stopped = true;
+                return false;
+            }
+            remaining = remaining.saturating_sub(1);
+            let path = path.at(&entry);
+            self.nested(&selected, entry.value.dereference(), &path, group)
+                .is_some()
+        })
+        .then_some(())
+    }
+
+    /// Apply the constraints of each field of a `Collection`.
+    fn fields(
+        &mut self,
+        object: &ZendObject,
+        constraint: &Zval,
+        value: &Zval,
+        path: &Path,
+        group: &[u8],
+        (extra, missing): (bool, bool),
+    ) -> Option<()> {
+        self.translator?;
+        let values = value.array()?;
+        let fields = option(object, "fields")?.array()?;
+        let field = |key: Option<&ZendStr>, index: u64| {
+            key.map_or(Field::Index(index.cast_signed()), |key| Field::Text(key))
+        };
+        if !visit(fields, |entry| {
+            let path = path.at(&entry);
+            let expected = entry.value.dereference();
+            let mut check = || {
+                let required = constraints::is_required(expected)?;
+                let Some(item) = same_key(values, &entry) else {
+                    if required && !missing {
+                        let reason = Reason::Missing(field(entry.key, entry.index));
+                        self.fail(constraint, object, &Zval::null(), &path, reason)?;
+                    }
+                    return Some(());
+                };
+                let constraints = packed(option(expected.object()?, "constraints")?.array()?)?;
+                if constraints.is_empty() {
+                    return Some(());
+                }
+                let item = item.dereference();
+                if !is_plain(item) {
+                    return None;
+                }
+                self.nested(&select(constraints, group)?, item, &path, group)
+            };
+            check().is_some()
         }) {
             return None;
         }
-        let mut selected: Vec<&Zval> = Vec::new();
-        for constraint in packed(constraints.array()?)? {
-            let constraint = constraint.dereference();
-            let object = constraint.object()?;
-            // PHP warns about the group "*", and ignores a repeated constraint.
-            for name in packed(option(object, "groups")?.array()?)? {
-                match name.dereference().zend_str()?.as_bytes() {
-                    b"*" => return None,
-                    name if name == group
-                        && !selected.iter().any(|other| {
-                            other
-                                .object()
-                                .is_some_and(|other| std::ptr::eq(other, object))
-                        }) =>
-                    {
-                        selected.push(constraint);
-                    }
-                    _ => (),
+        extra.then_some(()).or_else(|| {
+            visit(values, |entry| {
+                same_key(fields, &entry).is_some() || {
+                    let path = path.at(&entry);
+                    let reason = Reason::Extra(field(entry.key, entry.index));
+                    self.fail(constraint, object, entry.value.dereference(), &path, reason)
+                        .is_some()
                 }
-            }
-        }
-        visit(values, |entry| {
-            let item = entry.value.dereference();
-            let path = Path {
-                parent: Some(path),
-                step: entry.key.map_or(Step::Index(entry.index), Step::Key),
-            };
-            selected
-                .iter()
-                .all(|constraint| self.apply(constraint, item, &path, group).is_some())
+            })
+            .then_some(())
         })
-        .then_some(())
+    }
+
+    fn nested(
+        &mut self,
+        constraints: &[&Zval],
+        item: &Zval,
+        path: &Path,
+        group: &[u8],
+    ) -> Option<()> {
+        constraints
+            .iter()
+            .try_for_each(|constraint| self.apply(constraint, item, path, group, true))
     }
 
     fn fail(
@@ -858,6 +944,46 @@ impl Proof<'_> {
             .push(Failure::new(constraint, value, path, reason));
         Some(())
     }
+}
+
+/// Whether PHP validates this item without its class and without any code.
+fn is_plain(item: &Zval) -> bool {
+    item.is_null() || item.is_scalar() || item.is_array()
+}
+
+/// The value of an array with the same key as this entry of another one.
+fn same_key<'a>(values: &'a ZendHashTable, entry: &Entry) -> Option<&'a Zval> {
+    match entry.key {
+        // SAFETY: The other array owns this key.
+        Some(key) => unsafe { find(values, std::ptr::from_ref(key).cast_mut()) },
+        None => values.get_index(entry.index.cast_signed()),
+    }
+}
+
+/// The nested constraints that PHP applies in this group.
+fn select<'a>(constraints: &'a [Zval], group: &[u8]) -> Option<Vec<&'a Zval>> {
+    let mut selected: Vec<&Zval> = Vec::with_capacity(constraints.len());
+    for constraint in constraints {
+        let constraint = constraint.dereference();
+        let object = constraint.object()?;
+        // PHP warns about the group "*", and ignores a repeated constraint.
+        for name in packed(option(object, "groups")?.array()?)? {
+            match name.dereference().zend_str()?.as_bytes() {
+                b"*" => return None,
+                name if name == group
+                    && !selected.iter().any(|other| {
+                        other
+                            .object()
+                            .is_some_and(|other| std::ptr::eq(other, object))
+                    }) =>
+                {
+                    selected.push(constraint);
+                }
+                _ => (),
+            }
+        }
+    }
+    Some(selected)
 }
 
 /// The first read through reflection initializes a lazy object, unlike the next
@@ -1079,6 +1205,20 @@ fn is_standard_translator(translator: &Zval) -> Option<bool> {
     )
 }
 
+/// The translator of the contexts and its domain.
+fn context_translator(contexts: &Zval) -> Option<[&Zval; 2]> {
+    CONTEXTS_LAYOUT
+        .with(|cache| {
+            Layout::read(
+                cache,
+                contexts,
+                CONTEXTS,
+                ["translator", "translationDomain"],
+            )
+        })
+        .filter(|[translator, _]| translator.is_object())
+}
+
 /// Forget the last PCRE error, as an address without error does. False if the
 /// limits of PCRE are too low for the result of Rust to be certain.
 fn forget_pattern_error() -> bool {
@@ -1131,17 +1271,7 @@ fn prove(
     let value = value.dereference();
     let groups = Groups::read(groups.dereference())?;
     let [contexts, metadata, validators, initializers] = validator_parts(validator)?;
-    let [translator, domain] = CONTEXTS_LAYOUT.with(|cache| {
-        Layout::read(
-            cache,
-            contexts,
-            CONTEXTS,
-            ["translator", "translationDomain"],
-        )
-    })?;
-    if !translator.is_object() {
-        return None;
-    }
+    let [translator, domain] = context_translator(contexts)?;
     let initialized = match initialized.array() {
         Some(objects) => Some(packed(objects)?),
         None => None,
@@ -1151,7 +1281,7 @@ fn prove(
     // not keep this cache borrowed.
     let mut known = CONSTRAINTS.take();
     let proved = (|known: &mut Vec<constraints::Known>| {
-        let mut proof = Proof::new(
+        let mut proof = Proof::<false>::new(
             groups,
             loaded_metadata(metadata)?,
             created_validators(validators)?,
@@ -1182,6 +1312,20 @@ fn prove(
     })(&mut known);
     CONSTRAINTS.set(known);
     let (functions, pending, visited, failures) = proved?;
+    can_replace(functions, first)?;
+    if pending {
+        *first = true;
+        return None;
+    }
+    if initialize {
+        return visited.map(Outcome::Initialize);
+    }
+    // The function changes the last error, so nothing can refuse the value later.
+    describe_all(functions, failures, translator, domain)
+}
+
+/// None if PHP has to call one of these functions.
+fn can_replace(functions: u32, first: &mut bool) -> Option<()> {
     if functions & !standard_functions() != 0 {
         return None;
     }
@@ -1193,14 +1337,16 @@ fn prove(
         *first = true;
         return None;
     }
-    if pending {
-        *first = true;
-        return None;
-    }
-    if initialize {
-        return visited.map(Outcome::Initialize);
-    }
-    // The function changes the last error, so nothing can refuse the value later.
+    Some(())
+}
+
+/// Describe what PHP would add, once nothing can refuse the value.
+fn describe_all(
+    functions: u32,
+    failures: Vec<Failure>,
+    translator: &Zval,
+    domain: &Zval,
+) -> Option<Outcome> {
     let failures = if functions & FOR_JSON != 0 {
         Failure::decide(failures)?
     } else {
@@ -1219,6 +1365,61 @@ fn prove(
     };
     leave_encoding(functions);
     Some(outcome)
+}
+
+/// Validate a value that is not an object with explicit constraints.
+fn prove_constraints(
+    validator: &Zval,
+    value: &Zval,
+    constraints: &Zval,
+    groups: &Zval,
+    certain: &mut bool,
+    first: &mut bool,
+) -> Option<Outcome> {
+    let group = match Groups::read(groups)? {
+        Groups::Default => b"Default".as_slice(),
+        Groups::Named([name]) => name.dereference().zend_str()?.as_bytes(),
+        // PHP applies the same constraint again in another group.
+        Groups::Named(_) => return None,
+    };
+    let [contexts, _, validators, _] = validator_parts(validator)?;
+    let [translator, domain] = context_translator(contexts)?;
+    let mut known = CONSTRAINTS.take();
+    let proved = (|known: &mut Vec<constraints::Known>| {
+        let list = match constraints.array() {
+            Some(list) => packed(list)?,
+            None => std::slice::from_ref(constraints),
+        };
+        // Do not read the value before an unknown constraint.
+        if !list
+            .iter()
+            .all(|constraint| constraints::is_known(known, constraint.dereference()))
+        {
+            return None;
+        }
+        let selected = select(list, group)?;
+        let validators = created_validators(validators)?;
+        // No object is validated here, so this proof needs no metadata.
+        let mut proof = Proof::<false>::new(Groups::Default, validators, validators, known);
+        proof.translator = Some(translator);
+        let path = Path {
+            parent: None,
+            step: Step::Start(b""),
+        };
+        proof.limit = FEW;
+        let proved = proof.nested(&selected, value, &path, group);
+        // Do not read a long list again and again.
+        *certain = proof.items > FEW;
+        if proof.stopped {
+            can_replace(proof.functions, first)?;
+        }
+        proved?;
+        Some((proof.functions, proof.failures))
+    })(&mut known);
+    CONSTRAINTS.set(known);
+    let (functions, failures) = proved?;
+    can_replace(functions, first)?;
+    describe_all(functions, failures, translator, domain)
 }
 
 /// Return whether the value is certainly valid, or the list of the objects that
@@ -1274,6 +1475,61 @@ pub fn symfony_rust_validate_value(
         if nodes::has_properties(validator, value.dereference(), groups) {
             result.set_null();
         }
+    }
+    result
+}
+
+/// The same for a value with explicit constraints. An object is left to PHP.
+#[php_function]
+pub fn symfony_rust_validate_constraints(
+    validator: &Zval,
+    value: &Zval,
+    constraints: &Zval,
+    groups: Option<&Zval>,
+) -> Zval {
+    let mut result = Zval::new();
+    result.set_bool(false);
+    let (value, constraints) = (value.dereference(), constraints.dereference());
+    let first_constraint = match constraints.array() {
+        Some(list) => packed(list).and_then(<[Zval]>::first),
+        None => Some(constraints),
+    };
+    let Some(constraint) = first_constraint.and_then(|first| first.dereference().object()) else {
+        return result;
+    };
+    // An application often creates a constraint for each value. A late refusal
+    // of a long list costs more, so count these ones by the class.
+    let long = value.array().is_some_and(|values| values.len() > FEW);
+    let key: *const c_void = if long {
+        constraint.ce.cast_const().cast()
+    } else {
+        std::ptr::from_ref(constraint).cast()
+    };
+    let (mut certain, mut first) = (false, false);
+    let outcome = if !is_plain(value) || Refusal::is_skipped(&WAITING, key) {
+        None
+    } else {
+        let null = Zval::new();
+        let groups = groups.unwrap_or(&null).dereference();
+        let outcome = prove_constraints(
+            validator,
+            value,
+            constraints,
+            groups,
+            &mut certain,
+            &mut first,
+        );
+        match outcome {
+            None if !first => Refusal::add(&WAITING, key, certain),
+            Some(_) => Refusal::forget(&WAITING, key),
+            None => (),
+        }
+        outcome
+    };
+    match outcome {
+        Some(Outcome::Valid) => result.set_bool(true),
+        Some(Outcome::Violations(violations)) => return violations,
+        _ => ENCODINGS.set(true),
     }
     result
 }
@@ -1368,4 +1624,5 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_validates))
         .function(wrap_function!(symfony_rust_violations))
         .function(wrap_function!(symfony_rust_validate_value))
+        .function(wrap_function!(symfony_rust_validate_constraints))
 }

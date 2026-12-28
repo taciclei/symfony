@@ -24,6 +24,7 @@ use Symfony\Component\Validator\Mapping\MetadataInterface;
 use Symfony\Component\Validator\ObjectInitializerInterface;
 use Symfony\Component\Validator\Violation\ConstraintViolationBuilder;
 
+use function symfony_rust_validate_constraints as validateConstraints;
 use function symfony_rust_validate_value as validateValue;
 use function symfony_rust_validates as isCertainlyValid;
 
@@ -85,10 +86,23 @@ class RecursiveValidator implements ValidatorInterface
 
     public function validate(mixed $value, Constraint|array|null $constraints = null, string|GroupSequence|array|null $groups = null): ConstraintViolationListInterface
     {
-        // Rust returns false, before any effect, if only PHP can validate the value.
+        if (!\defined('SYMFONY_RUST_ABI_1')) {
+            return $this->startContext($value)
+                ->validate($value, $constraints, $groups)
+                ->getViolations();
+        }
+
+        // Rust returns false, before any effect, if only PHP can validate the value,
+        // and null if it can validate some of the properties.
         // An older extension does not describe the violations.
-        $describe = null === $constraints && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_validate_value');
-        if (null === $constraints && \defined('SYMFONY_RUST_ABI_1') && $valid = $describe ? validateValue($this, $value, null, $groups) : isCertainlyValid($this, $value, null, $groups)) {
+        $describe = \function_exists('symfony_rust_validate_value');
+        $valid = match (true) {
+            !$describe => null === $constraints && isCertainlyValid($this, $value, null, $groups),
+            null === $constraints => validateValue($this, $value, null, $groups),
+            \is_object($value) || !\function_exists('symfony_rust_validate_constraints') => false,
+            default => validateConstraints($this, $value, $constraints, $groups),
+        };
+        if ($valid) {
             if (\is_object($valid[0] ?? null)) {
                 // An initializer can change the objects, so check them again.
                 foreach ($valid as $object) {
@@ -113,7 +127,7 @@ class RecursiveValidator implements ValidatorInterface
             }
         }
 
-        if ($describe && null === $valid) {
+        if (null === $valid) {
             return (new RecursiveContextualValidator(
                 $this->contextFactory->createContext($this, $value),
                 $this->metadataFactory,
