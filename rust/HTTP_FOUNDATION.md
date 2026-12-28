@@ -815,20 +815,20 @@ The table reports median nanoseconds per call over 15 rounds on macOS ARM64 with
 
 Invalid values took less time than in the preceding extension. The [public call report](PERFORMANCE.md#foundation-calls) tracks both a successful hook and a rejected value.
 
-[Rust](src/http_foundation/parameter_bag/hooks.rs) now calls the hook itself and creates the exception of an invalid value, with the file and the line of the original `throw`. It no longer enters `readArrayScoped()`. Lazy objects, uninitialized properties and magic getters keep that method. Without the extension the trait reads the map directly. Instructions per call:
+[Rust](src/http_foundation/parameter_bag/hooks.rs) now calls the hook itself and creates the exception of an invalid value, with the file and the line of the original `throw`. It no longer enters `readArrayScoped()`. Lazy objects, uninitialized properties and magic getters keep that method. Instructions per call:
 
-| Operation | Pinned PHP | Before | Now | Before, no extension | Now, no extension |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Stored array | 824 | 664 | 671 | 1,102 | 815 |
-| Invalid stored value | 6,287 | 7,754 | 5,555 | 7,578 | 6,282 |
-| Array from a hook | 1,976 | 2,499 | 1,734 | 2,241 | 1,952 |
-| Missing key on a hook | 1,897 | 2,466 | 1,832 | 2,209 | 1,959 |
-| Invalid value from a hook | 7,454 | 8,849 | 8,222 | 8,789 | 7,473 |
-| `all()` on a hook | 1,465 | 2,011 | 1,642 | 1,448 | 1,459 |
-| `get()` on a hook | 2,453 | 3,312 | 3,160 | 2,439 | 2,421 |
-| `has()` on a hook | 1,446 | 2,265 | 1,817 | 1,510 | 1,536 |
+| Operation | Pinned PHP | Before | Now | Now, no extension |
+| --- | ---: | ---: | ---: | ---: |
+| Stored array | 833 | 602 | 649 | 1,099 |
+| Invalid stored value | 6,218 | 7,751 | 5,537 | 7,553 |
+| Array from a hook | 1,905 | 2,511 | 1,745 | 2,208 |
+| Missing key on a hook | 1,914 | 2,480 | 1,827 | 2,212 |
+| Invalid value from a hook | 7,472 | 8,857 | 8,258 | 8,732 |
+| `all()` on a hook | 1,429 | 2,086 | 1,660 | 1,473 |
+| `get()` on a hook | 2,463 | 3,369 | 3,182 | 2,125 |
+| `has()` on a hook | 1,479 | 2,218 | 1,822 | 1,508 |
 
-The last four remain slower with the extension: PHP runs a hook from PHP code without a new executor, which an internal method cannot do. The [tests](tests/ParameterBagHookReadTest.php) run on both backends. A comparison of 165,000 random bags and file bags found no difference with the extension.
+The last four remain slower with the extension: PHP runs a hook from PHP code without a new executor, which an internal method cannot do. Without the extension, `all()` with a key still takes 250 to 350 more instructions than in pinned PHP for a valid value: it calls `readArrayScoped()`, and reading the map in the trait instead repeats known taint reports of Psalm. The [tests](tests/ParameterBagHookReadTest.php) run on both backends. A comparison of 165,000 random bags and file bags found no difference with the extension.
 
 ### String input reads
 
