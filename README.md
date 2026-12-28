@@ -26,17 +26,17 @@ A small JSON API with FrameworkBundle, SecurityBundle, Serializer and Validator,
 | Missing token (401) | 43.7 | 45.0 | **31.8** | 27% |
 | Unknown product (404) | 106.0 | 109.0 | **82.3** | 22% |
 
-The same API over HTTP, in requests per second with four PHP processes behind Caddy:
+The same API over HTTP, in requests per second with four PHP processes behind Caddy. All setups use an authoritative class map and `opcache.validate_timestamps=0`, as in production:
 
 | Setup | List of 30 | One product | New order |
 | --- | ---: | ---: | ---: |
-| PHP-FPM, original Symfony | 1,235 | 1,924 | 1,558 |
-| PHP-FPM, this fork, no extension | 1,233 | 1,875 | 1,527 |
-| PHP-FPM, this fork, with the extension | 1,413 | 1,868 | 1,500 |
-| [Application server](rust/server/README.md), original Symfony | 5,350 | 14,210 | 11,651 |
-| Application server, this fork, with the extension | **16,934** | **17,872** | **18,256** |
+| PHP-FPM, original Symfony | 1,913 | 3,398 | 2,833 |
+| PHP-FPM, this fork, no extension | 1,904 | 3,476 | 2,833 |
+| PHP-FPM, this fork, with the extension | 2,424 | 3,577 | 2,761 |
+| [Application server](rust/server/README.md), original Symfony | 5,377 | 13,789 | 11,864 |
+| Application server, this fork, with the extension | **16,562** | **17,262** | **18,638** |
 
-**The extension needs a process that keeps the application in memory**, such as the application server of this repository or FrankenPHP in worker mode. PHP-FPM starts the application again for each request: the list gains 14%, but the two other requests are 3% to 4% slower than with the original Symfony.
+**The extension needs a process that keeps the application in memory**, such as the application server of this repository or FrankenPHP in worker mode. PHP-FPM starts the application again for each request: the list gains 27%, one product 5%, and a new order is 3% slower than with the original Symfony. The differences of a few percent are close to the variation between rounds.
 
 ### Components
 
@@ -104,7 +104,7 @@ Times are in µs, with a serializer and a validator that have already seen the c
 
 [Packages](rust/PACKAGE.md#install) explains how to install the Linux binaries for PHP 8.5, and [taciclei/symfony-rust](https://github.com/taciclei/symfony-rust) how to install them with PIE. The extension does nothing with the official Symfony packages: the application must use those of this fork.
 
-Measured on 27 December 2026 with PHP 8.5.6 and OPcache on an Apple M1 Max, while other programs were running. Whole requests are medians of 9 runs in memory and of 7 rounds over HTTP, where the load generator shared the machine. [Performance by component](rust/PERFORMANCE.md) gives every measurement of the components with its samples, and [Symfony Rust core](rust/README.md) describes the implementation.
+Measured on 27 and 28 December 2026 with PHP 8.5.6 and OPcache on an Apple M1 Max, while other programs were running. Whole requests are medians of 9 runs in memory and of 9 rounds over HTTP, where the load generator shared the machine. [Performance by component](rust/PERFORMANCE.md) gives every measurement of the components with its samples, and [Symfony Rust core](rust/README.md) describes the implementation.
 
 Installation
 ------------
