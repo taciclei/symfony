@@ -312,6 +312,7 @@ pub fn symfony_rust_compiled_thaw(
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
+        .constant(("SYMFONY_RUST_COMPILED_FRAME", true, Default::default()))
         .function(wrap_function!(symfony_rust_compiled_dispatch))
         .function(wrap_function!(symfony_rust_compiled_store))
         .function(wrap_function!(symfony_rust_compiled_has))

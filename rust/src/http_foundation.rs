@@ -40,6 +40,7 @@ enum BuiltinSite {
     ParameterElement,
     Locale,
     FileKeys,
+    ParameterArrayType,
 }
 
 thread_local! {
@@ -64,10 +65,12 @@ impl BuiltinSite {
                 r"symfony\component\httpfoundation\json_decode",
                 "json_decode",
             ),
-            Self::PayloadType | Self::ArrayType => crate::values::builtin_function(
-                r"symfony\component\httpfoundation\get_debug_type",
-                "get_debug_type",
-            ),
+            Self::PayloadType | Self::ArrayType | Self::ParameterArrayType => {
+                crate::values::builtin_function(
+                    r"symfony\component\httpfoundation\get_debug_type",
+                    "get_debug_type",
+                )
+            }
             Self::FileKeys => {
                 crate::values::builtin_function(
                     r"symfony\component\httpfoundation\array_keys",
@@ -106,6 +109,7 @@ unsafe extern "C" fn reset_resolution(_kind: i32, _number: i32) -> i32 {
     // SAFETY: Zend runs this hook on the current request's executor.
     unsafe { crate::dependency_injection::lookup::reset() };
     request::reset_bag_layouts();
+    parameter_bag::reset();
     response::reset_json_bindings();
     session::layout::reset();
     0
@@ -118,6 +122,7 @@ unsafe extern "C" fn finish_request() -> i32 {
     // SAFETY: Zend runs this hook on the current request's executor.
     unsafe { crate::dependency_injection::lookup::reset() };
     request::reset_bag_layouts();
+    parameter_bag::reset();
     response::reset_json_bindings();
     session::layout::reset();
     // SAFETY: PHP invokes this hook before freeing request memory. The

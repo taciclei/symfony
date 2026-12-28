@@ -704,6 +704,8 @@ extern "C" fn symfony_route_capture_groups(
 
 #[php_function]
 pub fn symfony_rust_route_parameter_builtins() -> bool {
+    // PHP has just generated the first URL, so it has bound its functions.
+    generator::start();
     builtin_function(
         r"symfony\component\routing\generator\array_flip",
         "array_flip",

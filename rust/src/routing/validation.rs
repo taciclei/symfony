@@ -64,6 +64,12 @@ pub(super) fn pattern<'a>(mut raw: &[u8], utf8: bool, out: &'a mut [u8]) -> Opti
     Some(&out[..used + suffix.len()])
 }
 
+/// The requirement without its assertions, as the generator reads it.
+pub(super) fn stripped<'a>(raw: &[u8], out: &'a mut [u8]) -> Option<&'a [u8]> {
+    let pattern = pattern(raw, false, out)?;
+    Some(&pattern[5..pattern.len() - 4])
+}
+
 #[cfg(test)]
 mod tests {
     use super::pattern;

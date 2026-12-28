@@ -16,6 +16,8 @@ mod compiled;
 mod direct;
 mod lazy;
 
+pub(crate) use compiled::reset;
+
 pub(crate) use direct::{symfony_event_add as add, symfony_event_remove as remove};
 
 #[unsafe(no_mangle)]
@@ -170,49 +172,14 @@ unsafe extern "C" fn symfony_event_run(
     offset: u32,
 ) -> bool {
     // SAFETY: Zend supplies count dense entries, equally sized scratch
-    // storage and three rooted arguments.
-    unsafe { traverse::<false>(listeners, runs, count, arguments, check, offset) }
-}
-
-// CompiledEventDispatcher has already checked propagation for the first
-// listener. A custom check must not run twice.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn symfony_event_continue(
-    listeners: *const Zval,
-    runs: *mut MaybeUninit<ListenerRun>,
-    count: u32,
-    arguments: *mut Zval,
-    check: *mut zend_function,
-    offset: u32,
-) -> bool {
-    // SAFETY: Same contract as symfony_event_run.
-    unsafe { traverse::<true>(listeners, runs, count, arguments, check, offset) }
-}
-
-#[inline(always)]
-unsafe fn traverse<const CHECKED: bool>(
-    listeners: *const Zval,
-    runs: *mut MaybeUninit<ListenerRun>,
-    count: u32,
-    arguments: *mut Zval,
-    check: *mut zend_function,
-    offset: u32,
-) -> bool {
-    // SAFETY: The callers forward the pointers supplied by Zend. No user
-    // code runs during resolve.
+    // storage and three rooted arguments. No user code runs during resolve.
     unsafe {
         let listeners = std::slice::from_raw_parts(listeners, count as usize);
         let storage = std::slice::from_raw_parts_mut(runs, count as usize);
         let Some(calls) = resolve(listeners, storage) else {
             return false;
         };
-        let mut checked = CHECKED;
-        let mut stopped = || {
-            if CHECKED && std::mem::take(&mut checked) {
-                return false;
-            }
-            !check.is_null() && symfony_zend_event_stopped(arguments, check, offset)
-        };
+        let stopped = || !check.is_null() && symfony_zend_event_stopped(arguments, check, offset);
         // Propagation and exceptions apply to each registration separately.
         // Once a callback has run the dispatch must never be retried.
         let mut position = 0;

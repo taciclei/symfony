@@ -4,6 +4,7 @@
 //! replaces itself and calls the listener. Here the listeners are fetched
 //! and called in one pass, and the resolved list is stored at the end.
 
+use std::cell::Cell;
 use std::mem::MaybeUninit;
 
 use ext_php_rs::convert::IntoZval;
@@ -17,6 +18,16 @@ use super::{
 };
 use crate::registry::{array, contains, copy, get, insert, pending_exception, remove};
 use crate::values::{lookup_string, visit};
+
+thread_local! {
+    // The first dispatches in progress.
+    static DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// A fatal error leaves the count of its request.
+pub(crate) fn reset() {
+    DEPTH.set(0);
+}
 
 unsafe extern "C" {
     fn symfony_zend_event_closure(listener: &Zval, result: &mut Zval) -> bool;
@@ -225,6 +236,21 @@ impl Pass<'_> {
         Ok(list)
     }
 
+    // The null entry leaves the next dispatch to the wrappers of PHP, so an
+    // event stopped each time stays warm. An outer dispatch can write to the
+    // list as soon as this one returns, so it needs the wrappers now.
+    fn postpone(mut self, index: usize) -> PhpResult {
+        // SAFETY: See Slots.
+        let optimized = unsafe { self.slots.optimized() };
+        if self.released || contains(optimized, self.name())? {
+            return Ok(());
+        }
+        if DEPTH.get() > 1 {
+            return self.wrappers(index).map(drop);
+        }
+        insert(optimized, self.name(), Zval::null())
+    }
+
     fn finish(mut self, last: &Zval) -> PhpResult {
         // SAFETY: See Slots.
         unsafe {
@@ -264,7 +290,7 @@ fn run(
     };
     for (index, &row) in rows.iter().enumerate() {
         if stopped() {
-            return Ok(());
+            return pass.postpone(index);
         }
         // SAFETY: See Slots.
         if index > 0 && !pass.released && unsafe { slots.released(rows[index - 1].0)? } {
@@ -305,6 +331,42 @@ fn run(
     pass.finish(rows[rows.len() - 1].0)
 }
 
+/// Run the resolved listeners of dispatch(). The result is negative at the end,
+/// or the position from which PHP has to continue.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_compiled_resolved(
+    listeners: &Zval,
+    arguments: *mut Zval,
+    check: *mut zend_function,
+    offset: u32,
+) -> i64 {
+    let list = match listeners.dereference() {
+        list if list.is_array() => list.array().and_then(crate::values::packed),
+        single => Some(std::slice::from_ref(single)),
+    };
+    for (index, listener) in list.unwrap_or_default().iter().enumerate() {
+        let mut run = MaybeUninit::uninit();
+        // SAFETY: Zend roots the list and the arguments. Only a custom check
+        // has an effect, so it comes after the last refusal.
+        unsafe {
+            let stopped =
+                || !check.is_null() && symfony_zend_event_stopped(arguments, check, offset);
+            if offset != 0 && stopped() {
+                return -1;
+            }
+            if !symfony_zend_event_callable(listener.dereference(), run.as_mut_ptr()) {
+                return index as i64;
+            }
+            if (offset == 0 && stopped())
+                || !symfony_zend_event_invoke(arguments, run.assume_init_ref())
+            {
+                return -1;
+            }
+        }
+    }
+    if list.is_some() { -1 } else { 0 }
+}
+
 /// Returns false only before the first callback.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn symfony_compiled_first(
@@ -325,6 +387,13 @@ unsafe extern "C" fn symfony_compiled_first(
         {
             return false;
         }
+        // PHP has built the wrappers, or has to build them after a stop.
+        if dereference(slots.optimized)
+            .array()
+            .is_none_or(|lists| lookup_string(lists, name).is_some())
+        {
+            return false;
+        }
         let Some(map) = map.dereference().array() else {
             return false;
         };
@@ -338,9 +407,12 @@ unsafe extern "C" fn symfony_compiled_first(
         let result = if rows.is_empty() {
             insert(slots.optimized(), name, Zval::new_array())
         } else {
-            run(slots, &rows, arguments, || {
+            DEPTH.set(DEPTH.get() + 1);
+            let result = run(slots, &rows, arguments, || {
                 !check.is_null() && symfony_zend_event_stopped(arguments, check, offset)
-            })
+            });
+            DEPTH.set(DEPTH.get() - 1);
+            result
         };
         if let Err(error) = result
             && pending_exception().is_ok()

@@ -139,7 +139,7 @@ The earlier path passed PHP closures to Rust for each of these operations and wa
 | Upload conversion | Exact file-key recognition, strict no-file status, recursive mapping, list-only filtering and key preservation | UploadedFile construction, protected overrides and Zend array operations |
 | PHP upload-array repair | Field selection, traversal and nested normalization, including full_path | Scoped offset reads and isset preserve warnings, ArrayAccess and reference behavior |
 
-FileBag reuses the native bulk-write and replacement operations already validated for InputBag.
+FileBag reuses the native replacement operation already validated for InputBag. `FileBag::add()` is a PHP loop again: each file goes through the PHP method `set()`, so Rust only added a call. A refused file took 36% longer than in PHP, and now takes about 5% longer.
 Recursive conversion still calls protected PHP extension points at every level; it is not replaced with an opaque traversal that bypasses overrides.
 UploadedFile remains a PHP dependency, including its constructor, filesystem checks and error semantics.
 No new public or protected Symfony API is added.
@@ -813,7 +813,22 @@ The table reports median nanoseconds per call over 15 rounds on macOS ARM64 with
 | Invalid stored value | 356.9 | 1,365.1 | 725.9 | 448.0 |
 | Invalid temporary value | 429.1 | 1,404.4 | 787.2 | 515.9 |
 
-Invalid values took less time than in the preceding extension. Property hooks and exceptions still cost more than in pinned PHP. The [public call report](PERFORMANCE.md#foundation-calls) tracks both a successful hook and a rejected value.
+Invalid values took less time than in the preceding extension. The [public call report](PERFORMANCE.md#foundation-calls) tracks both a successful hook and a rejected value.
+
+[Rust](src/http_foundation/parameter_bag/hooks.rs) now calls the hook itself and creates the exception of an invalid value, with the file and the line of the original `throw`. It no longer enters `readArrayScoped()`. Lazy objects, uninitialized properties and magic getters keep that method. Instructions per call:
+
+| Operation | Pinned PHP | Before | Now | Now, no extension |
+| --- | ---: | ---: | ---: | ---: |
+| Stored array | 833 | 602 | 649 | 1,099 |
+| Invalid stored value | 6,218 | 7,751 | 5,537 | 7,553 |
+| Array from a hook | 1,905 | 2,511 | 1,745 | 2,208 |
+| Missing key on a hook | 1,914 | 2,480 | 1,827 | 2,212 |
+| Invalid value from a hook | 7,472 | 8,857 | 8,258 | 8,732 |
+| `all()` on a hook | 1,429 | 2,086 | 1,660 | 1,473 |
+| `get()` on a hook | 2,463 | 3,369 | 3,182 | 2,125 |
+| `has()` on a hook | 1,479 | 2,218 | 1,822 | 1,508 |
+
+The last four remain slower with the extension: PHP runs a hook from PHP code without a new executor, which an internal method cannot do. Without the extension, `all()` with a key still takes 250 to 350 more instructions than in pinned PHP for a valid value: it calls `readArrayScoped()`, and reading the map in the trait instead repeats known taint reports of Psalm. The [tests](tests/ParameterBagHookReadTest.php) run on both backends. A comparison of 165,000 random bags and file bags found no difference with the extension.
 
 ### String input reads
 

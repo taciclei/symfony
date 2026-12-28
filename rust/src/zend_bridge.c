@@ -4188,15 +4188,17 @@ static zend_always_inline const zend_function *named_signature(zend_object *sign
 
     /* Use the declaring class and name on the live reflector. A listener
      * can reinitialize it without replacing the original controller. */
-    zend_class_entry *scope = signature->ce;
-    zend_property_info *class_info = zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("class"));
-    zend_property_info *name_info = zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("name"));
-    if (!class_info || !name_info || class_info->hooks || name_info->hooks
-        || class_info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || name_info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
-        return NULL;
+    static uint32_t slots[2];
+    if (UNEXPECTED(!slots[1])) {
+        const zend_property_info *class_info = zend_hash_str_find_ptr(&signature->ce->properties_info, ZEND_STRL("class"));
+        const zend_property_info *name_info = zend_hash_str_find_ptr(&signature->ce->properties_info, ZEND_STRL("name"));
+        if (!class_info || !name_info || class_info->hooks || name_info->hooks
+            || class_info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || name_info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+            return NULL;
+        }
+        slots[0] = class_info->offset, slots[1] = name_info->offset;
     }
-    zval *class_name = OBJ_PROP(signature, class_info->offset);
-    zval *name = OBJ_PROP(signature, name_info->offset);
+    zval *class_name = OBJ_PROP(signature, slots[0]), *name = OBJ_PROP(signature, slots[1]);
     if (Z_TYPE_P(class_name) != IS_STRING || Z_TYPE_P(name) != IS_STRING) {
         return NULL;
     }
@@ -5738,8 +5740,7 @@ bool symfony_zend_event_registry(const zval *receiver, const char *name, size_t 
     return true;
 }
 
-extern bool symfony_event_continue(const zval *listeners, symfony_listener_run *runs, uint32_t count,
-    zval *arguments, zend_function *check, uint32_t offset);
+extern zend_long symfony_compiled_resolved(const zval *listeners, zval *arguments, zend_function *check, uint32_t offset);
 
 static zif_handler add_listener_adapter, remove_listener_adapter, compiled_dispatch_adapter, call_listeners_adapter;
 
@@ -5787,10 +5788,10 @@ static ZEND_NAMED_FUNCTION(remove_listener_direct)
     remove_listener_adapter(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
-/* PHP has checked propagation for the first listener. A by-reference
- * parameter, a rebound entry or an observer keeps the adapter, which
- * passes the live references. Returns false only before the first call. */
-static zend_always_inline bool compiled_run(const HashTable *input, const zval *listeners, bool checked)
+/* A by-reference parameter, a rebound entry or an observer keeps the
+ * adapter, which passes the live references. Returns false only before
+ * the first call. */
+static zend_always_inline bool compiled_run(const HashTable *input, const zval *listeners)
 {
     if (UNEXPECTED(!HT_IS_PACKED(input) || input->nNumUsed != 3 || input->nNumOfElements != 3
         || ZEND_OBSERVER_ENABLED || zend_execute_internal)) {
@@ -5805,17 +5806,6 @@ static zend_always_inline bool compiled_run(const HashTable *input, const zval *
     if (UNEXPECTED(Z_TYPE(args[0]) != IS_OBJECT || Z_TYPE(args[1]) != IS_STRING || Z_TYPE(args[2]) != IS_OBJECT)) {
         return false;
     }
-    if (checked && Z_TYPE_P(listeners) == IS_OBJECT) {
-        symfony_listener_run run;
-        if (!symfony_zend_event_callable(listeners, &run)) {
-            return false;
-        }
-        symfony_zend_event_invoke(args, &run);
-        return true;
-    }
-    if (Z_TYPE_P(listeners) != IS_ARRAY) {
-        return false;
-    }
     const HashTable *list = Z_ARRVAL_P(listeners);
     if (!HT_IS_PACKED(list) || !list->nNumUsed || list->nNumUsed != list->nNumOfElements || list->nNumUsed > SF_LOCAL_LISTENERS) {
         return false;
@@ -5826,14 +5816,11 @@ static zend_always_inline bool compiled_run(const HashTable *input, const zval *
         }
     }
     const symfony_propagation *propagation = event_propagation(Z_OBJCE(args[0]));
-    if (UNEXPECTED(!propagation || (checked && !propagation->check))) {
+    if (UNEXPECTED(!propagation)) {
         return false;
     }
     symfony_listener_run runs[SF_LOCAL_LISTENERS];
-    if (!checked) {
-        return symfony_event_run(list->arPacked, runs, list->nNumUsed, args, propagation->check, propagation->stopped);
-    }
-    return symfony_event_continue(list->arPacked, runs, list->nNumUsed, args, propagation->check, propagation->stopped);
+    return symfony_event_run(list->arPacked, runs, list->nNumUsed, args, propagation->check, propagation->stopped);
 }
 
 /* callListeners() has not checked propagation yet. */
@@ -5843,29 +5830,38 @@ static ZEND_NAMED_FUNCTION(call_listeners_direct)
         const zval *listeners = ZEND_CALL_ARG(execute_data, 1), *input = ZEND_CALL_ARG(execute_data, 2);
         ZVAL_DEREF(listeners);
         if (EXPECTED(Z_TYPE_P(listeners) == IS_ARRAY && Z_TYPE_P(input) == IS_ARRAY
-            && compiled_run(Z_ARRVAL_P(input), listeners, false))) {
+            && compiled_run(Z_ARRVAL_P(input), listeners))) {
             return;
         }
     }
     call_listeners_adapter(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
+/* Two empty arrays select the frame of dispatch(), whose parameters are the
+ * event and its name. Earlier PHP code passes them and keeps the adapter. */
 static ZEND_NAMED_FUNCTION(compiled_dispatch_direct)
 {
-    if (EXPECTED(ZEND_NUM_ARGS() == 4)) {
-        const zval *slots = ZEND_CALL_ARG(execute_data, 1), *input = ZEND_CALL_ARG(execute_data, 2);
-        const zval *listeners = ZEND_CALL_ARG(execute_data, 3);
-        ZVAL_DEREF(listeners);
-        if (EXPECTED(Z_TYPE_P(slots) == IS_ARRAY && !zend_hash_num_elements(Z_ARRVAL_P(slots))
-            && Z_TYPE_P(input) == IS_ARRAY && Z_TYPE_P(ZEND_CALL_ARG(execute_data, 4)) == IS_TRUE
-            && compiled_run(Z_ARRVAL_P(input), listeners, true))) {
-            if (UNEXPECTED(EG(exception))) {
-                return;
-            }
-            RETURN_COPY_DEREF(&Z_ARRVAL_P(input)->arPacked[0]);
-        }
+    zend_execute_data *caller = EX(prev_execute_data);
+    if (ZEND_NUM_ARGS() != 4 || Z_TYPE_P(ZEND_CALL_ARG(execute_data, 2)) != IS_ARRAY
+        || zend_hash_num_elements(Z_ARRVAL_P(ZEND_CALL_ARG(execute_data, 2)))) {
+        compiled_dispatch_adapter(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+        return;
     }
-    compiled_dispatch_adapter(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+    if (!caller || !caller->func || caller->func->type != ZEND_USER_FUNCTION || caller->func->common.num_args != 2
+        || Z_TYPE(caller->This) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        RETURN_LONG(0);
+    }
+    zval args[3];
+    ZVAL_COPY_VALUE(&args[0], ZEND_CALL_ARG(caller, 1));
+    ZVAL_COPY_VALUE(&args[1], ZEND_CALL_ARG(caller, 2));
+    ZVAL_OBJ(&args[2], Z_OBJ(caller->This));
+    const symfony_propagation *propagation = Z_TYPE(args[0]) == IS_OBJECT && Z_TYPE(args[1]) == IS_STRING
+        ? event_propagation(Z_OBJCE(args[0])) : NULL;
+    zend_long next = propagation ? symfony_compiled_resolved(ZEND_CALL_ARG(execute_data, 3), args, propagation->check, propagation->stopped) : 0;
+    if (next < 0) {
+        RETURN_TRUE;
+    }
+    RETURN_LONG(next);
 }
 
 static void event_register_direct(void)
@@ -6930,6 +6926,7 @@ typedef enum {
     SF_PARAMETER_ALL
 } symfony_parameter_method;
 
+extern bool symfony_parameter_read(int method, const zval *bag, zend_class_entry *scope, const zval *key, const zval *fallback, zval *result);
 static ZEND_COLD void parameter_scoped(INTERNAL_FUNCTION_PARAMETERS, symfony_parameter_method method, zval *key, zval *fallback)
 {
     zend_class_entry *scope = execute_data->func->common.scope;
@@ -7036,7 +7033,9 @@ static zend_always_inline void parameter_method(INTERNAL_FUNCTION_PARAMETERS, sy
     }
 
 scoped:
-    parameter_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, method, key, fallback);
+    if (input || !symfony_parameter_read(method, ZEND_THIS, execute_data->func->common.scope, key, fallback, return_value)) {
+        parameter_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, method, key, fallback);
+    }
 }
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(parameter_get_args, 0, 1, IS_MIXED, 0)

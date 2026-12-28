@@ -121,6 +121,8 @@ final class ControllerArgumentsEvent extends KernelEvent
                     }
                 }
                 $namedArguments = resolveNames($reflector->getClosure(), $arguments);
+            } elseif (!$arguments && !$reflector->getNumberOfParameters()) {
+                return $this->namedArguments = [];
             } else {
                 $namedArguments = resolveNames($reflector, $arguments);
             }

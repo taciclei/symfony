@@ -556,6 +556,8 @@ The other comparisons showed lower extension medians in all 8 kernel, 19 resolve
 
 The first named argument run showed lower extension medians in 16 of 18 cases. The empty signature and object default took longer. Over 37 more rounds the object default improved but the empty signature and cached read took 5.36% and 2.30% longer. Five local alternatives tested earlier reflection and a separate method on a cache miss. The latter reduced cached reads from 30.43 to 25.46 ns of user CPU time without preload but increased empty signatures from 101.62 to 120.76 ns and slowed every measured miss. Reading parameters early also slowed default resolution. Both changes were discarded.
 
+A controller method without parameters now returns before the call to the extension, and Zend finds the names of a `ReflectionMethod` without two lookups. It took 1,868 instructions, against 1,533 in PHP, and now takes 1,623. Methods with parameters took 6% less time. An empty closure still takes 2 to 4 ns more than in PHP. Three other orders of the checks moved this cost to the other cases, so they were discarded.
+
 Without preload, the cached storefront took 1.458 ms on pinned PHP and 1.308 ms with the extension per sequence of 18 requests, a 10.33% reduction. The extension took less time in 31 of 31 rounds.
 
 With preload, the cached storefront took 1.471 ms on pinned PHP and 1.345 ms with the extension per sequence of 18 requests, an 8.59% reduction. The extension took less time in 31 of 31 rounds.

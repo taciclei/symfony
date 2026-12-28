@@ -1993,7 +1993,7 @@ Symfony caches the routes, so this gain applies when they are built.
 
 [CompiledUrlGenerator::generate()](../src/Symfony/Component/Routing/Generator/CompiledUrlGenerator.php) first asks [Rust](src/routing/generator.rs) for the whole URL. Before, PHP called Rust for up to a dozen small steps, which saved 8 to 29% of the time of the original.
 
-Rust answers when it is certain of the result: the exact Symfony classes, string or integer values, the usual [requirements](src/routing/pattern.rs) such as `\d+`, `[a-z0-9-]+`, `en|fr` or a date, and an absolute path, absolute URL or network path. It also handles localized routes, defaults and simple query parameters. In every other case it returns null before any effect, and the original code runs. This includes each error, arrays and objects, fragments, routes with a host, relative paths, groups in a requirement and functions declared in the namespace. PHP also generates the first URL of each request, so that it binds its functions as before. With PHP-FPM, a request that generates a single URL therefore gains nothing. A worker keeps this state between requests.
+Rust answers when it is certain of the result: the exact Symfony classes, string or integer values, the usual [requirements](src/routing/pattern.rs) such as `\d+`, `[a-z0-9-]+`, `en|fr` or a date, and an absolute path, absolute URL or network path. It also handles localized routes, defaults, routes with a host or a required scheme, fragments, nested query parameters, `_query` and requirements with an assertion such as `(?!draft)[a-z]+`. In every other case it returns null before any effect, and the original code runs. This includes each error, objects, floats, relative paths, other groups in a requirement and functions declared in the namespace. Rust checks the types of all the parameters before it writes anything, so an object at the end of a long list costs little. PHP also generates the first URL of each request, so that it binds its functions as before. With PHP-FPM, a request that generates a single URL therefore gains nothing. A worker keeps this state between requests.
 
 Median time of one call on macOS arm64 with PHP 8.5.6 and OPcache, in ns, over 5 alternating runs. "Before" is the extension without this change:
 
@@ -2005,10 +2005,21 @@ Median time of one call on macOS arm64 with PHP 8.5.6 and OPcache, in ns, over 5
 | Localized route | 1,086 | 996 | 363 |
 | Two query parameters | 1,285 | 916 | 331 |
 | Absolute URL | 1,051 | 926 | 325 |
-| Route with a host (stays in PHP) | 1,339 | 1,182 | 1,302 |
 
-A URL left to PHP pays about 120 ns for the attempt.
+A host, another scheme, a fragment, `_query`, nested or numbered query parameters and assertions first stayed in PHP. Some of these URLs then took longer than without the extension. Lowest time of 9 alternating runs, in ns:
+
+| URL | Original Symfony | Before | Now |
+| --- | ---: | ---: | ---: |
+| Explicit `_query` | 1,383 | 1,550 | 375 |
+| Nested query | 1,382 | 1,386 | 377 |
+| Fragment | 1,808 | 1,554 | 405 |
+| Host with a variable | 1,230 | 1,178 | 353 |
+| Fixed host | 747 | 782 | 202 |
+| Required scheme | 735 | 640 | 201 |
+| Requirement with an assertion | 917 | 932 | 338 |
+
+The complete type check adds 5 to 20 ns to the URLs that Rust already generated, up to 9%. An object as the last of 1,000 parameters now costs 25% more than in PHP, against 52% before.
 
 The effect on a request depends on its number of URLs. With the pages of Symfony Demo in one process, which contain 33 to 75 URLs, requests took 2.5 to 6.8% less time than before. In a JSON API that generates at most one URL per request, the difference was about 2% at most.
 
-Every link in these pages is the same with and without the extension. A comparison of 2.88 million random calls with the original source found the same URLs, exceptions, warnings and PCRE state. Rust answered about 302,000 of them. The [tests](tests/RouteFullGenerationTest.php) run on both backends.
+Every link in these pages is the same with and without the extension. A comparison of 2.88 million random calls with the original source found the same URLs, exceptions, warnings and PCRE state. Rust answered about 302,000 of them. The [first tests](tests/RouteFullGenerationTest.php) and the [tests of the cases above](tests/RouteUrlTest.php) run on both backends. For these cases, another comparison of 350,000 random routes found no difference in the URLs, exceptions, warnings, log messages and PCRE state. Rust answered about 67,000 of them. A later comparison of about 298,000 URLs found none either. It also covers a host without a variable, which leaves `preg_last_error()` as it is.

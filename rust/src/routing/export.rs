@@ -58,6 +58,17 @@ impl Writer {
         }
     }
 
+    /// Forget what follows this length.
+    pub fn truncate(&mut self, length: usize) {
+        self.used = length;
+        // The start of the text stays in the local buffer.
+        if length <= self.local.len() {
+            self.heap.clear();
+        } else {
+            self.heap.truncate(length);
+        }
+    }
+
     #[cold]
     fn spill(&mut self, text: &[u8]) -> Option<()> {
         // Leave room for the closing quote after a long literal.

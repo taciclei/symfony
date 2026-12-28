@@ -7,6 +7,10 @@ use crate::registry::{array, copy, key, key_value, pending_exception};
 pub(super) use crate::values::lookup_string as find_parameter;
 use crate::values::{CheckedCall, call_closure};
 
+mod hooks;
+
+pub(super) use hooks::reset;
+
 // A fresh promoted property takes a shallow array snapshot. PHP keeps the
 // element references live and separates the array on the first write.
 #[unsafe(no_mangle)]

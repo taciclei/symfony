@@ -65,12 +65,6 @@ class FileBag extends ParameterBag
 
     public function add(array $files = []): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_input_add($this, $files);
-
-            return;
-        }
-
         foreach ($files as $key => $file) {
             $this->set($key, $file);
         }
