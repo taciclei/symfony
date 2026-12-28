@@ -331,7 +331,8 @@ fn write_host(
     tokens: &[Zval],
     parameters: &Parameters,
     strict: bool,
-) -> Option<()> {
+) -> Option<bool> {
+    let mut matched = false;
     for token in tokens.iter().rev() {
         let token = packed(token.dereference().array()?)?;
         output.raw(token.get(1)?.dereference().zend_str()?.as_bytes())?;
@@ -344,8 +345,9 @@ fn write_host(
             return None;
         }
         output.raw(text)?;
+        matched = true;
     }
-    Some(())
+    Some(matched)
 }
 
 /// Tell whether PHP would have run a regular expression.
@@ -801,10 +803,11 @@ fn generate(
         parameters.get(name.dereference())?;
     }
 
+    let mut host_matched = false;
     let mut route_host;
     if !host_tokens.is_empty() {
         route_host = export::Writer::new();
-        write_host(&mut route_host, host_tokens, &parameters, strict)?;
+        host_matched = write_host(&mut route_host, host_tokens, &parameters, strict)?;
         if route_host.bytes() != host {
             host = route_host.bytes();
             if kind != ABSOLUTE_URL {
@@ -837,7 +840,7 @@ fn generate(
     }
     // Do this last, because PHP can stop before its regular expressions.
     // SAFETY: This only reads the limits of PCRE and clears its last error.
-    if (matched || !host_tokens.is_empty()) && !unsafe { symfony_zend_pcre_success() } {
+    if (matched || host_matched) && !unsafe { symfony_zend_pcre_success() } {
         return None;
     }
     let mut result = Zval::new();
