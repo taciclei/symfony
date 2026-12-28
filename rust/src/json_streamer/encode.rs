@@ -1,13 +1,14 @@
 //! The JSON text of a value, as json_encode() writes it with the flags of the
 //! generated writers. PHP encodes the objects.
-use crate::registry::{copy, pending_exception};
+use crate::registry::{copy, insert, pending_exception};
 use crate::values::{packed, visit_raw};
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::{ext_php_rs_zend_string_release, zend_fetch_function_str, zend_function};
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
-use ext_php_rs::zend::{ClassEntry, Function};
+use ext_php_rs::zend::{ClassEntry, ExecutorGlobals, Function};
 use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int};
+use std::sync::OnceLock;
 
 unsafe extern "C" {
     fn zend_ini_long(name: *const c_char, length: usize, original: c_int) -> i64;
@@ -350,6 +351,24 @@ impl Failure {
     }
 }
 
+/// Whether json_encode() stops at a malformed key, as it does since PHP 8.5.13.
+/// The previous versions go on, and report the last error. Ask PHP only once.
+#[cold]
+fn stops_at_key() -> bool {
+    static STOPS: OnceLock<bool> = OnceLock::new();
+    *STOPS.get_or_init(|| {
+        let mut number = Zval::new();
+        number.set_double(f64::NAN);
+        let mut array = Zval::new();
+        array.set_hashtable(ZendHashTable::new());
+        insert(&mut array, &string(b"\xff"), number).is_ok()
+            && call("json_encode", vec![&array, &long(FLAGS)]).is_err()
+            && ExecutorGlobals::take_exception()
+                .and_then(|error| error.get_property::<i64>("code").ok())
+                == Some(Failure::Text as i64)
+    })
+}
+
 /// The arrays that contain the current one.
 struct Path<'a> {
     array: *const ZendHashTable,
@@ -603,8 +622,10 @@ impl Encoder {
                 if !short {
                     // SAFETY: Only a text can be refused above.
                     if !write_string(output, unsafe { &*key }.as_bytes()) {
-                        // PHP goes on after a wrong key.
                         self.failure = Some(Failure::Text);
+                        if stops_at_key() {
+                            return false;
+                        }
                     }
                     output.push(b':');
                 }
