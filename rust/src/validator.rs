@@ -435,7 +435,6 @@ impl Seen {
     }
 }
 
-#[inline(always)]
 fn class_metadata(metadata: &Zval) -> Option<[&Zval; 5]> {
     CLASS_LAYOUT.with(|cache| {
         Layout::read(
@@ -453,7 +452,6 @@ fn class_metadata(metadata: &Zval) -> Option<[&Zval; 5]> {
     })
 }
 
-#[inline(always)]
 fn property_metadata(metadata: &Zval) -> Option<[&Zval; 7]> {
     PROPERTY_LAYOUT.with(|cache| {
         Layout::read(
@@ -478,6 +476,9 @@ struct Proof<'a, const PART: bool> {
     groups: Groups<'a>,
     metadata: &'a ZendHashTable,
     validators: &'a ZendHashTable,
+    /// Copies of the cached layouts, which each object and property needs.
+    classes: Layout<5>,
+    properties: Layout<7>,
     known: &'a mut Vec<constraints::Known>,
     /// The validators that this call has already recognized.
     recognized: u32,
@@ -530,6 +531,8 @@ impl<'a, const PART: bool> Proof<'a, PART> {
             groups,
             metadata,
             validators,
+            classes: CLASS_LAYOUT.get(),
+            properties: PROPERTY_LAYOUT.get(),
             known,
             recognized: 0,
             functions: 0,
@@ -603,7 +606,11 @@ impl<const PART: bool> Proof<'_, PART> {
         // SAFETY: A class owns its name.
         let metadata = unsafe { find(self.metadata, class.name)? };
         self.open = true;
-        let [members, constraints, sequence, provider, traversal] = class_metadata(metadata)?;
+        let [members, constraints, sequence, provider, traversal] =
+            match self.classes.read_known(metadata) {
+                Some(parts) => parts,
+                None => class_metadata(metadata)?,
+            };
         if !sequence.is_null()
             || provider.bool()?
             || !matches!(traversal.long()?, IMPLICIT | NONE)
@@ -656,7 +663,10 @@ impl<const PART: bool> Proof<'_, PART> {
                 owner,
                 reflections,
             ],
-        ) = property_metadata(metadata)
+        ) = self
+            .properties
+            .read_known(metadata)
+            .or_else(|| property_metadata(metadata))
         else {
             self.open = true;
             return None;
