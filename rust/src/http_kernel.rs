@@ -12,6 +12,7 @@ mod events;
 mod leading;
 mod metadata;
 mod named;
+pub(crate) mod router_listener;
 mod surrogate;
 
 pub(crate) use leading::register;

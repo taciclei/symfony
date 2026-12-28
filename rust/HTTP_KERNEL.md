@@ -595,3 +595,23 @@ The [added tests](tests/SurrogateTagsTest.php) run on both backends. A local com
 | 17 KB, one ESI tag and two removals | 7.0 | 5.9 | 3.3 |
 | 6 KB, no ESI tag | 3.3 | 2.5 | 2.1 |
 | 11 KB, one SSI tag | 4.0 | 3.1 | 2.6 |
+
+## Request attributes of a route
+
+[RouterListener](../src/Symfony/Component/HttpKernel/EventListener/RouterListener.php) still calls the matcher, the logger and the bags. After an ordinary match, [Rust](src/http_kernel/router_listener.rs) adds the parameters to the attributes and sets `_route_params` in one call. It also joins the URI that the listener logs.
+
+Both functions need an exact `Request`. The first one needs an exact `ParameterBag`, and the second an exact `RequestContext`. A default query, a route mapping, a reference, an own `_route_params` parameter or an attribute whose replacement could call a destructor stays in PHP. The bag receives a complete array or keeps the previous one, so a refusal has no effect.
+
+The [added tests](tests/RouterListenerTest.php) run on both backends. A local comparison of 120,000 random sequences of one to three requests with the original listener found no difference with or without the extension. They cover the three kinds of matchers, subclasses of requests, bags and contexts, property hooks, trusted proxies, references, destructors and every exception of the matcher.
+
+`onKernelRequest()` took these median times over five alternating rounds on an Apple silicon machine, in microseconds, on a new request each time. They include the [context](ROUTING.md), read once here and once by the matcher. "Before" is the extension without these changes.
+
+| Request | PHP | Before | Now |
+| --- | ---: | ---: | ---: |
+| `POST`, static route | 8.71 | 3.42 | 2.83 |
+| `GET`, one parameter | 8.96 | 3.71 | 3.13 |
+| `GET`, query string | 10.54 | 3.67 | 3.13 |
+
+A route with a default query or a mapping gains nothing from the first function, and stays 55% to 66% below PHP in instructions.
+
+With the [direct reset calls](DEPENDENCY_INJECTION.md#calls-without-a-list), three complete API requests took 63.5, 92.3 and 84.2 µs, against 66.4, 94.9 and 86.6 µs before, and 186.8, 598.9 and 146.4 µs in PHP. The matcher is now most of the listener.

@@ -3348,6 +3348,21 @@ function symfony_rust_reset_call(mixed $service, mixed $methods, mixed $shutdown
 {
 }
 
+/**
+ * Build the URI of an exact RequestContext with a normalized query string.
+ */
+function symfony_rust_context_uri(mixed $context, #[SensitiveParameter] mixed $query): ?string
+{
+}
+
+/**
+ * Add the parameters of a route to the attributes of a request, with those
+ * of the URL in "_route_params". False means that PHP must do it.
+ */
+function symfony_rust_route_assign(#[SensitiveParameter] mixed $attributes, #[SensitiveParameter] mixed $parameters): bool
+{
+}
+
 function symfony_rust_container_reset(mixed $service, mixed $shutdown, mixed $resetter): ?int
 {
 }
