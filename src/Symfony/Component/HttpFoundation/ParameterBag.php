@@ -40,8 +40,6 @@ class ParameterBag implements \IteratorAggregate, \Countable
     use ParameterBagConstructor;
     use ParameterBagMethods;
 
-    // The extension calls this method when it does not read the map.
-    // @phpstan-ignore method.unused
     private function readArrayScoped(?string $key = null): array
     {
         if (null === $key) {
