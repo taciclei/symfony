@@ -15,8 +15,8 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\RequestContext;
 
-use function symfony_rust_route_generate as generateRoute;
 use function symfony_rust_route_localized as localizedRoute;
+use function symfony_rust_route_url as generateRoute;
 
 /**
  * Generates URLs based on rules dumped by CompiledUrlGeneratorDumper.
@@ -39,7 +39,7 @@ class CompiledUrlGenerator extends UrlGenerator
     public function generate(string $name, array $parameters = [], int $referenceType = self::ABSOLUTE_PATH): string
     {
         // Rust returns null, before any effect, when PHP has to generate the URL.
-        if (\defined('SYMFONY_RUST_ABI_1') && null !== $url = generateRoute($this, $name, $parameters, $referenceType)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_route_url') && null !== $url = generateRoute($this, $name, $parameters, $referenceType)) {
             return $url;
         }
 

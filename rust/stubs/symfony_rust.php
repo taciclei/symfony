@@ -3477,6 +3477,10 @@ function symfony_rust_route_generate(object $generator, string $name, #[Sensitiv
 {
 }
 
+function symfony_rust_route_url(object $generator, string $name, #[SensitiveParameter] array $parameters, int $kind): ?string
+{
+}
+
 function symfony_rust_validates(object $validator, #[SensitiveParameter] mixed $value, ?array $initialized, string|object|array|null $groups = null): bool|array
 {
 }
