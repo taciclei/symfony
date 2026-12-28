@@ -19,12 +19,12 @@ A small JSON API with FrameworkBundle, SecurityBundle, Serializer and Validator,
 
 | Request | Original Symfony | This fork, no extension | This fork, with the extension | Time saved |
 | --- | ---: | ---: | ---: | ---: |
-| List of 30 products | 595.9 | 601.5 | **92.3** | 85% |
-| New order | 186.9 | 188.5 | **66.1** | 65% |
-| One product, from the cache | 143.2 | 145.2 | **83.8** | 41% |
-| Invalid order (422) | 221.5 | 224.1 | **135.1** | 39% |
-| Missing token (401) | 44.1 | 45.1 | **30.5** | 31% |
-| Unknown product (404) | 109.5 | 112.5 | **83.2** | 24% |
+| List of 30 products | 595.9 | 601.5 | **89.9** | 85% |
+| New order | 186.9 | 188.5 | **64.0** | 66% |
+| One product, from the cache | 143.2 | 145.2 | **81.6** | 43% |
+| Invalid order (422) | 221.5 | 224.1 | **130.5** | 41% |
+| Missing token (401) | 44.1 | 45.1 | **28.6** | 35% |
+| Unknown product (404) | 109.5 | 112.5 | **80.8** | 26% |
 
 The same API over HTTP, in requests per second with four PHP processes behind Caddy. All setups use an authoritative class map and `opcache.validate_timestamps=0`, as in production:
 
