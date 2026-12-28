@@ -17,6 +17,8 @@ const VIRTUAL: u32 = 1 << 9;
 const SET_VISIBILITY: u32 = 7 << 10;
 // Unknown keys come from the input. Do not store an unlimited number.
 const KEYS: usize = 256;
+/// How many values Rust prepares after one that will probably stop PHP.
+const AFTER_ERROR: usize = 32;
 const FIRST: i64 = 1;
 
 const PATH: &str = "deserialization_path";
@@ -913,8 +915,12 @@ impl Denormalizer {
         let valid = visit(items, |entry| {
             let ordered = entry.key.is_none() && entry.index == next;
             next += 1;
-            same &= scalar.accepts(entry.value.dereference());
-            ordered || !list
+            let value = entry.value.dereference();
+            let accepted = scalar.accepts(value);
+            same &= accepted;
+            // Do not copy a list that PHP refuses. A text is only read once.
+            let known = accepted || self.convert || self.scalar(scalar, value).is_some();
+            known && (ordered || !list)
         });
         if !valid {
             return None;
@@ -1017,6 +1023,14 @@ impl Denormalizer {
             let step = match (step, value) {
                 (Some(step), _) => step,
                 (None, Some(value)) if row[0].long() > Some(IGNORED) => {
+                    // The arguments before this one are already prepared.
+                    let prepared = parameters[..position]
+                        .iter()
+                        .filter_map(|row| lookup_string(entries, row.array()?.get_index(6)?));
+                    let prepared = prepared.map(weight).sum::<usize>() + weight(value);
+                    if !self.collect && !few(entries, 0, prepared) {
+                        return Ok(None);
+                    }
                     Step::Parameter(copy(value), copy(&name), position)
                 }
                 (None, None) if self.collect => {
@@ -1079,7 +1093,7 @@ impl Denormalizer {
     ) -> PhpResult<Option<Vec<Write>>> {
         let class = entry.name().unwrap_or_default();
         let mut writes = Vec::with_capacity(entries.len());
-        for (key, value) in entries.iter() {
+        for (position, (key, value)) in entries.iter().enumerate() {
             let key = crate::subscriber::event_name(key)?;
             if !key.is_string() || key.str() == Some("") {
                 return Ok(None);
@@ -1100,6 +1114,8 @@ impl Denormalizer {
             }
             let step = match self.step(row, value) {
                 Some(step) => step,
+                // Without the collection, PHP usually stops at this value.
+                None if !self.collect && !few(entries, position + 1, 0) => return Ok(None),
                 None => Step::Property(copy(value.dereference()), text(class)?),
             };
             writes.push(Write {
@@ -1314,6 +1330,28 @@ impl Denormalizer {
             [value, text(class)?, copy(&self.base.format), context],
         )
     }
+}
+
+// How many steps a value needs. The nested values wait until they are read.
+fn weight(value: &Zval) -> usize {
+    1 + value.array().map_or(0, ZendHashTable::len)
+}
+
+// Whether the entries from a position need few steps, besides the prepared ones.
+fn few(entries: &ZendHashTable, from: usize, prepared: usize) -> bool {
+    let limit = AFTER_ERROR + prepared;
+    if entries.len() - from > limit {
+        return false;
+    }
+    let mut position = 0;
+    let mut steps = 0;
+    visit(entries, |entry| {
+        if position >= from {
+            steps += weight(entry.value.dereference());
+        }
+        position += 1;
+        steps <= limit
+    })
 }
 
 fn unexpected(
