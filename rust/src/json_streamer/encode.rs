@@ -1,5 +1,5 @@
 //! The JSON text of a value, as json_encode() writes it with the flags of the
-//! generated writers. PHP encodes the objects and raises every error.
+//! generated writers. PHP encodes the objects.
 use crate::registry::{copy, pending_exception};
 use crate::values::{packed, visit_raw};
 use ext_php_rs::exception::{PhpException, PhpResult};
@@ -27,6 +27,12 @@ unsafe extern "C" {
         precision: c_int,
         zero_fraction: bool,
     );
+    fn zend_throw_exception(
+        class: *const ClassEntry,
+        message: *const c_char,
+        code: i64,
+    ) -> *mut ZendObject;
+    static php_json_exception_ce: *const ClassEntry;
 }
 
 /// JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES
@@ -73,6 +79,24 @@ fn escaped(word: u64) -> u64 {
         & HIGH
 }
 
+/// The bytes of a text of at most eight ones, then letters.
+#[inline(always)]
+fn word(text: &[u8]) -> u64 {
+    let filled = (ONES * u64::from(b'a')).checked_shl(8 * text.len() as u32);
+    let length = text.len();
+    let bytes = if let (Some(first), Some(last)) = (text.first_chunk(), text.last_chunk()) {
+        u64::from(u32::from_le_bytes(*first))
+            | u64::from(u32::from_le_bytes(*last)) << (8 * (length - 4))
+    } else if let (Some(first), Some(last)) = (text.first(), text.last()) {
+        u64::from(*first)
+            | u64::from(text[length / 2]) << (8 * (length / 2))
+            | u64::from(*last) << (8 * (length - 1))
+    } else {
+        0
+    };
+    bytes | filled.unwrap_or(0)
+}
+
 /// Whether a text has bytes to escape, and bytes that are not ASCII.
 #[inline(always)]
 fn inspect(text: &[u8]) -> (bool, bool) {
@@ -87,12 +111,41 @@ fn inspect(text: &[u8]) -> (bool, bool) {
         }
         add(u64::from_le_bytes(*last));
     } else {
-        // Letters fill the missing bytes.
-        let filled = (ONES * u64::from(b'a')) << (8 * text.len());
-        let bytes = text.iter().rev();
-        add(bytes.fold(0, |word, byte| word << 8 | u64::from(*byte)) | filled);
+        add(word(text));
     }
     (special != 0, high & HIGH != 0)
+}
+
+/// The room for a short string or a number, with a separator.
+const ROOM: usize = 32;
+
+/// Write a string of at most 16 ASCII bytes, without any byte to escape.
+///
+/// # Safety
+/// The output has ROOM bytes.
+#[inline(always)]
+unsafe fn put_short(at: *mut u8, text: &[u8]) -> Option<*mut u8> {
+    let length = text.len();
+    let (first, last, offset) = match (text.first_chunk(), text.last_chunk()) {
+        (Some(first), Some(last)) if length <= 16 => (
+            u64::from_le_bytes(*first),
+            u64::from_le_bytes(*last),
+            length - 8,
+        ),
+        (Some(_), _) => return None,
+        _ => (word(text), word(text), 0),
+    };
+    if (first | last) & HIGH != 0 || escaped(first) | escaped(last) != 0 {
+        return None;
+    }
+    // SAFETY: At most 24 bytes are written, in the room of the caller.
+    unsafe {
+        at.write(b'"');
+        at.add(1 + offset).cast::<u64>().write_unaligned(last);
+        at.add(1).cast::<u64>().write_unaligned(first);
+        at.add(1 + length).write(b'"');
+        Some(at.add(length + 2))
+    }
 }
 
 /// Write a string between quotes, or nothing if it is not valid UTF-8.
@@ -160,8 +213,55 @@ pub(super) fn write_string(output: &mut Vec<u8>, text: &[u8]) -> bool {
     true
 }
 
+/// Write a number where it stays: a copy of digits that were just written is slow.
+///
+/// # Safety
+/// The output has ROOM bytes.
+#[inline(always)]
+unsafe fn put_digits(at: *mut u8, mut value: u64) -> *mut u8 {
+    let length = value.checked_ilog10().unwrap_or(0) as usize + 1;
+    let mut index = length;
+    #[allow(clippy::cast_possible_truncation)]
+    // SAFETY: A number has at most 20 digits, and the index is one of them.
+    unsafe {
+        while value >= 10 {
+            index -= 1;
+            at.add(index).write((value % 10) as u8 + b'0');
+            value /= 10;
+        }
+        at.write(value as u8 + b'0');
+        at.add(length)
+    }
+}
+
+/// # Safety
+/// The output has ROOM bytes.
+#[inline(always)]
+unsafe fn put_long(at: *mut u8, value: i64) -> *mut u8 {
+    // SAFETY: The caller gives the room for a sign and 19 digits.
+    unsafe {
+        at.write(b'-');
+        put_digits(at.add(usize::from(value < 0)), value.unsigned_abs())
+    }
+}
+
+/// Give a room at the end of the output, and keep what is written there.
+#[inline(always)]
+fn put<T>(output: &mut Vec<u8>, write: impl FnOnce(*mut u8) -> (*mut u8, T)) -> T {
+    output.reserve(ROOM);
+    let length = output.len();
+    // SAFETY: Each writer stays in its room, and returns the end of its bytes.
+    unsafe {
+        let start = output.as_mut_ptr().add(length);
+        let (end, result) = write(start);
+        output.set_len(length + end.offset_from_unsigned(start));
+        result
+    }
+}
+
 pub(super) fn write_long(output: &mut Vec<u8>, value: i64) {
-    output.extend_from_slice(itoa::Buffer::new().format(value).as_bytes());
+    // SAFETY: There is a room.
+    put(output, |at| (unsafe { put_long(at, value) }, ()));
 }
 
 /// Write a number of at most two decimals and 15 digits. They are its shortest
@@ -171,19 +271,20 @@ fn write_decimal(output: &mut Vec<u8>, value: f64) -> bool {
     if !(1.0..1e15).contains(&hundredths.abs()) || hundredths / 100.0 != value {
         return false;
     }
-    if value < 0.0 {
-        output.push(b'-');
-    }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let hundredths = hundredths.abs() as u64;
-    let mut buffer = itoa::Buffer::new();
-    output.extend_from_slice(buffer.format(hundredths / 100).as_bytes());
     #[allow(clippy::cast_possible_truncation)]
     let decimals = (hundredths % 100) as u8;
-    output.extend_from_slice(&[b'.', b'0' + decimals / 10]);
-    if !decimals.is_multiple_of(10) {
-        output.push(b'0' + decimals % 10);
-    }
+    put(output, |at| {
+        // SAFETY: A sign, 13 digits, a point and two digits fit in the room.
+        unsafe {
+            at.write(b'-');
+            let at = put_digits(at.add(usize::from(value < 0.0)), hundredths / 100);
+            at.cast::<[u8; 3]>()
+                .write([b'.', b'0' + decimals / 10, b'0' + decimals % 10]);
+            (at.add(2 + usize::from(!decimals.is_multiple_of(10))), ())
+        }
+    });
     true
 }
 
@@ -191,27 +292,6 @@ fn write_decimal(output: &mut Vec<u8>, value: f64) -> bool {
 struct SmartString {
     text: *mut ZendStr,
     capacity: usize,
-}
-
-fn write_double(output: &mut Vec<u8>, value: f64, precision: i64) -> bool {
-    let Ok(precision) = c_int::try_from(precision) else {
-        return false;
-    };
-    let mut text = SmartString {
-        text: std::ptr::null_mut(),
-        capacity: 0,
-    };
-    // SAFETY: The engine allocates the text, released after its copy.
-    unsafe {
-        smart_str_append_double(&raw mut text, value, precision, true);
-        let Some(text) = text.text.as_mut() else {
-            return false;
-        };
-        // json_encode() writes the exponent in lower case.
-        output.extend(text.as_bytes().iter().map(u8::to_ascii_lowercase));
-        ext_php_rs_zend_string_release(text);
-    }
-    true
 }
 
 /// Whether an array is a JSON list, as array_is_list() tells.
@@ -225,7 +305,57 @@ pub(super) fn is_list(array: &ZendHashTable) -> bool {
         })
 }
 
-#[derive(Default)]
+/// What stops an array, with the codes and the messages of json_encode().
+#[derive(Clone, Copy, PartialEq)]
+enum Failure {
+    /// PHP encodes the objects.
+    Object = 0,
+    /// PHP finds the error of an array beyond the limit.
+    Deep = -1,
+    Depth = 1,
+    Text = 5,
+    Recursion = 6,
+    Number = 7,
+    Type = 8,
+}
+
+impl Failure {
+    /// Why a scalar value is refused.
+    fn of(value: &Zval) -> Self {
+        if value.is_string() {
+            Self::Text
+        } else if value.is_double() {
+            Self::Number
+        } else if value.is_object() {
+            Self::Object
+        } else {
+            Self::Type
+        }
+    }
+
+    /// Throw the exception of json_encode().
+    #[cold]
+    fn throw(self) -> PhpException {
+        let message = match self {
+            Self::Text => c"Malformed UTF-8 characters, possibly incorrectly encoded",
+            Self::Recursion => c"Recursion detected",
+            Self::Number => c"Inf and NaN cannot be JSON encoded",
+            Self::Type => c"Type is not supported",
+            Self::Object | Self::Deep | Self::Depth => c"Maximum stack depth exceeded",
+        };
+        // SAFETY: The class of the JSON extension always exists, and the engine
+        // copies the text.
+        unsafe { zend_throw_exception(php_json_exception_ce, message.as_ptr(), self as i64) };
+        PhpException::from("")
+    }
+}
+
+/// The arrays that contain the current one.
+struct Path<'a> {
+    array: *const ZendHashTable,
+    parent: Option<&'a Path<'a>>,
+}
+
 pub(super) struct Encoder {
     /// Whether PHP code may have run.
     pub(super) called: bool,
@@ -233,6 +363,39 @@ pub(super) struct Encoder {
     pub(super) precision: Option<i64>,
     /// json_encode()
     function: Option<*mut zend_function>,
+    /// Where PHP writes the long decimal numbers.
+    number: SmartString,
+    failure: Option<Failure>,
+    /// The array whose error PHP finds.
+    deep: Option<Zval>,
+    /// Whether an array was found by reference, so that it can contain itself.
+    linked: bool,
+}
+
+impl Default for Encoder {
+    fn default() -> Self {
+        Self {
+            called: false,
+            precision: None,
+            function: None,
+            number: SmartString {
+                text: std::ptr::null_mut(),
+                capacity: 0,
+            },
+            failure: None,
+            deep: None,
+            linked: false,
+        }
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        if !self.number.text.is_null() {
+            // SAFETY: The encoder owns this text.
+            unsafe { ext_php_rs_zend_string_release(self.number.text) };
+        }
+    }
 }
 
 impl Encoder {
@@ -284,7 +447,29 @@ impl Encoder {
         Ok(())
     }
 
-    /// Write a scalar value. False leaves the others, and the errors, to PHP.
+    fn double(&mut self, output: &mut Vec<u8>, value: f64) {
+        let precision = *self.precision.get_or_insert_with(|| {
+            // SAFETY: The name is a literal with its exact length.
+            unsafe { zend_ini_long(PRECISION.as_ptr(), PRECISION.count_bytes(), 0) }
+        });
+        if precision == -1 && write_decimal(output, value) {
+            return;
+        }
+        // SAFETY: The engine allocates the text, whose bytes are then copied.
+        unsafe {
+            if let Some(text) = self.number.text.as_mut() {
+                text.len = 0;
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            smart_str_append_double(&raw mut self.number, value, precision as c_int, true);
+            if let Some(text) = self.number.text.as_ref() {
+                // json_encode() writes the exponent in lower case.
+                output.extend(text.as_bytes().iter().map(u8::to_ascii_lowercase));
+            }
+        }
+    }
+
+    /// Write a scalar value, or refuse it.
     #[inline]
     pub(super) fn scalar(&mut self, output: &mut Vec<u8>, value: &Zval) -> bool {
         if let Some(text) = value.zend_str() {
@@ -293,13 +478,10 @@ impl Encoder {
         if let Some(number) = value.long() {
             write_long(output, number);
         } else if let Some(number) = value.double() {
-            let precision = *self.precision.get_or_insert_with(|| {
-                // SAFETY: The name is a literal with its exact length.
-                unsafe { zend_ini_long(PRECISION.as_ptr(), PRECISION.count_bytes(), 0) }
-            });
-            return number.is_finite()
-                && (precision == -1 && write_decimal(output, number)
-                    || write_double(output, number, precision));
+            if !number.is_finite() {
+                return false;
+            }
+            self.double(output, number);
         } else if let Some(value) = value.bool() {
             output.extend_from_slice(if value { b"true" } else { b"false" });
         } else if value.is_null() {
@@ -310,11 +492,17 @@ impl Encoder {
         true
     }
 
+    /// Throw the error of a scalar value that was refused.
+    #[cold]
+    pub(super) fn error(value: &Zval) -> PhpException {
+        Failure::of(value).throw()
+    }
+
     /// Write a value. The depth is the number of levels that it can have. An
     /// array becomes an object when asked, with all its arrays if forced.
     ///
-    /// PHP encodes the whole array if it contains an object or an error, and
-    /// then all the next arrays of the same source, for which `plain` is false.
+    /// PHP encodes the whole array if it contains an object, and then all the
+    /// next arrays of the same source, for which `plain` is false.
     pub(super) fn value(
         &mut self,
         output: &mut Vec<u8>,
@@ -327,64 +515,138 @@ impl Encoder {
             return Ok(());
         }
         let Some(array) = value.array() else {
-            return self.delegate(output, value, depth, force, false);
+            return match Failure::of(value) {
+                Failure::Object => self.delegate(output, value, depth, force, false),
+                failure => Err(failure.throw()),
+            };
         };
         if array.is_empty() || plain.get() {
             let start = output.len();
-            if self.array(output, array, depth, force, object) {
-                return Ok(());
+            self.failure = None;
+            self.linked = false;
+            self.array(output, value, array, depth, (force, object), None);
+            match self.failure {
+                None => return Ok(()),
+                Some(Failure::Object) => output.truncate(start),
+                Some(failure) => {
+                    if let Some(deep) = self.deep.take() {
+                        self.delegate(output, &deep, 0, force, false)?;
+                    }
+                    return Err(failure.throw());
+                }
             }
-            output.truncate(start);
         }
         self.delegate(output, value, depth, force, object)?;
         plain.set(false);
         Ok(())
     }
 
-    /// Write an array, or refuse it. No PHP code runs.
+    /// Write an array until an error stops json_encode(). No PHP code runs.
     fn array(
         &mut self,
         output: &mut Vec<u8>,
+        value: &Zval,
         array: &ZendHashTable,
         depth: i64,
-        force: bool,
-        object: bool,
+        (force, object): (bool, bool),
+        parent: Option<&Path>,
     ) -> bool {
         let object = force || object || !is_list(array);
         if array.is_empty() {
             output.extend_from_slice(if object { b"{}" } else { b"[]" });
-            return true;
+            if depth <= 0 {
+                self.failure = Some(Failure::Depth);
+            }
+            return depth > 0;
+        }
+        let path = Path { array, parent };
+        if self.linked {
+            let mut above = parent;
+            while let Some(path) = above {
+                if std::ptr::eq(path.array, array) {
+                    self.failure = Some(Failure::Recursion);
+                    return false;
+                }
+                above = path.parent;
+            }
         }
         if depth <= 0 {
+            // The error of an entry comes before the one of its array.
+            self.failure = Some(if self.linked {
+                Failure::Object
+            } else {
+                self.deep = Some(copy(value));
+                Failure::Deep
+            });
             return false;
         }
         output.push(if object { b'{' } else { b'[' });
-        let mut first = true;
         let complete = visit_raw(array, |key, index, value| {
-            if !std::mem::take(&mut first) {
-                output.push(b',');
-            }
             if object {
-                // SAFETY: The array owns its keys during the visit.
-                if let Some(key) = unsafe { key.as_ref() } {
-                    if !write_string(output, key.as_bytes()) {
+                // SAFETY: The array owns its keys during the visit, and there is
+                // a room.
+                let short = put(output, |at| unsafe {
+                    let end = match key.as_ref() {
+                        Some(key) => put_short(at, key.as_bytes()),
+                        None => {
+                            at.write(b'"');
+                            let at = put_long(at.add(1), index.cast_signed());
+                            at.write(b'"');
+                            Some(at.add(1))
+                        }
+                    };
+                    end.map_or((at, false), |at| {
+                        at.write(b':');
+                        (at.add(1), true)
+                    })
+                });
+                if !short {
+                    // SAFETY: Only a text can be refused above.
+                    if !write_string(output, unsafe { &*key }.as_bytes()) {
+                        // PHP goes on after a wrong key.
+                        self.failure = Some(Failure::Text);
+                    }
+                    output.push(b':');
+                }
+            }
+            // SAFETY: There is a room.
+            let short = put(output, |at| unsafe {
+                let end = if let Some(number) = value.long() {
+                    Some(put_long(at, number))
+                } else {
+                    value
+                        .zend_str()
+                        .and_then(|text| put_short(at, text.as_bytes()))
+                };
+                end.map_or((at, false), |at| {
+                    at.write(b',');
+                    (at.add(1), true)
+                })
+            });
+            if short {
+                return true;
+            }
+            let item = value.dereference();
+            if !self.scalar(output, item) {
+                if let Some(array) = item.array() {
+                    self.linked |= value.is_reference();
+                    if !self.array(output, item, array, depth - 1, (force, false), Some(&path)) {
                         return false;
                     }
                 } else {
-                    output.push(b'"');
-                    write_long(output, index.cast_signed());
-                    output.push(b'"');
+                    self.failure = Some(Failure::of(item));
+                    // PHP goes on after an infinite number.
+                    if self.failure != Some(Failure::Number) {
+                        return false;
+                    }
                 }
-                output.push(b':');
             }
-            let item = value.dereference();
-            self.scalar(output, item)
-                || item.array().is_some_and(|array| {
-                    // An array can contain itself by reference.
-                    !value.is_reference() && self.array(output, array, depth - 1, force, false)
-                })
+            output.push(b',');
+            true
         });
-        output.push(if object { b'}' } else { b']' });
+        if let Some(last) = output.last_mut() {
+            *last = if object { b'}' } else { b']' };
+        }
         complete
     }
 }

@@ -698,10 +698,15 @@ impl<'a> Writer<'a> {
     fn json(&mut self, json: &Json, depth: i64) -> PhpResult {
         if !json.object
             && let Some(value) = self.peek(&json.source)
-            // SAFETY: No PHP code ran since the value was found.
-            && self.encoder.scalar(&mut self.memory.buffer, unsafe { &*value })
         {
-            return Ok(());
+            // SAFETY: No PHP code ran since the value was found.
+            let value = unsafe { &*value };
+            if self.encoder.scalar(&mut self.memory.buffer, value) {
+                return Ok(());
+            }
+            if !value.is_array() && !value.is_object() {
+                return Err(Encoder::error(value));
+            }
         }
         let value = if let Source::Transformed {
             service,
