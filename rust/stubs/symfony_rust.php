@@ -3555,6 +3555,11 @@ function symfony_rust_normalize_list(object $serializer, mixed $data, ?string $f
 {
 }
 
+/** @return string|array{mixed}|null */
+function symfony_rust_serialize_json(object $serializer, mixed $data, ?string $format, array $context): string|array|null
+{
+}
+
 function symfony_rust_xml_decode(#[SensitiveParameter] string $data, array $context, array $defaults): array|string|null
 {
 }

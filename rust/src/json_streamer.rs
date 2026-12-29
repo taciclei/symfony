@@ -10,9 +10,9 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::{CStr, c_char, c_int};
 
-mod encode;
+pub(crate) mod encode;
 mod plan;
-mod writer;
+pub(crate) mod writer;
 pub(crate) use writer::reset;
 
 unsafe extern "C" {

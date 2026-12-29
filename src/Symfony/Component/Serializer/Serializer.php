@@ -17,6 +17,7 @@ use Symfony\Component\Serializer\Encoder\ContextAwareDecoderInterface;
 use Symfony\Component\Serializer\Encoder\ContextAwareEncoderInterface;
 use Symfony\Component\Serializer\Encoder\DecoderInterface;
 use Symfony\Component\Serializer\Encoder\EncoderInterface;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Serializer\Exception\InvalidArgumentException;
 use Symfony\Component\Serializer\Exception\LogicException;
 use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
@@ -146,6 +147,11 @@ class Serializer implements SerializerInterface, NormalizerInterface, Denormaliz
         }
 
         if ($this->encoder->needsNormalization($format, $context)) {
+            if (JsonEncoder::FORMAT === $format && !\is_scalar($data) && [] !== $data && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_serialize_json') && null !== $json = symfony_rust_serialize_json($this, $data, $format, $context)) {
+                // An array gives the value whose error is reported by json_encode()
+                return \is_string($json) ? $json : $this->encode($json[0], $format, $context);
+            }
+
             $data = $this->normalize($data, $format, $context);
         }
 

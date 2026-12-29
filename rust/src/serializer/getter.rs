@@ -34,6 +34,57 @@ unsafe extern "C" {
     ) -> *mut Zval;
 }
 
+/// A property that the plan reads for each object of a class.
+pub(super) struct Property {
+    offset: usize,
+    /// The types that are returned as they are.
+    types: u32,
+}
+
+impl Property {
+    /// The property behind the reading of a plan, for the class of this object.
+    pub(super) fn find(object: &ZendObject, name: &Zval, reading: &Zval) -> Option<Self> {
+        if let Some(reading) = reading.long() {
+            return Some(Self {
+                offset: usize::try_from(reading & 0xFFFF_FFFF).ok()?,
+                types: u32::try_from(reading >> 32).ok()?,
+            });
+        }
+        let blocked = ZEND_ACC_STATIC | VIRTUAL;
+        // SAFETY: A live object keeps its class, which owns its descriptors.
+        let property = unsafe {
+            let read_property = object.handlers.as_ref()?.read_property?;
+            if read_property as usize != zend_std_read_property as *const () as usize {
+                return None;
+            }
+            find(&object.ce.as_ref()?.properties_info, name.zend_str()?)?
+                .value
+                .ptr
+                .cast::<zend_property_info>()
+                .as_ref()?
+        };
+        (reading.bool() == Some(true)
+            && property.flags & (ZEND_ACC_PUBLIC | blocked) == ZEND_ACC_PUBLIC
+            && property.hooks.is_null())
+        .then_some(Self {
+            offset: property.offset as usize,
+            types: BASIC_TYPES,
+        })
+    }
+
+    /// Borrow the property of an object of this class that is not lazy.
+    #[inline]
+    pub(super) fn read<'a>(&self, data: &'a Zval) -> Option<&'a Zval> {
+        // SAFETY: The class of the object describes the slot. Every value has
+        // its type, which is zero in an unset property.
+        unsafe {
+            let value = slot(data.dereference().object()?, self.offset);
+            let kind = value.u1.v.type_;
+            (kind != 0 && self.types >> kind & 1 == 1).then_some(value)
+        }
+    }
+}
+
 /// Borrow the property of a decision of `decide()`, if the getter would return it.
 pub(super) fn read(data: &Zval, reading: i64) -> Option<&Zval> {
     let object = data.dereference().object()?;

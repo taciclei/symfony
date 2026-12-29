@@ -1,7 +1,8 @@
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::{
-    zend_hash_add, zend_hash_find, zend_hash_index_find, zend_hash_index_update, zend_hash_str_find,
+    IS_ARRAY, IS_DOUBLE, IS_FALSE, IS_LONG, IS_NULL, IS_STRING, IS_TRUE, zend_hash_add,
+    zend_hash_find, zend_hash_index_find, zend_hash_index_update, zend_hash_str_find,
 };
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
@@ -13,8 +14,10 @@ use crate::registry::{copy, insert, pending_exception};
 use crate::values::{Layout, declared_field, lookup_string, packed, slot, visit};
 
 mod csv;
+mod date;
 mod denormalize;
 pub(crate) mod getter;
+mod json;
 mod xml;
 
 const OBJECT: &str = r"Symfony\Component\Serializer\Normalizer\ObjectNormalizer";
@@ -27,6 +30,8 @@ const PROPERTY_PATH: &str = r"Symfony\Component\PropertyAccess\PropertyPath";
 const COUNTERS: &str = "circular_reference_limit_counters";
 // Leave deeper graphs to PHP, which checks its own stack limit.
 const DEPTH: usize = 64;
+// The marks of a lazy object, in its extra flags.
+const LAZY: u32 = 3 << 30;
 
 thread_local! {
     static DATES_LAYOUT: Cell<Layout<1>> = const { Cell::new(Layout::EMPTY) };
@@ -43,6 +48,7 @@ pub(crate) fn reset() {
     LISTS.set(0);
     SERIALIZER_LAYOUT.set(Layout::EMPTY);
     OWN_SLOTS.set((std::ptr::null(), [0; 3]));
+    json::reset();
 }
 
 unsafe extern "C" {
@@ -343,6 +349,8 @@ struct Options {
     groups: String,
     // The option of the normalizer replaces a missing one.
     skip_null: Option<bool>,
+    // Whether PHP is already normalizing an object around this value.
+    counters: bool,
 }
 
 fn group_key(value: &Zval, key: &mut String) -> bool {
@@ -364,6 +372,7 @@ fn options(context: &ZendHashTable) -> Option<Options> {
     let mut result = Options {
         groups: String::new(),
         skip_null: None,
+        counters: false,
     };
     let plain = visit(context, |entry| {
         let value = entry.value.dereference();
@@ -375,7 +384,10 @@ fn options(context: &ZendHashTable) -> Option<Options> {
             }
             Some("_read_attributes") => value.bool() == Some(true),
             Some("cache_key") => value.str().is_some_and(|key| !matches!(key, "" | "0")),
-            Some(COUNTERS) => value.is_array(),
+            Some(COUNTERS) => {
+                result.counters = true;
+                value.is_array()
+            }
             Some(name) => neutral(name),
             None => false,
         }
@@ -419,11 +431,44 @@ fn traversable(value: &Zval) -> bool {
     class.is_some_and(|class| unsafe { (*class).get_iterator.is_some() })
 }
 
+const KINDS: [&str; 6] = [
+    "native-NULL",
+    "native-boolean",
+    "native-integer",
+    "native-double",
+    "native-string",
+    "native-array",
+];
+
+const ARRAY: usize = 5;
+
+/// The index of the type of a value among the kinds.
+fn kind(value: &Zval) -> Option<usize> {
+    // SAFETY: Every value has its type.
+    match u32::from(unsafe { value.u1.v.type_ }) {
+        IS_NULL => Some(0),
+        IS_FALSE | IS_TRUE => Some(1),
+        IS_LONG => Some(2),
+        IS_DOUBLE => Some(3),
+        IS_STRING => Some(4),
+        IS_ARRAY => Some(ARRAY),
+        _ => None,
+    }
+}
+
 enum Answer {
     // PHP has not seen this type yet.
     Unknown,
     Nobody,
     Normalizer(Zval),
+}
+
+enum Choice {
+    Result(Zval),
+    // The normalizer of a date, with its format and its text.
+    Date(Zval, Zval, [u8; date::LENGTH]),
+    // The normalizer whose plan can apply.
+    Plan(Zval),
 }
 
 struct Run {
@@ -439,7 +484,8 @@ struct Run {
     // Objects and attributes from the root to the current value, with the
     // options of each attribute and the cache key of these options.
     path: Vec<(i64, Option<Zval>, Zval)>,
-    scalars: [Option<bool>; 6],
+    // The kinds of values that no normalizer supports.
+    scalars: [bool; KINDS.len()],
     // The cache key of the context, before the attributes of the path.
     cache_key: OnceCell<Zval>,
     // The buffer for the keys of plans.
@@ -464,7 +510,7 @@ impl Run {
             options,
             planned: true,
             path: Vec::new(),
-            scalars: [None; 6],
+            scalars: [false; KINDS.len()],
             cache_key: OnceCell::new(),
             key: Vec::new(),
             depth: 0,
@@ -472,8 +518,12 @@ impl Run {
     }
 
     // A list has the services of its serializer only.
-    fn list(serializer: &Zval, format: &Zval, context: &Zval) -> Option<Self> {
-        let options = context.array().and_then(options);
+    fn list(
+        serializer: &Zval,
+        format: &Zval,
+        context: &Zval,
+        options: Option<Options>,
+    ) -> Option<Self> {
         is(serializer, &[SERIALIZER]).then(|| Self {
             normalizer: Zval::null(),
             serializer: copy(serializer),
@@ -483,7 +533,7 @@ impl Run {
             planned: options.is_some(),
             options: options.unwrap_or_default(),
             path: Vec::new(),
-            scalars: [None; 6],
+            scalars: [false; KINDS.len()],
             cache_key: OnceCell::new(),
             key: Vec::new(),
             depth: 0,
@@ -734,6 +784,7 @@ impl Run {
             return Ok(None);
         };
         let mut plan = Zval::new_array();
+        let mut names = Vec::new();
         for attribute in attributes.values() {
             let attribute = copy(attribute);
             if !attribute.is_string() {
@@ -778,10 +829,12 @@ impl Run {
                     !unsafe { symfony_zend_property_method(data.dereference(), name) }
                 }))
             };
+            names.push(copy(&name));
             for value in [attribute, name, reading, own] {
                 crate::listener_array(&mut plan)?.push(value)?;
             }
         }
+        crate::listener_array(&mut plan)?.push(json::names(&names))?;
         Ok(Some(plan))
     }
 
@@ -936,28 +989,30 @@ impl Run {
         Ok(Answer::Nobody)
     }
 
+    /// The result of the normalizer of a value that is not an object, if one
+    /// supports it.
+    fn supported(&mut self, kind: usize, value: &Zval) -> PhpResult<Option<Zval>> {
+        if self.scalars[kind] {
+            return Ok(None);
+        }
+        let name = KINDS[kind];
+        if matches!(self.selected(name), Some(None)) {
+            self.scalars[kind] = true;
+            return Ok(None);
+        }
+        match self.ask(name.as_bytes(), value)? {
+            Answer::Unknown => self.php(copy(value)).map(Some),
+            Answer::Normalizer(normalizer) => self.delegate(&normalizer, copy(value)).map(Some),
+            Answer::Nobody => Ok(None),
+        }
+    }
+
     fn value(&mut self, value: Zval) -> PhpResult<Zval> {
-        let (kind, name) = match () {
-            () if value.is_null() => (0, "native-NULL"),
-            () if value.is_bool() => (1, "native-boolean"),
-            () if value.is_long() => (2, "native-integer"),
-            () if value.is_double() => (3, "native-double"),
-            () if value.is_string() => (4, "native-string"),
-            () if value.is_array() => (5, "native-array"),
-            () => return self.object(value),
+        let Some(kind) = kind(&value) else {
+            return self.object(value);
         };
-        let plain = match self.scalars[kind] {
-            Some(plain) => plain,
-            None => matches!(self.selected(name), Some(None)),
-        };
-        if plain {
-            self.scalars[kind] = Some(true);
-        } else {
-            match self.ask(name.as_bytes(), &value)? {
-                Answer::Unknown => return self.php(value),
-                Answer::Normalizer(normalizer) => return self.delegate(&normalizer, value),
-                Answer::Nobody => {}
-            }
+        if let Some(result) = self.supported(kind, &value)? {
+            return Ok(result);
         }
         let Some(array) = value.array() else {
             return Ok(value);
@@ -1008,10 +1063,7 @@ impl Run {
         if !is(normalizer, &[DATES]) || !is(value, &["DateTimeImmutable", "DateTime"]) {
             return None;
         }
-        let [defaults] = DATES_LAYOUT.with(|layout| {
-            Layout::read(layout, normalizer, DATES.as_bytes(), ["defaultContext"])
-        })?;
-        let defaults = defaults.array()?;
+        let defaults = date_defaults(normalizer)?.array()?;
         let option = |name: &str| {
             self.own_options()
                 .rev()
@@ -1030,21 +1082,55 @@ impl Run {
     }
 
     fn object(&mut self, value: Zval) -> PhpResult<Zval> {
-        let selected = class_name(&value)
-            .and_then(|name| self.cache("normalizerCache", |types| find(types, name)))
-            .and_then(|known| self.select(known))
-            .flatten()
-            .map(copy);
-        let normalizer = match selected {
+        match self.choose(&value)? {
+            Choice::Result(result) => Ok(result),
+            Choice::Date(_, _, text) => {
+                let mut result = Zval::new();
+                result.set_zend_string(ZendStr::new(text, false));
+                Ok(result)
+            }
+            Choice::Plan(normalizer) => match self.apply(&value)? {
+                Some(result) => Ok(result),
+                None => self.delegate(&normalizer, value),
+            },
+        }
+    }
+
+    // The plan of an object that this serializer gives to an ObjectNormalizer.
+    fn root(&mut self, data: &Zval) -> PhpResult<Option<(i64, Zval)>> {
+        let Some(normalizer) = self.known_normalizer(data) else {
+            return Ok(None);
+        };
+        self.adopt(&normalizer);
+        if self.normalizer.is_null() {
+            return Ok(None);
+        }
+        self.applicable(data)
+    }
+
+    fn known_normalizer(&self, value: &Zval) -> Option<Zval> {
+        let name = class_name(value)?;
+        self.select(self.cache("normalizerCache", |types| find(types, name))?)?
+            .map(copy)
+    }
+
+    // Normalize an object, unless its normalizer may have a plan for it.
+    fn choose(&mut self, value: &Zval) -> PhpResult<Choice> {
+        let normalizer = match self.known_normalizer(value) {
             Some(normalizer) => normalizer,
-            None if traversable(&value) => return self.php(value),
-            None => match self.ask(class_name(&value).map_or(b"", ZendStr::as_bytes), &value)? {
+            None if traversable(value) => return self.php(copy(value)).map(Choice::Result),
+            None => match self.ask(class_name(value).map_or(b"", ZendStr::as_bytes), value)? {
                 Answer::Normalizer(normalizer) => normalizer,
-                Answer::Unknown | Answer::Nobody => return self.php(value),
+                Answer::Unknown | Answer::Nobody => {
+                    return self.php(copy(value)).map(Choice::Result);
+                }
             },
         };
-        if let Some(format) = self.date_format(&normalizer, &value) {
-            return call(&value, c"format", [format]);
+        if let Some(format) = self.date_format(&normalizer, value) {
+            return match date::write(value, &format) {
+                Some(text) => Ok(Choice::Date(normalizer, format, text)),
+                None => call(value, c"format", [format]).map(Choice::Result),
+            };
         }
         if is(
             &normalizer,
@@ -1059,54 +1145,81 @@ impl Run {
             return call(
                 &normalizer,
                 c"normalize",
-                [value, copy(&self.format), context],
-            );
+                [copy(value), copy(&self.format), context],
+            )
+            .map(Choice::Result);
         }
         if !self.planned {
-            return self.delegate(&normalizer, value);
+            return self.delegate(&normalizer, copy(value)).map(Choice::Result);
         }
         if self.normalizer.is_null() {
             self.adopt(&normalizer);
         }
-        if same(&normalizer, &self.normalizer)
-            && let Some(result) = self.apply(&value)?
-        {
-            return Ok(result);
+        if same(&normalizer, &self.normalizer) {
+            return Ok(Choice::Plan(normalizer));
         }
-        self.delegate(&normalizer, value)
+        self.delegate(&normalizer, copy(value)).map(Choice::Result)
     }
 
-    // Read every attribute before normalizing the first one, as PHP does.
     fn apply(&mut self, data: &Zval) -> PhpResult<Option<Zval>> {
-        let Some(id) = data
-            .dereference()
-            .object()
-            .map(|object| i64::from(object.handle))
-        else {
+        let Some((id, plan)) = self.applicable(data)? else {
             return Ok(None);
         };
-        if self.path.len() >= DEPTH
+        let rows = plan.array().and_then(packed).unwrap_or_default();
+        self.assemble(data, id, rows).map(Some)
+    }
+
+    // The identifier of an object, unless PHP must handle a cycle or its depth.
+    fn enter(&self, data: &Zval) -> Option<i64> {
+        let id = i64::from(data.dereference().object()?.handle);
+        let refused = self.path.len() >= DEPTH
             || self.path.iter().any(|(seen, ..)| *seen == id)
-            || self.counted(id)
-        {
-            return Ok(None);
-        }
-        let plan = self.plan(data)?;
-        let Some(rows) = plan.array().and_then(packed) else {
+            || self.options.counters && self.counted(id);
+        (!refused).then_some(id)
+    }
+
+    // The identifier of an object and the plan that applies to it. No user code
+    // has run if there is none.
+    fn applicable(&mut self, data: &Zval) -> PhpResult<Option<(i64, Zval)>> {
+        let Some(id) = self.enter(data) else {
             return Ok(None);
         };
-        let mut values = Vec::with_capacity(rows.len() / 4);
+        let plan = self.plan(data)?;
+        Ok(plan
+            .array()
+            .and_then(packed)
+            .is_some()
+            .then_some((id, plan)))
+    }
+
+    // Read every attribute before normalizing the first one, as PHP does. Each
+    // value comes with its row. The properties of some rows can be known.
+    fn read(
+        &mut self,
+        data: &Zval,
+        rows: &[Zval],
+        known: &[Option<getter::Property>],
+        values: &mut Vec<(usize, Zval)>,
+    ) -> PhpResult {
+        let plan = rows.as_chunks::<4>().0;
+        values.reserve(plan.len());
         let mut undecided = false;
-        for row in rows.as_chunks::<4>().0 {
+        for (index, row) in plan.iter().enumerate() {
+            if let Some(Some(property)) = known.get(index)
+                && let Some(value) = property.read(data)
+            {
+                values.push((index, copy(value)));
+                continue;
+            }
             if row[2].is_string() || row[2].is_array() {
                 let value = self.mapped_type(data, &row[2])?;
                 // The list can also have the property itself.
                 match values
                     .iter_mut()
-                    .find(|(seen, _): &&mut (&[Zval; 4], _)| seen[0].str() == row[0].str())
+                    .find(|(seen, _)| plan[*seen][0].str() == row[0].str())
                 {
                     Some(seen) => seen.1 = value,
-                    None => values.push((row, value)),
+                    None => values.push((index, value)),
                 }
                 continue;
             }
@@ -1133,14 +1246,22 @@ impl Run {
                     }
                 }
             };
-            values.push((row, value));
+            values.push((index, value));
         }
         if undecided {
             self.refine(data, rows)?;
         }
+        Ok(())
+    }
+
+    fn assemble(&mut self, data: &Zval, id: i64, rows: &[Zval]) -> PhpResult<Zval> {
+        let mut values = Vec::new();
+        self.read(data, rows, &[], &mut values)?;
         self.path.push((id, None, Zval::null()));
         let mut result = array_of(values.len());
-        for (row, value) in values {
+        let rows = rows.as_chunks::<4>().0;
+        for (index, value) in values {
+            let row = &rows[index];
             if let Some(last) = self.path.last_mut() {
                 last.1 = Some(copy(&row[0]));
                 last.2 = copy(&row[3]);
@@ -1154,7 +1275,7 @@ impl Run {
             }
         }
         self.path.pop();
-        Ok(Some(result))
+        Ok(result)
     }
 
     // Add a value at the path of its attribute.
@@ -1202,7 +1323,6 @@ impl Run {
     // The type that the discriminator map gives to an object. A string is the
     // type of all the objects of the class without a dynamic property.
     fn mapped_type(&self, data: &Zval, reading: &Zval) -> PhpResult<Zval> {
-        const LAZY: u32 = 3 << 30;
         let plain = data
             .dereference()
             .object()
@@ -1245,6 +1365,9 @@ impl Run {
                 crate::listener_array(&mut plan)?.push(value)?;
             }
         }
+        for value in rows.as_chunks::<4>().1 {
+            crate::listener_array(&mut plan)?.push(copy(value))?;
+        }
         if changed {
             let mut key = Zval::new();
             key.set_zend_string(ZendStr::new(&self.key, false));
@@ -1260,6 +1383,13 @@ impl Run {
             .and_then(|counters| counters.dereference().array())
             .is_some_and(|counters| counters.get_index(id).is_some())
     }
+}
+
+// The default options of a DateTimeNormalizer.
+fn date_defaults(normalizer: &Zval) -> Option<&Zval> {
+    let [defaults] = DATES_LAYOUT
+        .with(|layout| Layout::read(layout, normalizer, DATES.as_bytes(), ["defaultContext"]))?;
+    Some(defaults)
 }
 
 fn same(left: &Zval, right: &Zval) -> bool {
@@ -1301,6 +1431,16 @@ pub fn symfony_rust_normalize_object(
 
 struct Nested;
 
+impl Nested {
+    // PHP continues very deep values, because it does not use the native stack.
+    fn open() -> Option<Self> {
+        (LISTS.get() < DEPTH).then(|| {
+            LISTS.set(LISTS.get() + 1);
+            Self
+        })
+    }
+}
+
 impl Drop for Nested {
     fn drop(&mut self) {
         LISTS.set(LISTS.get().saturating_sub(1));
@@ -1324,15 +1464,13 @@ pub fn symfony_rust_normalize_list(
     if !visit(array, |entry| !traversable(entry.value)) {
         return Ok(None);
     }
-    // PHP continues very deep values, because it does not use the native stack.
-    if LISTS.get() >= DEPTH {
-        return Ok(None);
-    }
-    let Some(mut run) = Run::list(serializer, format, context) else {
+    let options = context.array().and_then(options);
+    let Some(mut run) = Run::list(serializer, format, context, options) else {
         return Ok(None);
     };
-    LISTS.set(LISTS.get() + 1);
-    let _nested = Nested;
+    let Some(_nested) = Nested::open() else {
+        return Ok(None);
+    };
     run.items(array).map(Some)
 }
 
@@ -1340,5 +1478,5 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = module
         .function(wrap_function!(symfony_rust_normalize_object))
         .function(wrap_function!(symfony_rust_normalize_list));
-    xml::register(csv::register(denormalize::register(module)))
+    json::register(xml::register(csv::register(denormalize::register(module))))
 }

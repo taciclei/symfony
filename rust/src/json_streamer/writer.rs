@@ -32,8 +32,11 @@ unsafe extern "C" {
         array: *const ZendHashTable,
         mixed: *mut *const Bucket,
     ) -> *const Zval;
-    fn php_format_date_obj(format: *const c_char, length: usize, date: *const Date)
-    -> *mut ZendStr;
+    pub(crate) fn php_format_date_obj(
+        format: *const c_char,
+        length: usize,
+        date: *const Date,
+    ) -> *mut ZendStr;
     fn php_date_get_interface_ce() -> *const ClassEntry;
     fn php_stat(path: *const ZendStr, field: c_int, value: *mut Zval);
     fn zend_zval_value_name(value: *const Zval) -> *const c_char;
@@ -42,8 +45,8 @@ unsafe extern "C" {
 
 /// The start of php_date_obj.
 #[repr(C)]
-struct Date {
-    time: *const u8,
+pub(crate) struct Date {
+    pub(crate) time: *const u8,
 }
 
 const FS_INODE: c_int = 1;
@@ -53,7 +56,7 @@ const NO_AUTOLOAD: u32 = 0x80;
 const CHUNK: usize = 8192;
 /// The memory that a plan keeps between two chunks.
 const MAX_SPARE: usize = 1 << 16;
-const RFC3339: &[u8] = b"Y-m-d\\TH:i:sP";
+pub(crate) const RFC3339: &[u8] = b"Y-m-d\\TH:i:sP";
 /// The next generated files stay in PHP.
 const MAX_PLANS: usize = 4096;
 
