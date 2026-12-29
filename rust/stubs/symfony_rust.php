@@ -3715,3 +3715,32 @@ function symfony_rust_json_stream_error(int $plan): string
 function symfony_rust_read_value(object $accessor, #[SensitiveParameter] object|array $root, #[SensitiveParameter] mixed $path): mixed
 {
 }
+
+/**
+ * Returns false when the fallback converter decides.
+ */
+function symfony_rust_converted_name(object $converter, string $property, string $class, array $context): string|false|null
+{
+}
+
+/**
+ * @return array<int, bool>|null
+ */
+function symfony_rust_known_normalizers(array $cache, #[SensitiveParameter] mixed $value, ?string $format): ?array
+{
+}
+
+/**
+ * Returns 0, 1 when the attributes have nothing of their own, or 3 when some values can also skip the serializer.
+ */
+function symfony_rust_attribute_steps(object $normalizer, #[SensitiveParameter] object $data, string $class, ?string $format, array $context, ?array $metadata, array $attributes): int
+{
+}
+
+function symfony_rust_is_normalized(#[SensitiveParameter] mixed $value, object $serializer, ?string $format): bool
+{
+}
+
+function symfony_rust_child_context(object $normalizer, array $context, string $attribute): ?array
+{
+}

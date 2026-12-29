@@ -999,6 +999,9 @@ hundred methods that call application code.
 
 ### API Platform normalization (2026-12-26)
 
+This profile comes before the
+[steps that inherited normalizers now share](SERIALIZER.md#normalizers-that-extend-abstractobjectnormalizer).
+
 The same demo in one process that stays in memory, with PHP 8.5.6 and all
 components of this branch. Medians of five runs, in ms:
 

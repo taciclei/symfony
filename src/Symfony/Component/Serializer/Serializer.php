@@ -305,6 +305,18 @@ class Serializer implements SerializerInterface, NormalizerInterface, Denormaliz
      */
     private function getNormalizer(mixed $data, ?string $format, array $context): ?NormalizerInterface
     {
+        if (!\is_object($data) && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_known_normalizers') && null !== $known = symfony_rust_known_normalizers($this->normalizerCache, $data, $format)) {
+            foreach ($known as $k => $cached) {
+                /** @var NormalizerInterface $normalizer */
+                $normalizer = $this->normalizers[$k];
+                if ($cached || $normalizer->supportsNormalization($data, $format, $context)) {
+                    return $normalizer;
+                }
+            }
+
+            return null;
+        }
+
         if (\is_object($data)) {
             $type = $data::class;
             $genericType = 'object';

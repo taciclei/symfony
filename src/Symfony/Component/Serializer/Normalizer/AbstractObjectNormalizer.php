@@ -217,13 +217,16 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         $maxDepthEnabled = null !== $attributesMetadata && ($context[self::ENABLE_MAX_DEPTH] ?? $this->defaultContext[self::ENABLE_MAX_DEPTH] ?? false);
         $typeProperty = $this->classDiscriminatorResolver?->getMappingForMappedObject($data)?->getTypeProperty();
 
+        // not zero when the attributes have no context, callback or path of their own; 2 is set when the serializer returns some values as they are
+        $steps = !$maxDepthEnabled && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_attribute_steps') && \function_exists('symfony_rust_is_normalized') && \function_exists('symfony_rust_child_context') ? symfony_rust_attribute_steps($this, $data, $class, $format, $context, $attributesMetadata, $attributes) : 0;
+
         foreach ($attributes as $attribute) {
             $maxDepthReached = false;
             if ($maxDepthEnabled && ($maxDepthReached = $this->isMaxDepthReached($attributesMetadata, $class, $attribute, $context)) && !$maxDepthHandler) {
                 continue;
             }
 
-            $attributeContext = $this->getAttributeNormalizationContext($data, $attribute, $context);
+            $attributeContext = $steps ? $context : $this->getAttributeNormalizationContext($data, $attribute, $context);
 
             try {
                 $attributeValue = $attribute === $typeProperty
@@ -240,7 +243,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                 $attributeValue = $maxDepthHandler($attributeValue, $data, $attribute, $format, $attributeContext);
             }
 
-            $stack[$attribute] = $this->applyCallbacks($attributeValue, $data, $attribute, $format, $attributeContext);
+            $stack[$attribute] = $steps ? $attributeValue : $this->applyCallbacks($attributeValue, $data, $attribute, $format, $attributeContext);
             $attributeContexts[$attribute] = $attributeContext;
         }
 
@@ -256,6 +259,16 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                     continue;
                 }
                 throw new LogicException(\sprintf('Cannot normalize attribute "%s" because the injected serializer is not a normalizer.', $attribute));
+            }
+
+            if ($steps) {
+                if (!($steps & 2) || !symfony_rust_is_normalized($attributeValue, $this->serializer, $format)) {
+                    $attributeValue = $this->serializer->normalize($attributeValue, $format, symfony_rust_child_context($this, $context, $attribute) ?? $this->createChildContext($context, $attribute, $format));
+                }
+                if (null !== $attributeValue || !($context[self::SKIP_NULL_VALUES] ?? $this->defaultContext[self::SKIP_NULL_VALUES] ?? false)) {
+                    $normalizedData[$this->nameConverter ? $this->nameConverter->normalize($attribute, $class, $format, $context) : $attribute] = $attributeValue;
+                }
+                continue;
             }
 
             $childContext = $this->createChildContext($attributeContext, $attribute, $format);

@@ -62,6 +62,10 @@ final class MetadataAwareNameConverter implements NameConverterInterface
             return $this->normalizeFallback($propertyName, $class, $format, $context);
         }
 
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_converted_name') && null !== $name = symfony_rust_converted_name($this, $propertyName, $class, $context)) {
+            return false !== $name ? $name : $this->normalizeFallback($propertyName, $class, $format, $context);
+        }
+
         $cacheKey = $this->getCacheKey($class, $context);
 
         if (1000 < \count($this->normalizeCache[$cacheKey] ?? [])) {

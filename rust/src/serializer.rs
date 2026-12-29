@@ -17,7 +17,9 @@ mod csv;
 mod date;
 mod denormalize;
 pub(crate) mod getter;
+mod inherited;
 mod json;
+mod names;
 mod xml;
 
 const OBJECT: &str = r"Symfony\Component\Serializer\Normalizer\ObjectNormalizer";
@@ -49,6 +51,8 @@ pub(crate) fn reset() {
     SERIALIZER_LAYOUT.set(Layout::EMPTY);
     OWN_SLOTS.set((std::ptr::null(), [0; 3]));
     json::reset();
+    inherited::reset();
+    names::reset();
 }
 
 unsafe extern "C" {
@@ -134,14 +138,17 @@ fn convert(converter: &Zval, method: &CStr, arguments: [Zval; 4]) -> Option<Zval
     name
 }
 
-// The caller checks that the normalizer is an ObjectNormalizer.
-fn inherited<'a>(normalizer: &'a Zval, name: &'static str) -> Option<&'a Zval> {
+// The caller checks that the normalizer extends the class of the property.
+fn inherited_slot<'a>(normalizer: &'a Zval, name: &'static str) -> Option<&'a Zval> {
     // SAFETY: The object owns the slot. The borrow ends before PHP code runs.
     unsafe {
         symfony_zend_inherited_field(normalizer.dereference(), name.as_ptr().cast(), name.len())
             .as_ref()
     }
-    .map(Zval::dereference)
+}
+
+fn inherited_field<'a>(normalizer: &'a Zval, name: &'static str) -> Option<&'a Zval> {
+    inherited_slot(normalizer, name).map(Zval::dereference)
 }
 
 // The serializer, the property accessor and the plans of an ObjectNormalizer.
@@ -555,7 +562,7 @@ impl Run {
     }
 
     fn field(&self, name: &'static str) -> Option<&Zval> {
-        inherited(&self.normalizer, name)
+        inherited_field(&self.normalizer, name)
     }
 
     // The context that normalize() would hold for the current path.
@@ -1497,6 +1504,14 @@ pub fn symfony_rust_normalize_list(
         return Ok(None);
     };
     run.items(array).map(Some)
+}
+
+/// Declare the functions that opcache calls without a frame.
+pub(crate) fn register_direct() -> i32 {
+    match inherited::register() {
+        0 => names::register(),
+        error => error,
+    }
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
