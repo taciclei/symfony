@@ -972,22 +972,25 @@ without that limit.
 
 ### PropertyAccess, Cache, Security and Validator
 
-`PropertyAccessor::getValue()` follows a path with several segments in one Rust
-call when it only crosses arrays and resolved public properties. Accessors,
-hooks, optional segments, wildcards and errors stay in PHP, and nothing has run
-when Rust hands them over. Medians on macOS arm64 with PHP 8.5.6, in ns:
+`PropertyAccessor::getValue()` reads arrays, resolved public properties and
+getters that only return a property in one
+[Rust call](src/property_access.rs) without a frame. Other accessors, hooks,
+optional segments, wildcards and errors stay in PHP, and nothing has run when
+Rust hands them over. CPU instructions per call on macOS arm64 with PHP 8.5.6:
 
-| Read | PHP | Rust |
-| --- | ---: | ---: |
-| `sub.title` | 951 | 338 |
-| `tags[a][b]` on an object | 997 | 244 |
-| `[a][b]` on an array | 590 | 102 |
-| `title` | 221 | 217 (stays in PHP) |
+| Read | Original Symfony | Extension before | Extension now | Without extension |
+| --- | ---: | ---: | ---: | ---: |
+| Public property | 3,440 | 3,419 | 1,487 | 3,507 |
+| Getter that returns a property | 3,283 | 3,304 | 1,490 | 3,381 |
+| Getter that computes its value | 3,322 | 3,249 | 3,432 | 3,452 |
+| Hooked property | 4,247 | 4,254 | 4,369 | 4,336 |
+| `stdClass` property | 3,406 | 3,477 | 3,602 | 3,575 |
+| Public property of a public property | 13,532 | 4,261 | 2,120 | 13,623 |
+| Computed getter of a public property | 13,372 | 15,733 | 13,815 | 13,498 |
+| New accessor for each read | 23,829 | 23,842 | 24,048 | 23,925 |
 
-A single name stays in PHP: a Rust call would save 60 ns on a public property
-but add 70 ns to every getter. 2.7 million random reads gave the same values and
-errors with and without the extension. API Platform mostly reads single names,
-so its pages do not change.
+The reads that stay in PHP cost 1 to 6% more than the original. Rust remembers
+the last names that it can never read, so it examines them once.
 
 Cache, Security and Validator have no function worth a port in these profiles.
 The largest is `FilesystemAdapter::doFetch()`, 1.5 to 4.9%, which waits for the

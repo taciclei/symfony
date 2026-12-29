@@ -3708,3 +3708,10 @@ function symfony_rust_json_stream_chunk(int $plan, #[SensitiveParameter] mixed $
 function symfony_rust_json_stream_error(int $plan): string
 {
 }
+
+/**
+ * Returns the accessor when getValue() must do the whole call, and the object when only readProperty() can read the name.
+ */
+function symfony_rust_read_value(object $accessor, #[SensitiveParameter] object|array $root, #[SensitiveParameter] mixed $path): mixed
+{
+}

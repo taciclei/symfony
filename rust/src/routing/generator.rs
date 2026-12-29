@@ -37,6 +37,7 @@ extern "C" fn symfony_route_generator_reset() {
     COMPILED.set(false);
     crate::validator::reset();
     crate::serializer::reset();
+    crate::property_access::reset();
     crate::json_streamer::reset();
     crate::dispatch::reset();
 }
