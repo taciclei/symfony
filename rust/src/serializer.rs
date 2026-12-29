@@ -1007,10 +1007,19 @@ impl Run {
         }
     }
 
+    // PHP continues deeper arrays, because it does not use the native stack. It
+    // asks the normalizers about them, so Rust must not have done it.
+    fn deep(&self, value: &Zval) -> bool {
+        self.depth >= DEPTH && value.array().is_some_and(|array| !array.is_empty())
+    }
+
     fn value(&mut self, value: Zval) -> PhpResult<Zval> {
         let Some(kind) = kind(&value) else {
             return self.object(value);
         };
+        if self.deep(&value) {
+            return self.php(value);
+        }
         if let Some(result) = self.supported(kind, &value)? {
             return Ok(result);
         }
@@ -1019,14 +1028,15 @@ impl Run {
         };
         if array.is_empty() {
             return if self.empty_as_object() {
-                self.php(value)
-            } else {
+                let class = ClassEntry::try_find("ArrayObject")
+                    .ok_or_else(|| PhpException::from("Missing ArrayObject class."))?;
+                Ok(class.new().into_zval(false)?)
+            } else if array.nNextFreeElement == i64::MIN {
                 Ok(value)
+            } else {
+                // PHP makes a new array, without the next key of this one.
+                Ok(Zval::new_array())
             };
-        }
-        // Leave deeper arrays to PHP too, which does not use the native stack.
-        if self.depth >= DEPTH {
-            return self.php(copy(&value));
         }
         self.depth += 1;
         let result = self.items(array);
@@ -1121,9 +1131,9 @@ impl Run {
             None if traversable(value) => return self.php(copy(value)).map(Choice::Result),
             None => match self.ask(class_name(value).map_or(b"", ZendStr::as_bytes), value)? {
                 Answer::Normalizer(normalizer) => normalizer,
-                Answer::Unknown | Answer::Nobody => {
-                    return self.php(copy(value)).map(Choice::Result);
-                }
+                Answer::Unknown => return self.php(copy(value)).map(Choice::Result),
+                // PHP would ask all the normalizers again.
+                Answer::Nobody => return Err(unsupported(value)?),
             },
         };
         if let Some(format) = self.date_format(&normalizer, value) {
@@ -1390,6 +1400,21 @@ fn date_defaults(normalizer: &Zval) -> Option<&Zval> {
     let [defaults] = DATES_LAYOUT
         .with(|layout| Layout::read(layout, normalizer, DATES.as_bytes(), ["defaultContext"]))?;
     Some(defaults)
+}
+
+/// The error for an object that no normalizer supports.
+fn unsupported(value: &Zval) -> PhpResult<PhpException> {
+    const ERROR: &str = r"Symfony\Component\Serializer\Exception\NotNormalizableValueException";
+    let name = class(value).unwrap_or_default();
+    // Like get_debug_type(), without the path of an anonymous class.
+    let name = name.split('\0').next().unwrap_or_default();
+    let error = ClassEntry::try_find(ERROR)
+        .ok_or_else(|| PhpException::from("Missing serializer exception."))?;
+    Ok(PhpException::new(
+        format!("Could not normalize object of type \"{name}\", no supporting normalizer found."),
+        0,
+        error,
+    ))
 }
 
 fn same(left: &Zval, right: &Zval) -> bool {

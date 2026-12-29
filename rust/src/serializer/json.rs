@@ -403,7 +403,11 @@ impl Writer<'_> {
     /// Normalize a value that the caller holds, and tell whether it is null.
     fn value(&mut self, value: &Zval) -> PhpResult<bool> {
         let result = if let Some(kind) = kind(value) {
-            self.run.supported(kind, value)?
+            if self.run.deep(value) {
+                Some(self.run.php(copy(value))?)
+            } else {
+                self.run.supported(kind, value)?
+            }
         } else {
             if self.known(value)? {
                 return Ok(false);
@@ -443,9 +447,6 @@ impl Writer<'_> {
         };
         if array.is_empty() && self.run.empty_as_object() {
             self.text.extend_from_slice(b"{}");
-        } else if self.run.depth >= DEPTH && !array.is_empty() {
-            let result = self.run.php(copy(value))?;
-            self.result(result)?;
         } else {
             self.run.depth += 1;
             self.items(array, |writer, item| {
