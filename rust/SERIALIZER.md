@@ -59,7 +59,7 @@ The plans above need an exact `ObjectNormalizer`. Other normalizers, such as tho
 
 - `getAttributeNormalizationContext()` and `applyCallbacks()` are skipped when no attribute has a context, a callback or a path, and when the class does not override the methods that read them;
 - `createChildContext()` is computed in Rust when it is not overridden and the context has a cache key and no `attributes` option;
-- scalars and lists of scalars skip the serializer when it already knows that no normalizer supports them. A normalizer of `*` that is not cacheable is still asked about each value, with the same context;
+- scalars and lists of scalars skip the serializer when it already knows that no normalizer supports them. A normalizer of `*` that is not cacheable is still asked about each value, with the same context. Lists whose internal pointer has moved still go through the serializer, which moves it back;
 - [names](src/serializer/names.rs) that `MetadataAwareNameConverter` already resolved are read without serializing and hashing the groups for each attribute.
 
 The maximum depth, callbacks, `#[Context]` and `#[SerializedPath]` keep the PHP code for the whole object. CPU instructions per object, with 5 attributes and OPcache:

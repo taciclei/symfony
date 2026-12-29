@@ -243,7 +243,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
                 $attributeValue = $maxDepthHandler($attributeValue, $data, $attribute, $format, $attributeContext);
             }
 
-            $stack[$attribute] = $steps ? $attributeValue : $this->applyCallbacks($attributeValue, $data, $attribute, $format, $attributeContext);
+            $stack[$attribute] = $steps && !($this->defaultContext[self::CALLBACKS] ?? false) ? $attributeValue : $this->applyCallbacks($attributeValue, $data, $attribute, $format, $attributeContext);
             $attributeContexts[$attribute] = $attributeContext;
         }
 
@@ -263,7 +263,8 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
 
             if ($steps) {
                 if (!($steps & 2) || !symfony_rust_is_normalized($attributeValue, $this->serializer, $format)) {
-                    $attributeValue = $this->serializer->normalize($attributeValue, $format, symfony_rust_child_context($this, $context, $attribute) ?? $this->createChildContext($context, $attribute, $format));
+                    $childContext = symfony_rust_child_context($this, $context, $attribute) ?? $this->createChildContext($context, $attribute, $format);
+                    $attributeValue = $this->serializer->normalize($attributeValue, $format, $childContext);
                 }
                 if (null !== $attributeValue || !($context[self::SKIP_NULL_VALUES] ?? $this->defaultContext[self::SKIP_NULL_VALUES] ?? false)) {
                     $normalizedData[$this->nameConverter ? $this->nameConverter->normalize($attribute, $class, $format, $context) : $attribute] = $attributeValue;

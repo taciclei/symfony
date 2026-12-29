@@ -205,9 +205,11 @@ fn direct(value: &Zval, types: &ZendHashTable, depth: usize) -> bool {
         return true;
     };
     // An option decides what an empty array becomes. PHP copies the others,
-    // which gives them another next key once their last items are removed.
+    // which gives them another next key once their last items are removed, and
+    // moves their internal pointer back to the first item.
     let mut next = None;
     !array.is_empty()
+        && array.nInternalPointer == 0
         && depth < DEPTH
         && visit(array, |entry| {
             if entry.key.is_none() {
