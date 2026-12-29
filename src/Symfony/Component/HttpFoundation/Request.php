@@ -1151,8 +1151,8 @@ class Request
     public function getBaseUrl(): string
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            if (false === readNetwork($this, 'trusted')) {
-                return $this->getBaseUrlReal();
+            if ($this !== $prefix = readNetwork($this, 'prefix')) {
+                return $prefix ? $prefix.$this->getBaseUrlReal() : $this->getBaseUrlReal();
             }
         }
 

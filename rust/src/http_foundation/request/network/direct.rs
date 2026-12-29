@@ -122,6 +122,17 @@ fn authority(host: &Zval, key: &[u8], secure: bool, forwarded_port: Option<i32>)
     Some(prepare::string(&out))
 }
 
+// The host, the scheme, the HTTPS flag and the port of a request context.
+fn context(host: Zval, secure: bool, port: Zval) -> Option<Zval> {
+    let mut result = Zval::new_array();
+    let list = crate::listener_array(&mut result).ok()?;
+    let scheme = prepare::string(if secure { b"https" } else { b"http" });
+    for value in [host, scheme, boolean(secure), port] {
+        list.push(value).ok()?;
+    }
+    Some(result)
+}
+
 fn select(
     request: &Zval,
     parameters: &ZendHashTable,
@@ -153,7 +164,12 @@ fn select(
         );
     }
     match key {
-        b"trusted" => Some(boolean(false)),
+        b"trusted" | b"prefix" => Some(boolean(false)),
+        b"context" if unrestricted => context(
+            authority(request_header(request, "host")??, b"host", false, None)?,
+            secure(parameters)?,
+            port(parameters, request_header(request, "host")?)?,
+        ),
         b"secure" => Some(boolean(secure(parameters)?)),
         b"scheme" => Some(prepare::string(if secure(parameters)? {
             b"https"

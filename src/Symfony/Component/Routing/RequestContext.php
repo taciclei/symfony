@@ -13,7 +13,7 @@ namespace Symfony\Component\Routing;
 
 use Symfony\Component\HttpFoundation\Request;
 
-use function symfony_rust_network_reads as readNetwork;
+use function symfony_rust_network_read as readNetwork;
 
 /**
  * Holds information about the current request.
@@ -91,7 +91,7 @@ class RequestContext
         }
 
         // Lowercase host and scheme, and an integer port.
-        if ($exact && \defined('SYMFONY_RUST_ABI_1') && ($network = readNetwork($request, ['host', 'scheme', 'secure', 'port'])) && \is_int($network[3])) {
+        if ($exact && \defined('SYMFONY_RUST_ABI_1') && \is_array($network = readNetwork($request, 'context')) && \is_int($network[3])) {
             [$this->host, $this->scheme, $secure, $port] = $network;
             if ($secure) {
                 $this->httpsPort = $port;
