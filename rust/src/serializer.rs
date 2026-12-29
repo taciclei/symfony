@@ -3,12 +3,13 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::{
     IS_ARRAY, IS_DOUBLE, IS_FALSE, IS_LONG, IS_NULL, IS_STRING, IS_TRUE, zend_hash_add,
     zend_hash_find, zend_hash_index_find, zend_hash_index_update, zend_hash_str_find,
+    zend_throw_exception,
 };
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
 use std::cell::{Cell, OnceCell};
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, CString, c_char};
 
 use crate::registry::{copy, insert, pending_exception};
 use crate::values::{Layout, declared_field, lookup_string, packed, slot, visit};
@@ -862,6 +863,11 @@ impl Run {
         supported.then_some(Some(normalizer))
     }
 
+    fn has_normalizers(&self) -> bool {
+        self.services()
+            .is_some_and(|services| !empty(Some(services[0])))
+    }
+
     // The normalizers, their two caches and the default context.
     fn services(&self) -> Option<[&Zval; 4]> {
         SERIALIZER_LAYOUT.with(|layout| {
@@ -1138,9 +1144,11 @@ impl Run {
             None if traversable(value) => return self.php(copy(value)).map(Choice::Result),
             None => match self.ask(class_name(value).map_or(b"", ZendStr::as_bytes), value)? {
                 Answer::Normalizer(normalizer) => normalizer,
-                Answer::Unknown => return self.php(copy(value)).map(Choice::Result),
-                // PHP would ask all the normalizers again.
-                Answer::Nobody => return Err(unsupported(value)?),
+                Answer::Nobody if self.has_normalizers() => return Err(unsupported(value)?),
+                // PHP has another error for a serializer without normalizers.
+                Answer::Unknown | Answer::Nobody => {
+                    return self.php(copy(value)).map(Choice::Result);
+                }
             },
         };
         if let Some(format) = self.date_format(&normalizer, value) {
@@ -1409,19 +1417,27 @@ fn date_defaults(normalizer: &Zval) -> Option<&Zval> {
     Some(defaults)
 }
 
-/// The error for an object that no normalizer supports.
+/// Throw the error for an object that no normalizer supports. Asking PHP to do
+/// it would ask all the normalizers again.
 fn unsupported(value: &Zval) -> PhpResult<PhpException> {
     const ERROR: &str = r"Symfony\Component\Serializer\Exception\NotNormalizableValueException";
-    let name = class(value).unwrap_or_default();
-    // Like get_debug_type(), without the path of an anonymous class.
-    let name = name.split('\0').next().unwrap_or_default();
-    let error = ClassEntry::try_find(ERROR)
+    let class = ClassEntry::try_find(ERROR)
         .ok_or_else(|| PhpException::from("Missing serializer exception."))?;
-    Ok(PhpException::new(
-        format!("Could not normalize object of type \"{name}\", no supporting normalizer found."),
-        0,
-        error,
-    ))
+    // Like get_debug_type(), without the path of an anonymous class.
+    let name = class_name(value)
+        .and_then(|name| name.as_bytes().split(|byte| *byte == 0).next())
+        .unwrap_or_default();
+    let mut message = b"Could not normalize object of type \"".to_vec();
+    message.extend(name);
+    message.extend(b"\", no supporting normalizer found.");
+    let message = CString::new(message).unwrap_or_default();
+    // SAFETY: The class and the message live during this call, which copies
+    // the text. A class name does not have to be valid UTF-8.
+    unsafe {
+        zend_throw_exception(std::ptr::from_ref(class).cast_mut(), message.as_ptr(), 0);
+    }
+    pending_exception()?;
+    Ok(PhpException::from("Missing serializer exception."))
 }
 
 fn same(left: &Zval, right: &Zval) -> bool {
