@@ -19,9 +19,9 @@ A small JSON API with FrameworkBundle, SecurityBundle, Serializer and Validator,
 
 | Request | Original Symfony | This fork, no extension | This fork, with the extension | Time saved |
 | --- | ---: | ---: | ---: | ---: |
-| List of 30 products | 595.9 | 601.5 | **89.9** | 85% |
-| New order | 186.9 | 188.5 | **64.0** | 66% |
-| One product, from the cache | 143.2 | 145.2 | **81.6** | 43% |
+| List of 30 products | 595.9 | 601.5 | **65.7** | 89% |
+| New order | 186.9 | 188.5 | **63.0** | 66% |
+| One product, from the cache | 143.2 | 145.2 | **80.0** | 44% |
 | Invalid order (422) | 221.5 | 224.1 | **130.5** | 41% |
 | Missing token (401) | 44.1 | 45.1 | **28.6** | 35% |
 | Unknown product (404) | 109.5 | 112.5 | **80.8** | 26% |
@@ -109,7 +109,7 @@ Times are in µs, in a process that has already made the same call. These change
 
 [Packages](rust/PACKAGE.md#install) explains how to install the Linux binaries for PHP 8.5, and [taciclei/symfony-rust](https://github.com/taciclei/symfony-rust) how to install them with PIE. The extension does nothing with the official Symfony packages: the application must use those of this fork.
 
-Measured on 27 and 28 December 2026 with PHP 8.5.6 and OPcache on an Apple M1 Max, while other programs were running. Whole requests are medians of 9 runs in memory and of 9 rounds over HTTP, where the load generator shared the machine. The HTTP figures predate the latest changes. [Performance by component](rust/PERFORMANCE.md) gives every measurement of the components with its samples, and [Symfony Rust core](rust/README.md) describes the implementation.
+Measured from 27 to 29 December 2026 with PHP 8.5.6 and OPcache on an Apple M1 Max, while other programs were running. Whole requests are medians of 9 runs in memory and of 9 rounds over HTTP, where the load generator shared the machine. The HTTP figures predate the latest changes. [Performance by component](rust/PERFORMANCE.md) gives every measurement of the components with its samples, and [Symfony Rust core](rust/README.md) describes the implementation.
 
 Installation
 ------------

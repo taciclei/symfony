@@ -53,6 +53,41 @@ In the requests above, the list of 30 products now takes 87.7 µs, against 109.5
 
 A random comparison of 440,000 calls with inherited, shadowed, hooked, lazy and mistyped properties, several kinds of dates and custom normalizers found no difference with PHP. The [tests](tests/NormalizedListTest.php) run on both backends.
 
+## JSON without intermediate arrays
+
+`Serializer::serialize()` builds PHP arrays from the objects, and `json_encode()` reads them again. For the `json` format, [Rust](src/serializer/json.rs) writes the text while it reads the objects. Lowest of three processes on a busy machine, µs:
+
+| `serialize()` | PHP | Extension, with arrays | Extension |
+| --- | ---: | ---: | ---: |
+| 1 object | 10.9 | 1.6 | 1.0 |
+| 1 object with a date | 12.6 | 2.0 | 1.2 |
+| 30 objects | 311 | 19.9 | 8.0 |
+| 30 objects with a date | 360 | 32.3 | 9.6 |
+| 300 objects with a date | 3,596 | 313 | 83 |
+| 30 objects, invalid UTF-8 in the last one | 354 | 32.4 | 10.7 |
+| 30 objects, `JSON_PRETTY_PRINT` | 364 | 33.2 | 27.2 |
+| A text of 100 KB with accents | 277 | 274 | 124 |
+
+A whole request that lists 30 products takes 605 µs with PHP, 92 µs with arrays, and 68 µs now.
+
+The order of the calls does not change. `json_encode()` runs after all the getters, so Rust keeps for the end what could have an effect or an error:
+
+- a value that Rust does not write, such as an object returned by a custom normalizer: PHP encodes only this value;
+- numbers with decimals, if a getter could change `serialize_precision`;
+- the first error, which `json_encode()` itself reports. `json_last_error()` and the exceptions are the usual ones.
+
+RFC 3339 dates are written without `format()` when the offset is certain. PHP formats those that are close to a clock change or far in the future.
+
+Before it calls any code, Rust leaves these cases to the usual path:
+
+- other encoders than the exact `ChainEncoder`, `JsonEncoder` and `JsonEncode` classes;
+- other flags than `JSON_HEX_*`, `JSON_UNESCAPED_*`, `JSON_PRESERVE_ZERO_FRACTION` and `JSON_THROW_ON_ERROR`;
+- the options and classes that [the lists above](#limits) exclude.
+
+This check costs up to 0.05 µs per call. Lists of `ArrayObject` or `JsonSerializable` results take up to 2% more time than with arrays, and still less than with PHP. If the code of such a value throws, the trace of the exception has fewer frames.
+
+A random comparison of 276,000 calls with difficult values, options, getters and errors found no difference in the results, the order of the calls and the destructors. Rust wrote 33 to 43% of a sample of them. A comparison of 400,000 dates found none either. The [tests](tests/SerializedJsonTest.php) run on both backends.
+
 ## Default context, #[Context], UIDs and unions
 
 Four common cases used to leave the whole object to PHP. Rust now handles them:

@@ -28,11 +28,24 @@ unsafe extern "C" {
         precision: c_int,
         zero_fraction: bool,
     );
+    fn zend_gcvt(
+        value: f64,
+        digits: c_int,
+        point: c_char,
+        exponent: c_char,
+        output: *mut c_char,
+    ) -> *mut c_char;
     fn zend_throw_exception(
         class: *const ClassEntry,
         message: *const c_char,
         code: i64,
     ) -> *mut ZendObject;
+    fn php_json_encode_ex(
+        output: *mut SmartString,
+        value: *mut Zval,
+        flags: c_int,
+        depth: i64,
+    ) -> c_int;
     static php_json_exception_ce: *const ClassEntry;
 }
 
@@ -66,12 +79,12 @@ fn is_plain(byte: u8) -> bool {
     byte >= b' ' && byte != b'"' && byte != b'\\'
 }
 
-const ONES: u64 = u64::MAX / 255;
-const HIGH: u64 = ONES << 7;
+pub(crate) const ONES: u64 = u64::MAX / 255;
+pub(crate) const HIGH: u64 = ONES << 7;
 
 /// The high bits of the bytes to escape. A wrong one can only follow another.
 #[inline(always)]
-fn escaped(word: u64) -> u64 {
+pub(crate) fn escaped(word: u64) -> u64 {
     let quote = word ^ (ONES * 0x22);
     let slash = word ^ (ONES * 0x5c);
     ((word.wrapping_sub(ONES * 0x20) & !word)
@@ -82,7 +95,7 @@ fn escaped(word: u64) -> u64 {
 
 /// The bytes of a text of at most eight ones, then letters.
 #[inline(always)]
-fn word(text: &[u8]) -> u64 {
+pub(crate) fn word(text: &[u8]) -> u64 {
     let filled = (ONES * u64::from(b'a')).checked_shl(8 * text.len() as u32);
     let length = text.len();
     let bytes = if let (Some(first), Some(last)) = (text.first_chunk(), text.last_chunk()) {
@@ -260,7 +273,7 @@ fn put<T>(output: &mut Vec<u8>, write: impl FnOnce(*mut u8) -> (*mut u8, T)) -> 
     }
 }
 
-pub(super) fn write_long(output: &mut Vec<u8>, value: i64) {
+pub(crate) fn write_long(output: &mut Vec<u8>, value: i64) {
     // SAFETY: There is a room.
     put(output, |at| (unsafe { put_long(at, value) }, ()));
 }
@@ -289,6 +302,12 @@ fn write_decimal(output: &mut Vec<u8>, value: f64) -> bool {
     true
 }
 
+/// The current value of serialize_precision.
+pub(crate) fn precision() -> i64 {
+    // SAFETY: The name is a literal with its exact length.
+    unsafe { zend_ini_long(PRECISION.as_ptr(), PRECISION.count_bytes(), 0) }
+}
+
 #[repr(C)]
 struct SmartString {
     text: *mut ZendStr,
@@ -296,7 +315,7 @@ struct SmartString {
 }
 
 /// Whether an array is a JSON list, as array_is_list() tells.
-pub(super) fn is_list(array: &ZendHashTable) -> bool {
+pub(crate) fn is_list(array: &ZendHashTable) -> bool {
     let mut next = 0;
     packed(array).is_some()
         || visit_raw(array, |key, index, _| {
@@ -354,7 +373,7 @@ impl Failure {
 /// Whether json_encode() stops at a malformed key, as it does since PHP 8.5.13.
 /// The previous versions go on, and report the last error. Ask PHP only once.
 #[cold]
-fn stops_at_key() -> bool {
+pub(crate) fn stops_at_key() -> bool {
     static STOPS: OnceLock<bool> = OnceLock::new();
     *STOPS.get_or_init(|| {
         let mut number = Zval::new();
@@ -375,11 +394,11 @@ struct Path<'a> {
     parent: Option<&'a Path<'a>>,
 }
 
-pub(super) struct Encoder {
+pub(crate) struct Encoder {
     /// Whether PHP code may have run.
     pub(super) called: bool,
     /// Forgotten when PHP code can change the setting.
-    pub(super) precision: Option<i64>,
+    pub(crate) precision: Option<i64>,
     /// json_encode()
     function: Option<*mut zend_function>,
     /// Where PHP writes the long decimal numbers.
@@ -417,7 +436,25 @@ impl Drop for Encoder {
     }
 }
 
+/// Whether an exception comes from the JSON extension, or extends its class.
+pub(crate) fn is_json_exception(class: &ClassEntry) -> bool {
+    // SAFETY: The class of the JSON extension always exists.
+    unsafe { php_json_exception_ce.as_ref() }.is_some_and(|parent| class.instance_of(parent))
+}
+
 impl Encoder {
+    /// Forget the last error, as json_encode() does when it succeeds.
+    pub(crate) fn clear_error(&mut self) {
+        let mut value = Zval::null();
+        // SAFETY: The engine writes a short text in the one that it allocated.
+        unsafe {
+            if let Some(text) = self.number.text.as_mut() {
+                text.len = 0;
+            }
+            php_json_encode_ex(&raw mut self.number, &raw mut value, 0, 1);
+        }
+    }
+
     /// Let PHP encode a value, or refuse it.
     #[cold]
     fn delegate(
@@ -466,12 +503,27 @@ impl Encoder {
         Ok(())
     }
 
-    fn double(&mut self, output: &mut Vec<u8>, value: f64) {
-        let precision = *self.precision.get_or_insert_with(|| {
-            // SAFETY: The name is a literal with its exact length.
-            unsafe { zend_ini_long(PRECISION.as_ptr(), PRECISION.count_bytes(), 0) }
-        });
+    /// Write a finite number, whose zero fraction can be left out.
+    pub(crate) fn double(&mut self, output: &mut Vec<u8>, value: f64, zero_fraction: bool) {
+        let precision = *self.precision.get_or_insert_with(precision);
         if precision == -1 && write_decimal(output, value) {
+            if !zero_fraction && output.ends_with(b".0") {
+                output.truncate(output.len() - 2);
+            }
+            return;
+        }
+        if precision == 0 {
+            // The function below replaces this precision by one digit.
+            let mut text = [0; 64];
+            // SAFETY: The text of one digit and an exponent is short.
+            let text = unsafe {
+                zend_gcvt(value, 0, b'.' as c_char, b'e' as c_char, text.as_mut_ptr());
+                CStr::from_ptr(text.as_ptr())
+            };
+            output.extend_from_slice(text.to_bytes());
+            if zero_fraction && !text.to_bytes().contains(&b'.') {
+                output.extend_from_slice(b".0");
+            }
             return;
         }
         // SAFETY: The engine allocates the text, whose bytes are then copied.
@@ -480,7 +532,12 @@ impl Encoder {
                 text.len = 0;
             }
             #[allow(clippy::cast_possible_truncation)]
-            smart_str_append_double(&raw mut self.number, value, precision as c_int, true);
+            smart_str_append_double(
+                &raw mut self.number,
+                value,
+                precision as c_int,
+                zero_fraction,
+            );
             if let Some(text) = self.number.text.as_ref() {
                 // json_encode() writes the exponent in lower case.
                 output.extend(text.as_bytes().iter().map(u8::to_ascii_lowercase));
@@ -500,7 +557,7 @@ impl Encoder {
             if !number.is_finite() {
                 return false;
             }
-            self.double(output, number);
+            self.double(output, number, true);
         } else if let Some(value) = value.bool() {
             output.extend_from_slice(if value { b"true" } else { b"false" });
         } else if value.is_null() {
