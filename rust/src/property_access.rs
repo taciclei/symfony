@@ -1,6 +1,6 @@
 use ext_php_rs::ffi::{MAY_BE_ANY, zend_property_info};
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 
 use crate::registry::copy;
 use crate::serializer::{find, getter};
@@ -256,9 +256,42 @@ fn resolved(accessor: &Zval) -> Option<&ZendHashTable> {
     unsafe { slot(object, offset) }.array()
 }
 
+fn is_root(object: &ZendObject, root: &Zval) -> bool {
+    root.object().is_some_and(|root| std::ptr::eq(root, object))
+}
+
+/// Whether a class is `stdClass` or extends it.
+fn standard(class: *const ClassEntry) -> bool {
+    let standard: *const ClassEntry = ext_php_rs::zend::ce::stdclass();
+    // SAFETY: A live object keeps its class, and each class its parent.
+    std::iter::successors(unsafe { class.as_ref() }, |class| unsafe {
+        class.__bindgen_anon_1.parent.as_ref()
+    })
+    .any(|class| std::ptr::eq(class, standard))
+}
+
+/// Borrow a dynamic property of a `stdClass`, once the accessor knows that
+/// nothing else gives its value.
+fn dynamic<'a>(accessor: &Zval, root: &'a Zval, path: &Zval) -> Option<&'a Zval> {
+    let object = root.object()?;
+    // PHP does not find a name that starts like a mangled one.
+    let name = path
+        .zend_str()
+        .filter(|name| name.as_bytes().first() != Some(&0))?;
+    // SAFETY: A live object keeps its class, and the class its name. The
+    // object owns its table, and no PHP code runs before the copy.
+    let (class, properties) = unsafe { (object.ce.as_ref()?.name.as_ref()?, object.properties) };
+    if !find(find(resolved(accessor)?, class)?.array()?, name)?.is_null() {
+        return None;
+    }
+    // SAFETY: See above.
+    find(unsafe { properties.as_ref()? }, name)
+}
+
 /// Read a value like `getValue()`. The object itself means that `readProperty()`
 /// must read this name, and the accessor means that PHP must do the whole call.
-/// PHP code can also return them as values: reading them again has no effect.
+/// A name can also have the object as its value: reading it again has no
+/// effect. A path that leads back to the object is left to PHP.
 fn value(accessor: &Zval, root: &Zval, path: &Zval) -> Zval {
     let path = if path.is_string() {
         Some(path)
@@ -281,8 +314,11 @@ fn value(accessor: &Zval, root: &Zval, path: &Zval) -> Zval {
         && !bytes
             .iter()
             .any(|byte| matches!(byte, b'.' | b'[' | b'?' | b'\0'));
-    // A dynamic property of this class can have the whole path as its name.
+    // A dynamic property of these classes can have the whole path as its name.
     if std::ptr::eq(class, ext_php_rs::zend::ce::stdclass()) {
+        return dynamic(accessor, root, path).map_or_else(|| answer(simple), copy);
+    }
+    if !simple && standard(class) {
         return answer(simple);
     }
     let mut never = false;
@@ -300,7 +336,9 @@ fn value(accessor: &Zval, root: &Zval, path: &Zval) -> Zval {
             }
         });
     }
-    value.map_or_else(|| answer(simple), copy)
+    value
+        .filter(|value| simple || value.object().is_none_or(|object| !is_root(object, root)))
+        .map_or_else(|| answer(simple), copy)
 }
 
 crate::frameless::frameless!(

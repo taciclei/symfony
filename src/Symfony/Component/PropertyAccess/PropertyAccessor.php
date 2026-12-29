@@ -98,18 +98,12 @@ class PropertyAccessor implements PropertyAccessorInterface
 
     public function getValue(object|array $objectOrArray, string|PropertyPathInterface $propertyPath): mixed
     {
-        $path = null;
         // the extension returns the accessor when PHP must read the path, and the object itself for a name that needs readProperty()
         if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_read_value') && $this !== $value = symfony_rust_read_value($this, $objectOrArray, $propertyPath)) {
-            if (!\is_object($value) || $value !== $objectOrArray) {
-                return $value;
-            }
-            $path = (string) $propertyPath;
-        } elseif (\is_object($objectOrArray) && (\is_string($propertyPath) || $propertyPath instanceof PropertyPath) && (false === strpbrk($name = (string) $propertyPath, '.[?') || $objectOrArray instanceof \stdClass && property_exists($objectOrArray, $name))) {
-            $path = $name;
+            return !\is_object($value) || $value !== $objectOrArray ? $value : $this->readProperty($value, (string) $propertyPath, $this->ignoreInvalidProperty, false, false, true);
         }
 
-        if (null !== $path) {
+        if (\is_object($objectOrArray) && (\is_string($propertyPath) || $propertyPath instanceof PropertyPath) && (false === strpbrk($path = (string) $propertyPath, '.[?') || $objectOrArray instanceof \stdClass && property_exists($objectOrArray, $path))) {
             return $this->readProperty($objectOrArray, $path, $this->ignoreInvalidProperty, false, false, true);
         }
 
