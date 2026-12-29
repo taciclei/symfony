@@ -8,7 +8,6 @@ use ext_php_rs::ffi::{IS_FALSE, IS_NULL, IS_STRING};
 use ext_php_rs::types::{ZendStr, Zval};
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void};
-use std::io::Write;
 
 const CONVERTER: &[u8] =
     b"Symfony\\Component\\Serializer\\NameConverter\\MetadataAwareNameConverter";
@@ -77,7 +76,9 @@ fn write_groups(text: &mut Vec<u8>, groups: Option<&Zval>) -> Option<()> {
         return Some(());
     }
     let groups = groups.array()?;
-    write!(text, "a:{}:{{", groups.len()).ok()?;
+    text.extend(b"a:");
+    text.extend(itoa::Buffer::new().format(groups.len()).as_bytes());
+    text.extend(b":{");
     // serialize() can write a reference as a link to a previous value.
     visit(groups, |entry| {
         if entry.value.is_reference() {
