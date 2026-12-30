@@ -525,7 +525,12 @@ fn write_host(
         if token.first()?.dereference().zend_str()?.as_bytes() != b"variable" {
             continue;
         }
-        let value = Text::new(parameters.get(token.get(3)?.dereference())?)?;
+        let value = parameters.get(token.get(3)?.dereference())?;
+        // PHP warns when it checks null.
+        if strict && value.is_null() {
+            return None;
+        }
+        let value = Text::new(value)?;
         let text = value.bytes();
         if forbidden(text) || (strict && !valid(token.get(2)?, text)?) {
             return None;
