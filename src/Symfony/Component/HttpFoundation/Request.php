@@ -1151,8 +1151,8 @@ class Request
     public function getBaseUrl(): string
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            if (false === readNetwork($this, 'trusted')) {
-                return $this->getBaseUrlReal();
+            if ($this !== $prefix = readNetwork($this, 'prefix')) {
+                return $prefix ? $prefix.$this->getBaseUrlReal() : $this->getBaseUrlReal();
             }
         }
 
@@ -2362,16 +2362,15 @@ class Request
      */
     protected function prepareBasePath(): string
     {
+        $baseUrl = $this->getBaseUrl();
         if (\defined('SYMFONY_RUST_ABI_1')) {
             if (self::class === $this::class) {
-                $base = $this->getBaseUrl();
-                if (null !== $directory = readPath($this, 'directory', $base)) {
+                if (null !== $directory = readPath($this, 'directory', $baseUrl)) {
                     return $directory;
                 }
             }
         }
 
-        $baseUrl = $this->getBaseUrl();
         if (!$baseUrl) {
             return '';
         }

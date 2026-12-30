@@ -1802,6 +1802,30 @@ The median fell by 67.12% against pinned PHP and 77.17% against the previous ext
 
 Seven Rust tests cover cache order, early matches, partial lookups, address order and fallback. The 90 existing network and IP tests passed with 286 assertions on the extension under PHP 8.5.6 with tracing JIT off and on, and under debug PHP 8.5.14. With tracing JIT on and the extension absent, `NetworkReadTest::testLazyBagsInitializeInOrderAndCanInstallHostRestrictions` failed on both pinned and branch PHP 8.5.6. Both passed with JIT off.
 
+### Repeated reads behind a proxy
+
+A framework reads the origin, base URL and client address several times per request. Behind a trusted proxy most forwarded headers are absent, and `Request` caches an empty list for each of them. The [proxy reader](src/http_foundation/request/network/direct/proxy_cache.rs) now:
+
+- keeps the HTTPS flag and the host while it answers one read, since no PHP code runs in between;
+- returns the peer as the client when no address was forwarded, instead of asking PHP again;
+- reads and validates `X-Forwarded-Prefix` for `getBaseUrl()`. Headers over 512 bytes, bytes outside ASCII and changed PCRE limits stay in PHP, which is decided before any other work;
+- answers [`RequestContext::fromRequest()`](ROUTING.md#request-context) with one trust check and one list per header.
+
+The lists stored in the request are the same as before, in the same order. The [added tests](tests/ProxyRequestContextTest.php) and [fallback tests](tests/NetworkFallbackTest.php) run on both backends and on pinned PHP. A local comparison of 300,000 random sequences with pinned PHP, including subclasses, header changes, clones and both caches, found no difference with the extension, with tracing JIT or without the extension.
+
+Thousands of instructions per call, with four trusted ranges, `127.0.0.1` as the peer and no forwarded header:
+
+| Call | PHP | Extension before | Extension now |
+| --- | ---: | ---: | ---: |
+| `RequestContext::fromRequest()` | 132.0 | 28.1 | 12.8 |
+| `getSchemeAndHttpHost()` | 72.8 | 11.9 | 7.0 |
+| `getUri()` | 94.0 | 24.4 | 16.1 |
+| `getBaseUrl()` | 10.7 | 6.4 | 3.5 |
+| `getClientIp()` | 13.3 | 15.7 | 4.6 |
+| `getBaseUrl()` with a prefix | 13.2 | 8.4 | 4.5 |
+
+An IPv6 peer still uses the PHP checks and gains nothing here.
+
 ### Network timings
 
 Add `--request-network` to [the comparison](README.md#url-resolution-and-performance). The focused run used PHP 8.5.6 on macOS ARM64 with CLI OPcache and fresh processes in alternating order. Values are median nanoseconds per operation over eleven rounds of 40,000 iterations. Every iteration checks its result.

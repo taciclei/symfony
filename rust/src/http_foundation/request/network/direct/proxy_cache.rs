@@ -1,5 +1,5 @@
-use super::{authority, boolean, integer, port_number, request_header, secure};
-use crate::http_foundation::request::request_headers;
+use super::{authority, boolean, context, integer, port_number, secure};
+use crate::http_foundation::request::{first_header, request_headers};
 use crate::registry::copy;
 use crate::values::declared_field;
 use ext_php_rs::types::{ZendHashTable, Zval};
@@ -109,21 +109,68 @@ impl<'a> Forwarded<'a> {
 }
 
 struct Proxy<'a> {
-    request: &'a Zval,
+    headers: &'a ZendHashTable,
     server: &'a ZendHashTable,
     peer: TrustedPeer<'a>,
     values: Zval,
     changed: bool,
     mask: i64,
     forwarded: &'a str,
+    // One read runs no PHP: a list that is needed twice gives the same value.
+    secure: Option<bool>,
+    host: Option<Zval>,
 }
 
-fn header<'a>(request: &'a Zval, name: &'static str) -> Option<&'a str> {
-    match request_header(request, name)? {
+const PREFIX: i64 = 32;
+
+// A prefix that is not a path could change the host of the URLs built with it.
+fn path_prefix(value: &[u8]) -> &[u8] {
+    let end = value.iter().rposition(|&c| c != b'/').map_or(0, |i| i + 1);
+    let path = &value[..end];
+    let forbidden = |c: &u8| matches!(c, b' ' | b'\t'..=b'\r' | b'\\' | b'?' | b'#');
+    if path.starts_with(b"/") && !path.starts_with(b"//") && !path.iter().any(forbidden) {
+        path
+    } else {
+        b""
+    }
+}
+
+// PCRE reads other bytes and its limits from the settings of PHP.
+fn plain_prefix(value: &[u8]) -> bool {
+    value.len() <= 512 && value.is_ascii() && super::prepare::ordinary_pcre()
+}
+
+// The characters that PHP's trim() removes.
+fn trim(value: &str) -> &str {
+    value.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0b'])
+}
+
+fn header<'a>(headers: &'a ZendHashTable, name: &'static str) -> Option<&'a str> {
+    match first_header(headers, name)? {
         Some(value) if !value.is_null() => value.str(),
-        _ if request_headers(request)?.get(name).is_none() => Some(""),
+        _ if headers.get(name).is_none() => Some(""),
         _ => None,
     }
+}
+
+// The key of Request::getTrustedValues(). A header missing from the mask
+// counts as an empty field, and only client addresses add the peer.
+fn cache_key(kind: i64, field: &str, address: &str, forwarded: &str) -> String {
+    let digits = match kind {
+        2 => "2",
+        4 => "4",
+        8 => "8",
+        16 => "16",
+        _ => "32",
+    };
+    let mut key = String::with_capacity(5 + field.len() + address.len() + forwarded.len());
+    for (index, part) in [digits, field, address, forwarded].into_iter().enumerate() {
+        if index > 0 {
+            key.push('\0');
+        }
+        key.push_str(part);
+    }
+    key
 }
 
 impl Proxy<'_> {
@@ -143,17 +190,25 @@ impl Proxy<'_> {
     }
 
     fn initial(&self, kind: i64, name: &'static str, field: &str) -> Option<Zval> {
-        let headers = request_headers(self.request)?;
-        let explicit = self.mask & kind != 0 && headers.get(name).is_some();
-        let forwarded = self.mask & 1 != 0 && headers.get("forwarded").is_some();
+        let explicit = self.mask & kind != 0 && self.headers.get(name).is_some();
+        // Forwarded has no parameter for a path prefix.
+        let forwarded =
+            kind != PREFIX && self.mask & 1 != 0 && self.headers.get("forwarded").is_some();
         let mut list = Zval::new_array();
         let value = match (explicit, forwarded) {
             // Run Symfony's conflict resolution with all its state changes.
             (true, true) => return None,
             (true, false) if kind == 2 => Some(field),
-            (true, false) if !field.contains(',') => {
-                Some(field.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0b']))
+            // No other header completes a list of prefixes.
+            (true, false) if kind == PREFIX => {
+                let array = crate::listener_array(&mut list).ok()?;
+                for item in field.split(',') {
+                    let item = super::prepare::string(trim(item).as_bytes());
+                    array.push(item).ok()?;
+                }
+                return Some(list);
             }
+            (true, false) if !field.contains(',') => Some(trim(field)),
             (true, false) => return None,
             (false, true) => self.forwarded_field(kind)?,
             (false, false) => None,
@@ -183,11 +238,11 @@ impl Proxy<'_> {
     // missing entries on a copy, then publish only after complete success.
     fn list(&mut self, kind: i64, name: &'static str, address: &str) -> Option<Zval> {
         let field = if self.mask & kind != 0 {
-            header(self.request, name)?
+            header(self.headers, name)?
         } else {
             ""
         };
-        let key = format!("{kind}\0{field}\0{address}\0{}", self.forwarded);
+        let key = cache_key(kind, field, address, self.forwarded);
         if let Some(hit) = self.values.array()?.get(key.as_str()) {
             return hit.is_array().then(|| copy(hit));
         }
@@ -213,6 +268,15 @@ impl Proxy<'_> {
     }
 
     fn secure(&mut self) -> Option<bool> {
+        if let Some(secure) = self.secure {
+            return Some(secure);
+        }
+        let secure = self.read_secure()?;
+        self.secure = Some(secure);
+        Some(secure)
+    }
+
+    fn read_secure(&mut self) -> Option<bool> {
         if let Some(proto) = self.first(8, "x-forwarded-proto")? {
             let text = proto.zend_str()?.as_bytes();
             return Some(
@@ -226,10 +290,15 @@ impl Proxy<'_> {
     }
 
     fn host(&mut self) -> Option<Zval> {
-        if let Some(host) = self.first(4, "x-forwarded-host")? {
-            return Some(host);
+        if let Some(host) = &self.host {
+            return Some(copy(host));
         }
-        request_header(self.request, "host")?.map(copy)
+        let host = match self.first(4, "x-forwarded-host")? {
+            Some(host) => host,
+            None => copy(first_header(self.headers, "host")??),
+        };
+        self.host = Some(copy(&host));
+        Some(host)
     }
 
     fn port(&mut self) -> Option<i32> {
@@ -245,7 +314,13 @@ impl Proxy<'_> {
 
     fn clients(&mut self, only_first: bool) -> Option<Zval> {
         let address = self.server.get("REMOTE_ADDR")?.dereference().str()?;
-        let values = self.list(2, "x-forwarded-for", address)?;
+        let mut values = self.list(2, "x-forwarded-for", address)?;
+        // Without a forwarded address the peer itself is the client.
+        if values.array()?.is_empty() {
+            let peer = super::prepare::string(address.as_bytes());
+            values = Zval::new_array();
+            crate::listener_array(&mut values).ok()?.push(peer).ok()?;
+        }
         let first = values.array()?.get_index(0)?.dereference();
         if !first.is_string() && !first.is_null() {
             return None;
@@ -266,8 +341,16 @@ pub(super) fn read(
     if key == b"trusted" {
         return Some(boolean(true));
     }
+    let headers = request_headers(request)?;
+    // Leave a prefix that needs PHP before any other work.
+    if key == b"prefix"
+        && mask & PREFIX != 0
+        && !plain_prefix(header(headers, "x-forwarded-prefix")?.as_bytes())
+    {
+        return None;
+    }
     let mut proxy = Proxy {
-        request,
+        headers,
         server,
         mask,
         peer,
@@ -277,10 +360,30 @@ pub(super) fn read(
             r"Symfony\Component\HttpFoundation\Request",
             "trustedValuesCache",
         )?),
-        forwarded: header(request, "forwarded")?,
+        forwarded: header(headers, "forwarded")?,
+        secure: None,
+        host: None,
     };
     let value = match key {
         b"secure" => boolean(proxy.secure()?),
+        b"prefix" => match proxy.first(PREFIX, "x-forwarded-prefix")? {
+            Some(prefix) => {
+                let raw = prefix.zend_str()?.as_bytes();
+                if !plain_prefix(raw) {
+                    return None;
+                }
+                match path_prefix(raw) {
+                    b"" => boolean(false),
+                    path => super::prepare::string(path),
+                }
+            }
+            None => boolean(false),
+        },
+        b"context" if unrestricted => {
+            let host = authority(&proxy.host()?, b"host", false, None)?;
+            let secure = proxy.secure()?;
+            context(host, secure, integer(proxy.port()?))?
+        }
         b"scheme" => super::prepare::string(if proxy.secure()? { b"https" } else { b"http" }),
         b"client" | b"clients" => proxy.clients(key == b"client")?,
         b"port" => integer(proxy.port()?),
@@ -296,4 +399,39 @@ pub(super) fn read(
         *updated = proxy.values;
     }
     Some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cache_key, path_prefix};
+
+    #[test]
+    fn prefixes_are_paths_without_a_host() {
+        for (value, expected) in [
+            ("/api", "/api"),
+            ("/api//", "/api"),
+            ("/a//b/", "/a//b"),
+            ("/", ""),
+            ("", ""),
+            ("api", ""),
+            ("//host/x", ""),
+            ("/a b", ""),
+            ("/a\u{b}", ""),
+            ("/a\\b", ""),
+            ("/a?b", ""),
+            ("/a#b", ""),
+        ] {
+            assert_eq!(path_prefix(value.as_bytes()), expected.as_bytes());
+        }
+    }
+
+    #[test]
+    fn keys_keep_every_separator() {
+        assert_eq!(cache_key(8, "", "", ""), "8\0\0\0");
+        assert_eq!(cache_key(32, "/api", "", ""), "32\0/api\0\0");
+        assert_eq!(
+            cache_key(2, "192.0.2.1", "127.0.0.1", "for=192.0.2.1"),
+            "2\x00192.0.2.1\x00127.0.0.1\0for=192.0.2.1"
+        );
+    }
 }
