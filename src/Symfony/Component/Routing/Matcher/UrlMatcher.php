@@ -301,19 +301,10 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
      */
     protected function mergeDefaults(array $params, array $defaults): array
     {
-        if (!$params) {
-            return $defaults;
+        if ($params && \defined('SYMFONY_RUST_ABI_1') && null !== $merged = mergeCaptures($params, $defaults)) {
+            return $merged;
         }
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return mergeCaptures($params, $defaults) ?? self::mergeCapturesInPhp($params, $defaults);
-        }
-
-        return self::mergeCapturesInPhp($params, $defaults);
-    }
-
-    private static function mergeCapturesInPhp(array $params, array $defaults): array
-    {
         foreach ($params as $key => $value) {
             if (!\is_int($key) && null !== $value) {
                 $defaults[$key] = $value;

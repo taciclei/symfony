@@ -150,10 +150,11 @@ trait CompiledUrlMatcherTrait
             $host = strtolower($context->getHost());
         }
 
-        if (isset($this->staticRoutes[$trimmedPathinfo])) {
-            static $nativeCaptures;
-            $candidates = $this->staticRoutes[$trimmedPathinfo];
-            if ($trimmedPathinfo === $pathinfo && \defined('SYMFONY_RUST_ABI_1')) {
+        if ($candidates = $this->staticRoutes[$trimmedPathinfo] ?? null) {
+            if ($rust = \defined('SYMFONY_RUST_ABI_1')) {
+                static $nativeCaptures;
+            }
+            if ($rust && $trimmedPathinfo === $pathinfo) {
                 if (!$this->matchHost) {
                     $selection = selectPathRoute($candidates, $requestMethod, $context);
                 } elseif ($nativeCaptures && CompiledUrlMatcher::class === static::class) {
@@ -183,11 +184,13 @@ trait CompiledUrlMatcherTrait
                     if ('{' === $requiredHost[0] && $hostMatches) {
                         // The standard merger already starts with the route defaults.
                         // Custom mergers receive the full PHP capture array.
-                        if ($nativeCaptures && CompiledUrlMatcher::class === static::class && !isset($hostMatches['_route']) && \is_array($ret) && isset($ret['_route']) && null !== $merged = mergeCaptures($hostMatches, $ret)) {
+                        if ($rust && $nativeCaptures && CompiledUrlMatcher::class === static::class && !isset($hostMatches['_route']) && \is_array($ret) && isset($ret['_route']) && null !== $merged = mergeCaptures($hostMatches, $ret)) {
                             $ret = $merged;
                             unset($merged);
                         } else {
-                            $nativeCaptures ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinHostMatch();
+                            if ($rust) {
+                                $nativeCaptures ??= usesBuiltinHostMatch();
+                            }
                             $hostMatches['_route'] = $ret['_route'];
                             $ret = $this->mergeDefaults($hostMatches, $ret);
                         }

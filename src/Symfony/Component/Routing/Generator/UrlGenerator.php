@@ -193,16 +193,19 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             }
         }
 
-        static $nativeParameters;
+        // Static variables cost time on each call, even when nothing reads them.
+        if ($rust = \defined('SYMFONY_RUST_ABI_1')) {
+            static $nativeParameters;
+        }
         $url = '';
         $extra = [];
-        if (!$variables && $nativeParameters && !$parameters && !$hostTokens && null !== $path = staticUrl($tokens)) {
+        if ($rust && !$variables && $nativeParameters && !$parameters && !$hostTokens && null !== $path = staticUrl($tokens)) {
             // Keep the context read and its returned values alive through generation.
             $mergedParams = $this->context->getParameters();
             $url = $path;
             $tokens = [];
             $diff = [];
-        } elseif ($nativeParameters && $variables && null !== $slot = parameterSlot($variables, $parameters, $defaults)) {
+        } elseif ($rust && $nativeParameters && $variables && null !== $slot = parameterSlot($variables, $parameters, $defaults)) {
             $mergedParams = $this->context->getParameters();
             // For a single defaulted variable Rust can return the path or
             // the one parameter map needed by the original rendering loop.
@@ -266,9 +269,11 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                     $decodedValue = str_replace('%2F', '/', $mergedParams[$token[3]] ?? '');
 
                     // Bind preg_replace independently for path and host requirements.
-                    static $nativePathPattern;
+                    if ($rust) {
+                        static $nativePathPattern;
+                    }
                     if (null !== $this->strictRequirements) {
-                        $pattern = $nativePathPattern ? validationPattern($token) : null;
+                        $pattern = $rust && $nativePathPattern ? validationPattern($token) : null;
                         if (!preg_match($pattern ?? '#^(?:'.preg_replace('/\(\?(?:=|<=|!|<!)((?:[^()\\\\]+|\\\\.|\((?1)\))*)\)/', '', $token[2]).')$#i'.(empty($token[4]) ? '' : 'u'), $decodedValue)) {
                             if ($this->strictRequirements) {
                                 throw new InvalidParameterException(strtr($message, ['{parameter}' => $varName, '{route}' => $name, '{expected}' => $token[2], '{given}' => $mergedParams[$varName]]));
@@ -279,7 +284,9 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                             return '';
                         }
 
-                        $nativePathPattern ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinValidation();
+                        if ($rust) {
+                            $nativePathPattern ??= usesBuiltinValidation();
+                        }
                     }
 
                     // browsers resolve "." and ".." path segments even when they are percent-encoded
@@ -311,8 +318,10 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         }
 
         // the contexts base URL is already encoded (see Symfony\Component\HttpFoundation\Request)
-        static $pathSites = 0;
-        if (0 < $pathSites && (self::class === static::class || CompiledUrlGenerator::class === static::class) && isset($this->decodedChars['%2F']) && self::PATH_DECODED === $this->decodedChars && null !== $encodedPath = encodePath($url, $pathSites)) {
+        if ($rust) {
+            static $pathSites = 0;
+        }
+        if ($rust && 0 < $pathSites && (self::class === static::class || CompiledUrlGenerator::class === static::class) && isset($this->decodedChars['%2F']) && self::PATH_DECODED === $this->decodedChars && null !== $encodedPath = encodePath($url, $pathSites)) {
             $url = $encodedPath;
         } else {
             if ($escapes = \strlen($url) !== strspn($url, self::UNRESERVED_CHARS_AND_SLASH) || '/' !== ($this->decodedChars['%2F'] ?? null)) {
@@ -334,7 +343,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                 $url = implode('/', $segments);
             }
 
-            if (0 <= $pathSites && \defined('SYMFONY_RUST_ABI_1')) {
+            if ($rust && 0 <= $pathSites) {
                 $pathSites = pathSites($pathSites, $escapes, $dots);
             }
         }
@@ -355,9 +364,11 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             foreach ($hostTokens as $token) {
                 if ('variable' === $token[0]) {
                     // Bind preg_replace independently for path and host requirements.
-                    static $nativeHostPattern;
+                    if ($rust) {
+                        static $nativeHostPattern;
+                    }
                     if (null !== $this->strictRequirements) {
-                        $pattern = $nativeHostPattern ? validationPattern($token) : null;
+                        $pattern = $rust && $nativeHostPattern ? validationPattern($token) : null;
                         if (!preg_match($pattern ?? '#^(?:'.preg_replace('/\(\?(?:=|<=|!|<!)((?:[^()\\\\]+|\\\\.|\((?1)\))*)\)/', '', $token[2]).')$#i'.(empty($token[4]) ? '' : 'u'), $mergedParams[$token[3]])) {
                             if ($this->strictRequirements) {
                                 throw new InvalidParameterException(strtr($message, ['{parameter}' => $token[3], '{route}' => $name, '{expected}' => $token[2], '{given}' => $mergedParams[$token[3]]]));
@@ -368,7 +379,9 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                             return '';
                         }
 
-                        $nativeHostPattern ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinValidation();
+                        if ($rust) {
+                            $nativeHostPattern ??= usesBuiltinValidation();
+                        }
                     }
 
                     // characters that are forbidden in a host, or that IDNA maps to ".", can change which host the URL points to
@@ -401,7 +414,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         }
 
         if (self::ABSOLUTE_URL === $referenceType || self::NETWORK_PATH === $referenceType) {
-            if (\defined('SYMFONY_RUST_ABI_1') && null !== $authority = routeAuthority($this->context, $scheme, $host, self::NETWORK_PATH === $referenceType)) {
+            if ($rust && null !== $authority = routeAuthority($this->context, $scheme, $host, self::NETWORK_PATH === $referenceType)) {
                 $schemeAuthority = $authority;
             } elseif ('' !== $host || ('' !== $scheme && 'http' !== $scheme && 'https' !== $scheme)) {
                 $port = '';
@@ -428,26 +441,34 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         }
 
         // Native selection already established that every supplied key belongs to the route.
-        static $nativeDefaults;
+        if ($rust) {
+            static $nativeDefaults;
+        }
         if (null === $extra && $extra = array_diff_key($parameters, $variables)) {
-            if ($nativeDefaults && null !== $filtered = filterQuery($extra, $defaults)) {
+            if ($rust && $nativeDefaults && null !== $filtered = filterQuery($extra, $defaults)) {
                 $extra = $filtered;
             } else {
                 $extra = array_udiff_assoc($extra, $defaults, static fn ($a, $b) => $a == $b ? 0 : 1);
-                $nativeDefaults ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinQueryDefaults();
+                if ($rust) {
+                    $nativeDefaults ??= usesBuiltinQueryDefaults();
+                }
             }
         }
 
         // Wait for both array_diff_key calls. An invalid parameter can abort generation before the second call.
-        $nativeParameters ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinParameters();
+        if ($rust) {
+            $nativeParameters ??= usesBuiltinParameters();
+        }
 
         if ($defaultQuery || $queryParameters) {
             $extra = array_replace($defaultQuery, $extra, $queryParameters);
             unset($filtered);
         }
 
-        static $nativeWalk;
-        if ($extra && (!$nativeWalk || (!isset($filtered) && !hasScalarParameters($extra)))) {
+        if ($rust) {
+            static $nativeWalk;
+        }
+        if ($extra && (!$rust || !$nativeWalk || (!isset($filtered) && !hasScalarParameters($extra)))) {
             $seen = [];
             array_walk_recursive($extra, $caster = static function (&$v) use (&$caster, &$seen, $name) {
                 if (\is_object($v)) {
@@ -466,7 +487,9 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                     }
                 }
             });
-            $nativeWalk ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinWalk();
+            if ($rust) {
+                $nativeWalk ??= usesBuiltinWalk();
+            }
         }
 
         // extract fragment
@@ -479,22 +502,30 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
 
         if ($extra && $query = http_build_query($extra, '', '&', \PHP_QUERY_RFC3986)) {
             // Bind each unqualified PHP call before reusing its native equivalent.
-            static $nativeQuery;
-            if ($nativeQuery && null !== $encoded = encodeUrlPart($query, false)) {
+            if ($rust) {
+                static $nativeQuery;
+            }
+            if ($rust && $nativeQuery && null !== $encoded = encodeUrlPart($query, false)) {
                 $url .= '?'.$encoded;
             } else {
                 $url .= '?'.strtr($query, self::QUERY_FRAGMENT_DECODED);
-                $nativeQuery ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinEncoding(false);
+                if ($rust) {
+                    $nativeQuery ??= usesBuiltinEncoding(false);
+                }
             }
         }
 
         if ('' !== $fragment) {
-            static $nativeFragment;
-            if ($nativeFragment && null !== $encoded = encodeUrlPart($fragment, true)) {
+            if ($rust) {
+                static $nativeFragment;
+            }
+            if ($rust && $nativeFragment && null !== $encoded = encodeUrlPart($fragment, true)) {
                 $url .= '#'.$encoded;
             } else {
                 $url .= '#'.strtr(rawurlencode($fragment), self::QUERY_FRAGMENT_DECODED);
-                $nativeFragment ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinEncoding(true);
+                if ($rust) {
+                    $nativeFragment ??= usesBuiltinEncoding(true);
+                }
             }
         }
 
