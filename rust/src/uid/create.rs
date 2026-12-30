@@ -1,7 +1,9 @@
 //! The objects of `Uuid::fromString()` and `Ulid::fromString()`, and the text that a `Uuid` contains.
 
 use ext_php_rs::convert::IntoZval;
-use ext_php_rs::ffi::{IS_FALSE, IS_NULL, IS_OBJECT, IS_STRING, ZEND_ACC_LINKED};
+use ext_php_rs::ffi::{
+    IS_FALSE, IS_NULL, IS_OBJECT, IS_STRING, ZEND_ACC_LINKED, zend_hash_str_find,
+};
 use ext_php_rs::types::{ZendObject, ZendStr, Zval};
 use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
 use std::cell::Cell;
@@ -29,6 +31,9 @@ const CLASSES: [&str; 14] = [
     r"Symfony\Component\Uid\NilUlid",
     r"Symfony\Component\Uid\MaxUlid",
 ];
+
+/// The length of the longest name.
+const LONGEST: usize = 29;
 
 const ABSTRACT: u32 = 1 << 6;
 
@@ -80,12 +85,16 @@ fn share(value: &Zval, text: &[u8]) -> Zval {
 #[cold]
 fn resolve(index: usize) -> Option<Class> {
     let name = CLASSES[index];
+    let mut key = [0; LONGEST];
+    let key = key.get_mut(..name.len())?;
+    key.copy_from_slice(name.as_bytes());
+    key.make_ascii_lowercase();
     let globals = ExecutorGlobals::get();
-    let entry = globals
-        .class_table()?
-        .get(name.to_ascii_lowercase().as_str())?;
+    // SAFETY: The table lives as long as the request, and the key is only read.
+    let entry =
+        unsafe { zend_hash_str_find(globals.class_table()?, key.as_ptr().cast(), key.len()) };
     // SAFETY: The class table contains pointers to classes only.
-    let entry = unsafe { entry.ptr::<ClassEntry>()? };
+    let entry = unsafe { entry.as_ref()?.ptr::<ClassEntry>()? };
     // An alias has the name of another class.
     let [offset] = Layout::<1>::resolve(entry, name.as_bytes(), ["uid"])?.offsets();
     // SAFETY: The class table owns the class until the end of the request.
@@ -241,4 +250,14 @@ pub(crate) fn register() -> i32 {
         }
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CLASSES, LONGEST};
+
+    #[test]
+    fn measures_the_longest_name() {
+        assert_eq!(Some(LONGEST), CLASSES.iter().map(|name| name.len()).max());
+    }
 }
