@@ -68,27 +68,21 @@ use function symfony_rust_session_target as sessionTarget;
 use function trim as trimString;
 
 // Help opcache.preload discover always-needed symbols
-class_exists(AcceptHeader::class);
 class_exists(FileBag::class);
 class_exists(HeaderBag::class);
-class_exists(HeaderUtils::class);
 class_exists(InputBag::class);
 class_exists(ParameterBag::class);
 class_exists(ServerBag::class);
 
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(RequestDataMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_TRAITS_1')) {
+    // With this constant nothing is preloaded, and most requests need neither class
+    class_exists(AcceptHeader::class);
+    class_exists(HeaderUtils::class);
+
     require_once __DIR__.'/Internal/RequestDataMethods.php';
-}
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(RequestFormatMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestFormatMethods.php';
-}
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(RequestLocaleMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestLocaleMethods.php';
-}
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(RequestReadMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestReadMethods.php';
-}
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(RequestSessionMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestSessionMethods.php';
 }
 

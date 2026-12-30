@@ -42,13 +42,16 @@ use function symfony_rust_kernel_event_required as requiresEvent;
 class_exists(ControllerArgumentsEvent::class);
 class_exists(ControllerArgumentsMetadata::class);
 class_exists(ControllerEvent::class);
-class_exists(ExceptionEvent::class);
 class_exists(FinishRequestEvent::class);
 class_exists(RequestEvent::class);
 class_exists(ResponseEvent::class);
 class_exists(TerminateEvent::class);
-class_exists(ViewEvent::class);
 class_exists(KernelEvents::class);
+if (!\defined('SYMFONY_RUST_TRAITS_1')) {
+    // With this constant nothing is preloaded, and most requests need neither class
+    class_exists(ExceptionEvent::class);
+    class_exists(ViewEvent::class);
+}
 
 /**
  * HttpKernel notifies events to convert a Request object to a Response one.

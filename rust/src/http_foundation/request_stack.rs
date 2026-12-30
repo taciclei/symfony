@@ -7,6 +7,8 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 use std::cell::Cell;
 
+pub(super) mod reset;
+
 unsafe extern "C" {
     fn symfony_zend_session_slot(request: &Zval) -> *const Zval;
     fn symfony_zend_stack_take(

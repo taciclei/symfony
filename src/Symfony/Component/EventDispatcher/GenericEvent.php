@@ -14,7 +14,7 @@ namespace Symfony\Component\EventDispatcher;
 use Symfony\Component\EventDispatcher\Internal\ArgumentReads;
 use Symfony\Contracts\EventDispatcher\Event;
 
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ArgumentReads::class, false)) {
+if (!\defined('SYMFONY_RUST_TRAITS_1')) {
     require_once __DIR__.'/Internal/ArgumentReads.php';
 }
 

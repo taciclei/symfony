@@ -16,10 +16,13 @@ use Symfony\Component\HttpFoundation\IpUtils;
 
 use function symfony_rust_network_read as readNetwork;
 
-// With the extension, class_alias() gives this trait the name that the class uses.
-if (\defined('SYMFONY_RUST_ABI_1') && !trait_exists(RequestNetworkMethods::class, false)) {
+if (trait_exists(RequestNetworkMethods::class, false)) {
+    return;
+}
+
+if (\defined('SYMFONY_RUST_ABI_1')) {
     /** @internal */
-    trait NativeRequestNetworkMethods
+    trait RequestNetworkMethods
     {
         /**
          * Indicates whether this request originated from a trusted proxy.
@@ -136,13 +139,9 @@ if (\defined('SYMFONY_RUST_ABI_1') && !trait_exists(RequestNetworkMethods::class
             return $host;
         }
     }
-
-    class_alias(__NAMESPACE__.'\NativeRequestNetworkMethods', RequestNetworkMethods::class);
-}
-
-// Without the extension, these methods are called too often to look for it each time.
-// OPcache cannot resolve the constants of the class in a trait, so their values are written here.
-if (!trait_exists(RequestNetworkMethods::class, false)) {
+} else {
+    // Without the extension, these methods are called too often to look for it each time.
+    // OPcache cannot resolve the constants of the class in a trait, so their values are written here.
     /** @internal */
     trait RequestNetworkMethods
     {

@@ -39,7 +39,7 @@ use function symfony_rust_container_reset as resetArgumentCount;
 use function symfony_rust_container_rollback as needsPrivateCleanup;
 use function symfony_rust_listed_service_ids as listedServiceIds;
 
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ContainerAvailability::class, false)) {
+if (!\defined('SYMFONY_RUST_TRAITS_1')) {
     require_once __DIR__.'/Internal/ContainerAvailability.php';
 }
 

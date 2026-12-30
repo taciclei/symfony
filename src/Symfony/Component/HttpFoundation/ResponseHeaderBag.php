@@ -20,7 +20,7 @@ use function symfony_rust_response_case as preserveCase;
 use function symfony_rust_response_initial as initialHeaders;
 use function symfony_rust_response_write as writeHeader;
 
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(CacheControlMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_TRAITS_1')) {
     require_once __DIR__.'/Internal/CacheControlMethods.php';
 }
 
