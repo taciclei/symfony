@@ -15,7 +15,7 @@ use crate::registry::{copy, insert};
 use crate::values::{Entry, Layout, packed, visit};
 use ext_php_rs::boxed::ZBox;
 use ext_php_rs::exception::{PhpException, PhpResult, throw_object};
-use ext_php_rs::ffi::{zend_fetch_function_str, zend_function};
+use ext_php_rs::ffi::{IS_FALSE, IS_TRUE, zend_fetch_function_str, zend_function};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
@@ -44,10 +44,18 @@ const USER_CLASS: c_char = 2;
 thread_local! {
     static ENCODERS: Cell<(Layout<1>, Layout<2>, Layout<2>, Layout<1>)> =
         const { Cell::new((Layout::EMPTY, Layout::EMPTY, Layout::EMPTY, Layout::EMPTY)) };
+    // The serializer, its chain of encoders and the encoder of JSON.
+    static PATH: (Cell<Layout<1>>, Cell<Layout<2>>, Cell<Layout<0>>) =
+        const { (Cell::new(Layout::EMPTY), Cell::new(Layout::EMPTY), Cell::new(Layout::EMPTY)) };
 }
 
 pub(super) fn reset() {
     ENCODERS.set((Layout::EMPTY, Layout::EMPTY, Layout::EMPTY, Layout::EMPTY));
+    PATH.with(|(serializer, chain, encoder)| {
+        serializer.set(Layout::EMPTY);
+        chain.set(Layout::EMPTY);
+        encoder.set(Layout::EMPTY);
+    });
 }
 
 unsafe extern "C" {
@@ -88,6 +96,43 @@ pub(super) fn names(names: &[Zval]) -> Zval {
         plain &= text::is_plain(name);
     }
     Zval::from(plain)
+}
+
+/// Whether an exact serializer already gives JSON to an exact JsonEncoder.
+/// PHP asks the encoders whose answer depends on the context each time.
+fn encodes(serializer: &Zval) -> Zval {
+    let read = || {
+        let [chain] = PATH.with(|(layout, ..)| {
+            Layout::read(layout, serializer, SERIALIZER.as_bytes(), ["encoder"])
+        })?;
+        let [encoders, formats] = PATH.with(|(_, layout, _)| {
+            Layout::read(
+                layout,
+                chain,
+                CHAIN.as_bytes(),
+                ["encoders", "encoderByFormat"],
+            )
+        })?;
+        let index = find_bytes(formats.array()?, b"json")?.long()?;
+        let encoder = encoders.array()?.get_index(index)?;
+        PATH.with(|(.., layout)| Layout::read(layout, encoder, ENCODER.as_bytes(), []))
+    };
+    let mut result = Zval::new();
+    result.set_bool(read().is_some());
+    result
+}
+
+crate::frameless::frameless!(
+    ENCODES,
+    c"symfony_rust_encodes_json",
+    1 << IS_TRUE | 1 << IS_FALSE,
+    encodes,
+    serializer: c"serializer"
+);
+
+/// Declare the functions that opcache calls without a frame.
+pub(super) fn register_direct() -> i32 {
+    ENCODES.register()
 }
 
 /// The options of json_encode(), if only the classes of Symfony encode the

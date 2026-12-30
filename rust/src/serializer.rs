@@ -110,7 +110,11 @@ fn entry<'a>(context: &'a Zval, name: &str) -> Option<&'a Zval> {
     find_bytes(context.array()?, name.as_bytes())
 }
 
-fn call<const N: usize>(receiver: &Zval, name: &CStr, mut args: [Zval; N]) -> PhpResult<Zval> {
+pub(crate) fn call<const N: usize>(
+    receiver: &Zval,
+    name: &CStr,
+    mut args: [Zval; N],
+) -> PhpResult<Zval> {
     let mut result = Zval::null();
     // SAFETY: Owned arguments and the receiver stay rooted during the call.
     let called = unsafe {
@@ -1524,10 +1528,11 @@ pub fn symfony_rust_normalize_list(
 
 /// Declare the functions that opcache calls without a frame.
 pub(crate) fn register_direct() -> i32 {
-    match inherited::register() {
-        0 => names::register(),
-        error => error,
-    }
+    [inherited::register, names::register, json::register_direct]
+        .iter()
+        .map(|register| register())
+        .find(|&error| error != 0)
+        .unwrap_or(0)
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {

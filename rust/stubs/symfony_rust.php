@@ -3717,6 +3717,13 @@ function symfony_rust_read_value(object $accessor, #[SensitiveParameter] object|
 }
 
 /**
+ * Tells whether supportsEncoding() and needsNormalization() return true for JSON without any effect.
+ */
+function symfony_rust_encodes_json(object $serializer): bool
+{
+}
+
+/**
  * Returns false when the fallback converter decides.
  */
 function symfony_rust_converted_name(object $converter, string $property, string $class, array $context): string|false|null
