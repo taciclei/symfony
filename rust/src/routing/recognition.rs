@@ -39,8 +39,8 @@ static GET: Known = Known::new("GET");
 static MARK: Known = Known::new("MARK");
 
 // Bound the memory that a worker keeps for its expressions.
-const EXPRESSIONS: usize = 64;
-const ANSWERS: usize = 128;
+const EXPRESSIONS: usize = 256;
+const ANSWERS: usize = 256;
 /// PHP keeps this expression.
 const REFUSED: usize = usize::MAX;
 const EXPRESSION_BYTES: usize = 1 << 15;
@@ -62,6 +62,9 @@ thread_local! {
     /// address. A worker can use more expressions than it keeps.
     static SEEN: Answers =
         const { [const { Cell::new((std::ptr::null(), REFUSED)) }; ANSWERS] };
+    /// Where the last strings that are not interned were found. Their address is
+    /// only a hint, because PHP can free them.
+    static HINTS: [Cell<usize>; ANSWERS] = const { [const { Cell::new(REFUSED) }; ANSWERS] };
     /// Compiled from their text alone, so they outlive the request.
     static PROGRAMS: RefCell<Vec<Compiled>> = const { RefCell::new(Vec::new()) };
 }
@@ -371,7 +374,13 @@ pub(super) fn requirement(requirement: &ZendStr, plain: &[u8]) -> Option<Rc<Prog
 type Answers = [Cell<(*const ZendStr, usize)>; ANSWERS];
 
 fn slot<'a>(seen: &'a Answers, text: &ZendStr) -> &'a Cell<(*const ZendStr, usize)> {
-    &seen[(std::ptr::from_ref(text).addr() >> 5) % ANSWERS]
+    &seen[position(text)]
+}
+
+fn position(text: &ZendStr) -> usize {
+    // Strings of one length are at regular distances, which this mixes.
+    let mixed = (std::ptr::from_ref(text).addr() as u64 >> 3).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (mixed >> 32) as usize % ANSWERS
 }
 
 /// The program of this text. The address of the first string stands for it
@@ -384,8 +393,17 @@ fn remembered(regex: &ZendStr, text: &[u8]) -> Option<Rc<Program>> {
     if !interned {
         return PROGRAMS.with(|programs| {
             let mut programs = programs.try_borrow_mut().ok()?;
-            let index = compile(&mut programs, text)?;
-            programs[index].program.clone()
+            HINTS.with(|hints| {
+                let hint = &hints[position(regex)];
+                if let Some(known) = programs.get(hint.get())
+                    && same(&known.text, text)
+                {
+                    return known.program.clone();
+                }
+                let index = compile(&mut programs, text)?;
+                hint.set(index);
+                programs[index].program.clone()
+            })
         });
     }
     SEEN.with(|seen| {
