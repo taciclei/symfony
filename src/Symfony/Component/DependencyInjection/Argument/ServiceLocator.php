@@ -39,7 +39,11 @@ class ServiceLocator extends BaseServiceLocator
         }
 
         // Most services are described by the arguments of the factory.
-        return isset($this->serviceMap[$id][3]) ? ($this->factory)(...$this->serviceMap[$id]) : $this->getLocatorScoped($id);
+        if (isset($this->serviceMap[$id][3])) {
+            return ($this->factory)(...$this->serviceMap[$id]);
+        }
+
+        return 1 === \count($this->serviceMap[$id] ?? []) ? $this->serviceMap[$id][0] : $this->getLocatorScoped($id);
     }
 
     private function getLocatorScoped(string $id): mixed

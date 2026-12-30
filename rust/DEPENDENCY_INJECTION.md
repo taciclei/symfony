@@ -9170,7 +9170,7 @@ The last two lines go back to PHP for each of the 26 services: about 330 instruc
 
 ### Lookups without the extension
 
-`Container::get()` read each map through a private method, even without the extension: 962 instructions for an existing service, against 516 in Symfony. It reads the services directly again. The generated locators also call their factory directly: 1,609 instructions, against 1,903 before and 1,608 in Symfony. With the extension, both keep the native reads. A missing service and `ServiceLocator::get()` still cost more than in Symfony without the extension: 3,102 instead of 2,477, and 1,841 instead of 1,803.
+`Container::get()` read each map through a private method, even without the extension: 962 instructions for an existing service, against 516 in Symfony. It reads the services directly again. The generated locators also call their factory directly: 1,609 instructions, against 1,903 before and 1,608 in Symfony. A value that the locator holds itself costs 956, against 996 before and 699 in Symfony. With the extension, both keep the native reads. A missing service and `ServiceLocator::get()` still cost more than in Symfony without the extension: 3,102 instead of 2,477, and 1,841 instead of 1,803.
 
 ## Generated service locators
 
