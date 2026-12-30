@@ -126,6 +126,22 @@ pub(super) unsafe fn registries(
     }
 }
 
+/// The offsets of the public and private services in this container.
+///
+/// # Safety
+///
+/// The object must belong to the current executor.
+pub(in crate::dependency_injection) unsafe fn registry_offsets(
+    object: &ZendObject,
+) -> Option<(usize, usize)> {
+    if object.is_lazy() {
+        return None;
+    }
+    // SAFETY: The caller supplies a live object of this executor.
+    let layout = unsafe { layout(object)? };
+    (layout.privates != NO_SLOT).then_some((layout.services as usize, layout.privates as usize))
+}
+
 // Builder and generated-service readers use the same property checks.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn symfony_container_layout(class: &zend_class_entry, out: *mut Layout) -> bool {

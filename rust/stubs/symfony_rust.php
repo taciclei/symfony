@@ -3349,6 +3349,20 @@ function symfony_rust_reset_call(mixed $service, mixed $methods, mixed $shutdown
 }
 
 /**
+ * Call the reset methods of the services that a compiled container holds,
+ * from the given position. True means that all the services are reset, and
+ * false that PHP must run the iterator: no method was called. Otherwise, PHP
+ * must reset the service at the returned position, and call again with the
+ * next one. The variable $service always holds the current service, as in a
+ * loop. The variable $throwable receives the first exception if it is null.
+ *
+ * @param list<array{bool, string, string}> $sources
+ */
+function symfony_rust_reset_services(mixed $resetter, mixed $container, mixed $sources, mixed $position, mixed &$service, mixed &$throwable): int|bool
+{
+}
+
+/**
  * Build the URI of an exact RequestContext with a normalized query string.
  */
 function symfony_rust_context_uri(mixed $context, #[SensitiveParameter] mixed $query): ?string
