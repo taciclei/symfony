@@ -3517,6 +3517,18 @@ function symfony_rust_route_generate(object $generator, string $name, #[Sensitiv
 {
 }
 
+/**
+ * Match a path with the tables of a CompiledUrlMatcher.
+ *
+ * Null means that PHP must do it. The other results are the parameters of a
+ * route, the allowed methods, the path of the error when there is no route,
+ * false without any route for "/", or the path, the parameters and the scheme
+ * of a redirection.
+ */
+function symfony_rust_route_match(object $matcher, string $path): array|string|false|null
+{
+}
+
 function symfony_rust_route_url(object $generator, string $name, #[SensitiveParameter] array $parameters, int $kind): ?string
 {
 }

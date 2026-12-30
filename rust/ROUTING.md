@@ -1993,7 +1993,9 @@ Symfony caches the routes, so this gain applies when they are built.
 
 [CompiledUrlGenerator::generate()](../src/Symfony/Component/Routing/Generator/CompiledUrlGenerator.php) first asks [Rust](src/routing/generator.rs) for the whole URL. Before, PHP called Rust for up to a dozen small steps, which saved 8 to 29% of the time of the original.
 
-Rust answers when it is certain of the result: the exact Symfony classes, string or integer values, the usual [requirements](src/routing/pattern.rs) such as `\d+`, `[a-z0-9-]+`, `en|fr` or a date, and an absolute path, absolute URL or network path. It also handles localized routes, defaults, routes with a host or a required scheme, fragments, nested query parameters, `_query` and requirements with an assertion such as `(?!draft)[a-z]+`. In every other case it returns null before any effect, and the original code runs. This includes each error, objects, floats, relative paths, other groups in a requirement and functions declared in the namespace. Rust checks the types of all the parameters before it writes anything, so an object at the end of a long list costs little. PHP also generates the first URL of each request, so that it binds its functions as before. With PHP-FPM, a request that generates a single URL therefore gains nothing. A worker keeps this state between requests.
+Rust answers when it is certain of the result: the exact Symfony classes, string or integer values, the usual [requirements](src/routing/pattern.rs) such as `\d+`, `[a-z0-9-]+`, `en|fr` or a date, and an absolute path, absolute URL or network path. It also handles localized routes, defaults, routes with a host or a required scheme, fragments, nested query parameters, `_query` and requirements with an assertion such as `(?!draft)[a-z]+`. In every other case it returns null before any effect, and the original code runs. This includes each error, objects, floats, relative paths, other groups in a requirement and functions declared in the namespace. Rust checks the types of all the parameters before it writes anything, so an object at the end of a long list costs little. PHP also generates the first URL of each request, so that it binds its functions as before. With PHP-FPM, a request that generates a single URL therefore gains nothing.
+
+`Router::generate()` asks Rust directly too. Rust reads the generator of the router when the class inherits the standard `getGenerator()`, and leaves the call to PHP otherwise.
 
 Median time of one call on macOS arm64 with PHP 8.5.6 and OPcache, in ns, over 5 alternating runs. "Before" is the extension without this change:
 
@@ -2023,3 +2025,47 @@ The complete type check adds 5 to 20 ns to the URLs that Rust already generated,
 The effect on a request depends on its number of URLs. With the pages of Symfony Demo in one process, which contain 33 to 75 URLs, requests took 2.5 to 6.8% less time than before. In a JSON API that generates at most one URL per request, the difference was about 2% at most.
 
 Every link in these pages is the same with and without the extension. A comparison of 2.88 million random calls with the original source found the same URLs, exceptions, warnings and PCRE state. Rust answered about 302,000 of them. The [first tests](tests/RouteFullGenerationTest.php) and the [tests of the cases above](tests/RouteUrlTest.php) run on both backends. For these cases, another comparison of 350,000 random routes found no difference in the URLs, exceptions, warnings, log messages and PCRE state. Rust answered about 67,000 of them. A later comparison of about 298,000 URLs found none either. It also covers a host without a variable, which leaves `preg_last_error()` as it is.
+
+## Complete path matching
+
+[CompiledUrlMatcher::match()](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrlMatcherTrait.php) first asks [Rust](src/routing/recognition.rs) for the whole result: the parameters of the route, the allowed methods, a redirection or the absence of a route. PHP still throws the exceptions, and it still calls `redirect()`.
+
+Symfony compiles the routes into a few long expressions. PCRE reads them well, but preparing its call and its array of captures costs more than the match itself. A [small matcher](src/routing/program.rs) in Rust runs the same expressions. It reads only the syntax that the dumper writes with common requirements: literals, classes, groups, alternatives, greedy, lazy and possessive repetitions, assertions and anchors. It answers for ASCII paths of at most 2,048 bytes. For any other expression or path, Rust calls `preg_match()` itself and goes on with its result. The expressions of a worker are compiled once from their text, up to 64 expressions, 32 KB each and 256 KB in total.
+
+Rust returns null before any effect, and the original code runs, in these cases:
+
+- a route of the table has a condition;
+- the context overrides one of its standard getters;
+- the matcher uses the trait again with its own properties;
+- a function of the namespace replaces the one that PHP calls;
+- a row of the table is not what the dumper writes.
+
+PHP also matches a static route with a host pattern when the matcher overrides `mergeDefaults()`.
+
+Median instructions of one call on macOS arm64 with PHP 8.5.6 and OPcache, with the routes of Symfony Demo. "Before" is the extension without this change. The router and the exceptions are included:
+
+| Path | Original Symfony | Before | Now |
+| --- | ---: | ---: | ---: |
+| `/en` | 9,071 | 7,981 | 5,426 |
+| `/en/blog/` | 11,553 | 11,409 | 6,336 |
+| One slug of 56 characters | 13,938 | 12,676 | 9,262 |
+| `/en/admin/post/1/edit` | 11,481 | 10,223 | 7,492 |
+| `/en/login` | 12,691 | 11,601 | 5,916 |
+| No route | 26,304 | 25,721 | 13,747 |
+
+URLs are cheaper as well. The first one of each request is not in this table:
+
+| URL from the router | Original Symfony | Before | Now |
+| --- | ---: | ---: | ---: |
+| No parameter | 12,936 | 5,189 | 3,052 |
+| One slug | 16,373 | 7,143 | 4,247 |
+| One query parameter | 19,341 | 5,607 | 3,624 |
+| Absolute URL | 17,475 | 7,285 | 4,393 |
+
+The first match of a worker also compiles the expression: 1.68 million instructions, against 3.78 million before and 3.73 million in PHP.
+
+The pages of Symfony Demo take 0.4 to 2.5% fewer instructions than before.
+
+Some calls that stay in PHP cost a little more than before this change: up to 2% for a table with a condition, and 7% for a context that overrides a getter. They stay below the original. Some errors of the generator still cost more than in PHP, but less than before this change: 12% for an unknown route and 4% for a value with an encoded slash.
+
+A comparison with the original source of 240,000 random calls, 120,000 paths and 120,000 URLs, found the same results, exceptions, warnings, calls of overridden methods and PCRE errors. The [tests](tests/RouteRecognitionTest.php) run on both backends.

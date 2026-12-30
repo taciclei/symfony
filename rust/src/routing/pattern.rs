@@ -199,6 +199,31 @@ fn alternative(pattern: &mut &[u8], mut value: &[u8], ascii: bool) -> Option<boo
     Some(matches && value.is_empty())
 }
 
+/// The common case of a list of words, such as the locales of a site.
+fn one_of(pattern: &[u8], value: &[u8]) -> Option<bool> {
+    const PLAIN: [bool; 256] = {
+        let mut table = [false; 256];
+        let mut index = 0;
+        while index < table.len() {
+            table[index] =
+                (index as u8).is_ascii_alphanumeric() || matches!(index as u8, b'-' | b'_' | b'|');
+            index += 1;
+        }
+        table
+    };
+    if !pattern
+        .iter()
+        .fold(true, |plain, byte| plain & PLAIN[usize::from(*byte)])
+    {
+        return None;
+    }
+    Some(
+        pattern
+            .split(|byte| *byte == b'|')
+            .any(|word| word.len() == value.len() && word.eq_ignore_ascii_case(value)),
+    )
+}
+
 /// Whether the requirement certainly accepts the whole value.
 pub(super) fn accepts(mut pattern: &[u8], value: &[u8]) -> bool {
     // "$" ignores a final newline. A long value or pattern can reach the limits
@@ -209,6 +234,9 @@ pub(super) fn accepts(mut pattern: &[u8], value: &[u8]) -> bool {
     let ascii = value.is_ascii();
     if !ascii && std::str::from_utf8(value).is_err() {
         return false;
+    }
+    if let Some(accepted) = one_of(pattern, value) {
+        return accepted;
     }
     // Requirement::ASCII_SLUG
     if pattern == b"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*" {
@@ -249,6 +277,10 @@ mod tests {
             (r"[\w-.]+", "a", false),
             ("en|fr|pt_BR", "pt_br", true),
             ("en|fr", "e", false),
+            ("en||fr", "", true),
+            ("en|fr", "", false),
+            ("en|f.", "FR", true),
+            ("pt-br|x_1", "X_1", true),
             ("en|fr", "enfr", false),
             ("[1-9][0-9]*", "10", true),
             ("[1-9][0-9]*", "01", false),

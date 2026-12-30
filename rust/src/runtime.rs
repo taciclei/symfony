@@ -40,6 +40,8 @@ unsafe extern "C" fn startup(kind: i32, number: i32) -> i32 {
             crate::uid::create::register,
             crate::serializer::register_direct,
             crate::property_access::register_direct,
+            crate::routing::generator::register_direct,
+            crate::routing::recognition::register_direct,
         ] {
             let result = register();
             if result != 0 {

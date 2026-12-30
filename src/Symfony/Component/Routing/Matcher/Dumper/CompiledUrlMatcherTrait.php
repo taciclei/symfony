@@ -22,6 +22,7 @@ use function symfony_rust_route_defaults as mergeCaptures;
 use function symfony_rust_route_dynamic_selection as selectDynamicRoute;
 use function symfony_rust_route_host_builtin as usesBuiltinHostMatch;
 use function symfony_rust_route_host_selection as selectHostRoute;
+use function symfony_rust_route_match as matchRoute;
 use function symfony_rust_route_path_selection as selectPathRoute;
 use function symfony_rust_route_static_selection as selectStaticRoute;
 
@@ -42,6 +43,24 @@ trait CompiledUrlMatcherTrait
 
     public function match(string $pathinfo): array
     {
+        // Rust returns null, before any effect, when PHP has to match the path.
+        if (!isset($this->checkCondition) && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_route_match') && null !== $ret = matchRoute($this, $pathinfo)) {
+            if (isset($ret['_route'])) {
+                return $ret;
+            }
+            if (\is_string($ret)) {
+                throw new ResourceNotFoundException(\sprintf('No routes found for "%s".', $ret));
+            }
+            if (!$ret) {
+                throw new NoConfigurationException();
+            }
+            if (!\is_array($ret[1] ?? null)) {
+                throw new MethodNotAllowedException($ret);
+            }
+
+            return $this->redirectMatch(...$ret);
+        }
+
         $allow = $allowSchemes = $trailingSlashSchemes = [];
         if ($ret = $this->doMatch($pathinfo, $allow, $allowSchemes, $trailingSlashSchemes)) {
             return $ret;
@@ -83,6 +102,26 @@ trait CompiledUrlMatcherTrait
         }
 
         throw new ResourceNotFoundException(\sprintf('No routes found for "%s".', $pathinfo));
+    }
+
+    /**
+     * Redirects to the path or to the scheme of a route that Rust found.
+     */
+    private function redirectMatch(string $pathinfo, array $ret, ?string $redirectScheme): array
+    {
+        \assert($this instanceof RedirectableUrlMatcherInterface);
+        $path = preg_replace(['#^/[\t\n\r]*+\K/#', '#^/[\t\n\r]*+\K\\\\#'], ['%2F', '%5C'], $pathinfo);
+        if (null === $redirectScheme) {
+            return $this->redirect($path, $ret['_route']) + $ret;
+        }
+
+        $scheme = $this->context->getScheme();
+        $this->context->setScheme($redirectScheme);
+        try {
+            return ['_scheme_redirect' => true] + $this->redirect($path, $ret['_route'], $this->context->getScheme()) + $ret;
+        } finally {
+            $this->context->setScheme($scheme);
+        }
     }
 
     private function doMatch(string $pathinfo, array &$allow = [], array &$allowSchemes = [], array &$trailingSlashSchemes = []): array

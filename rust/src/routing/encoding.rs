@@ -43,12 +43,24 @@ pub(super) fn query(raw: &[u8]) -> Option<Cow<'_, [u8]>> {
     Some(Cow::Owned(output))
 }
 
+/// The bytes that a query or a fragment keeps.
+const ALLOWED: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut index = 0;
+    while index < table.len() {
+        let byte = index as u8;
+        table[index] = byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'-' | b'.' | b'_' | b'~' | b'/' | b'?' | b'@' | b':' | b'!' | b';' | b',' | b'*'
+            );
+        index += 1;
+    }
+    table
+};
+
 fn allowed(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
-        || matches!(
-            byte,
-            b'-' | b'.' | b'_' | b'~' | b'/' | b'?' | b'@' | b':' | b'!' | b';' | b',' | b'*'
-        )
+    ALLOWED[usize::from(byte)]
 }
 
 fn append_escape(output: &mut Vec<u8>, byte: u8) {
@@ -80,6 +92,35 @@ const PATH: [u8; 256] = {
     }
     table
 };
+
+/// What a path contains, so that most of them need no other pass.
+pub(super) mod traits {
+    /// A byte that is not written as is.
+    pub const ENCODED: u8 = 1;
+    pub const PERCENT: u8 = 1 << 1;
+    pub const DOT: u8 = 1 << 2;
+    pub const SLASH: u8 = 1 << 3;
+}
+
+pub(super) fn traits(text: &[u8]) -> u8 {
+    const TRAITS: [u8; 256] = {
+        let mut table = [0; 256];
+        let mut index = 0;
+        while index < table.len() {
+            table[index] = match index as u8 {
+                b'%' => traits::PERCENT | traits::ENCODED,
+                b'.' => traits::DOT,
+                b'/' => traits::SLASH,
+                _ if PATH[index] == ESCAPE => traits::ENCODED,
+                _ => 0,
+            };
+            index += 1;
+        }
+        table
+    };
+    text.iter()
+        .fold(0, |all, byte| all | TRAITS[usize::from(*byte)])
+}
 
 pub(super) fn path(raw: &[u8], escapes_bound: bool, dots_bound: bool) -> Option<Cow<'_, [u8]>> {
     if !raw.starts_with(b"/") {
@@ -159,7 +200,20 @@ pub(super) fn fragment(raw: &[u8]) -> Option<Cow<'_, [u8]>> {
 
 #[cfg(test)]
 mod path_tests {
-    use super::{Cow, path};
+    use super::{Cow, path, traits};
+
+    #[test]
+    fn a_path_without_these_traits_is_written_as_is() {
+        for byte in 0..=u8::MAX {
+            let raw = [b'/', byte, b'a'];
+            let unchanged = matches!(path(&raw, true, true), Some(Cow::Borrowed(_)));
+            let found = traits(&raw);
+            assert_eq!(found & traits::ENCODED == 0, unchanged, "{byte}");
+            assert_ne!(found & traits::SLASH, 0);
+            assert_eq!(found & traits::PERCENT != 0, byte == b'%');
+            assert_eq!(found & traits::DOT != 0, byte == b'.');
+        }
+    }
 
     #[test]
     fn original_bytes_are_borrowed_for_ordinary_paths() {

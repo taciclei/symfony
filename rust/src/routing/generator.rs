@@ -1,9 +1,17 @@
 //! Generate the usual URLs of a compiled route in one call. Every other case,
 //! including each error, is left to PHP before anything runs.
-use super::localized::{lookup, matches_default};
+use super::encoding::traits::{DOT, ENCODED, PERCENT, SLASH};
+use super::localized::lookup;
 use super::pattern::accepts;
+use super::recognition::class_name;
 use super::{authority, encoding, export, validation};
-use crate::values::{Entry, Layout, builtin_function, lookup_string, packed, visit};
+use crate::values::{
+    Entry, Functions, Known, Layout, find_dotted, functions, packed, string_slot, visit,
+};
+use ext_php_rs::ffi::{
+    IS_NULL, IS_STRING, zend_class_entry, zend_execute_data, zend_function, zend_hash_find,
+    zend_hash_str_find,
+};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
@@ -12,6 +20,34 @@ use std::cell::Cell;
 
 const GENERATOR: &[u8] = br"Symfony\Component\Routing\Generator\CompiledUrlGenerator";
 const CONTEXT: &[u8] = br"Symfony\Component\Routing\RequestContext";
+const ROUTER: &[u8] = br"Symfony\Component\Routing\Router";
+
+static STANDARD: Functions<19> = functions!(
+    r"symfony\component\routing\generator\",
+    "array_diff_key",
+    "array_flip",
+    "array_replace",
+    "array_udiff_assoc",
+    "array_walk_recursive",
+    "current",
+    "explode",
+    "http_build_query",
+    "implode",
+    "preg_match",
+    "preg_replace",
+    "rawurlencode",
+    "str_contains",
+    "str_replace",
+    "str_starts_with",
+    "strpbrk",
+    "strspn",
+    "strstr",
+    "strtr",
+);
+static LOCALE: Known = Known::new("_locale");
+static CANONICAL: Known = Known::new("_canonical_route");
+static QUERY: Known = Known::new("_query");
+static FRAGMENT: Known = Known::new("_fragment");
 
 // The values of UrlGeneratorInterface.
 const ABSOLUTE_URL: i64 = 0;
@@ -20,11 +56,16 @@ const NETWORK_PATH: i64 = 3;
 
 thread_local! {
     static GENERATOR_LAYOUT: Cell<Layout<5>> = const { Cell::new(Layout::EMPTY) };
-    static CONTEXT_LAYOUT: Cell<Layout<6>> = const { Cell::new(Layout::EMPTY) };
+    static CONTEXT_LAYOUT: Cell<Layout<7>> = const { Cell::new(Layout::EMPTY) };
     static PATH_TABLE: Cell<*const ZendHashTable> = const { Cell::new(std::ptr::null()) };
     static FUNCTIONS: Cell<u32> = const { Cell::new(0) };
     static STARTED: Cell<bool> = const { Cell::new(false) };
     static COMPILED: Cell<bool> = const { Cell::new(false) };
+    static INTERNAL: Cell<bool> = const { Cell::new(false) };
+    /// The class of the router, with the offset of its generator.
+    static ROUTERS: Cell<(*const zend_class_entry, usize)> = const { Cell::new((std::ptr::null(), 0)) };
+    /// The router already asked for the URL that PHP is about to generate.
+    static REFUSED: Cell<bool> = const { Cell::new(false) };
 }
 
 #[unsafe(no_mangle)]
@@ -35,17 +76,14 @@ extern "C" fn symfony_route_generator_reset() {
     FUNCTIONS.set(0);
     STARTED.set(false);
     COMPILED.set(false);
+    ROUTERS.set((std::ptr::null(), 0));
+    REFUSED.set(false);
+    super::recognition::reset();
     crate::validator::reset();
     crate::serializer::reset();
     crate::property_access::reset();
     crate::json_streamer::reset();
     crate::dispatch::reset();
-}
-
-/// PHP generates the first URL of a request, so it binds the functions that it
-/// calls. A replacement declared later then has the same effect as before.
-pub(super) fn start() {
-    STARTED.set(true);
 }
 
 unsafe extern "C" {
@@ -55,41 +93,29 @@ unsafe extern "C" {
     fn symfony_zend_compare(left: *const Zval, right: *const Zval) -> i32;
 }
 
+/// PHP generates the first URL of a request, so it binds the functions that it
+/// calls. A replacement declared later then has the same effect as before.
+pub(super) fn start() {
+    STARTED.set(true);
+}
+
 /// A function of the namespace would replace the one that PHP calls. A new
 /// declaration makes the table grow, so check again only then.
 fn standard_functions() -> bool {
-    let count = ExecutorGlobals::get()
-        .function_table()
-        .map_or(0, |table| table.nNumUsed);
-    if count != 0 && FUNCTIONS.get() == count {
+    let globals = ExecutorGlobals::get();
+    let Some(table) = globals.function_table() else {
+        return false;
+    };
+    let count = table.nNumUsed;
+    if FUNCTIONS.get() == count {
         return true;
     }
-    macro_rules! standard {
-        ($($name:literal),+) => {
-            $(builtin_function(concat!(r"symfony\component\routing\generator\", $name), $name))&&+
-        };
+    // The compiled generator calls some functions itself, so it also needs a
+    // first URL when PHP has already generated one with the other generator.
+    if !COMPILED.replace(true) || !STARTED.get() {
+        return false;
     }
-    let standard = standard!(
-        "array_diff_key",
-        "array_flip",
-        "array_replace",
-        "array_udiff_assoc",
-        "array_walk_recursive",
-        "current",
-        "explode",
-        "http_build_query",
-        "implode",
-        "preg_match",
-        "preg_replace",
-        "rawurlencode",
-        "str_contains",
-        "str_replace",
-        "str_starts_with",
-        "strpbrk",
-        "strspn",
-        "strstr",
-        "strtr"
-    );
+    let standard = INTERNAL.with(|internal| STANDARD.standard(table, internal));
     if standard {
         FUNCTIONS.set(count);
     }
@@ -161,18 +187,10 @@ fn same_text(value: &Text, default: &Zval) -> Option<bool> {
     Some(value.bytes() == Text::new(default)?.bytes())
 }
 
-/// `$table[$name] ?? null`
-fn value<'a>(table: &'a ZendHashTable, name: &str) -> Option<&'a Zval> {
-    if table.is_empty() {
-        return None;
-    }
-    lookup(table, name.as_bytes())
-        .map(Zval::dereference)
-        .filter(|value| !value.is_null())
-}
-
-fn has(table: &ZendHashTable, name: &str) -> bool {
-    value(table, name).is_some()
+/// `$table[$name]`, behind the reference if there is one.
+#[inline]
+fn find<'a>(table: &'a ZendHashTable, name: &Zval) -> Option<&'a Zval> {
+    string_slot(table, name).map(Zval::dereference)
 }
 
 fn contains(variables: &[Zval], name: &[u8]) -> bool {
@@ -227,10 +245,10 @@ impl<'a> Parameters<'a> {
             if let Locale::Replaced(value) = self.locale {
                 return Some(value);
             }
-        } else if let Some(value) = lookup_string(self.given, name) {
+        } else if let Some(value) = find(self.given, name) {
             return Some(value);
         }
-        lookup_string(self.context, name).or_else(|| lookup_string(self.defaults, name))
+        find(self.context, name).or_else(|| find(self.defaults, name))
     }
 }
 
@@ -238,17 +256,12 @@ impl<'a> Parameters<'a> {
 /// leaves the call to PHP.
 fn localized<'a>(
     routes: &'a ZendHashTable,
-    name: &[u8],
+    name: &ZendStr,
     given: &ZendHashTable,
     context: &ZendHashTable,
     default: &Zval,
 ) -> Option<Option<&'a Zval>> {
-    let locale = given
-        .get("_locale")
-        .map(Zval::dereference)
-        .filter(|value| !value.is_null())
-        .or_else(|| context.get("_locale").map(Zval::dereference))
-        .filter(|value| !value.is_null());
+    let locale = LOCALE.value(given).or_else(|| LOCALE.value(context));
     let locale = match locale {
         Some(value) => Some(value.zend_str()?.as_bytes()).filter(|v| !matches!(*v, b"" | b"0")),
         None => None,
@@ -258,17 +271,14 @@ fn localized<'a>(
         None if default.is_null() => return Some(None),
         None => default.zend_str()?.as_bytes(),
     };
-    let mut buffer = [0; 128];
-    let start = name.len() + 1;
-    buffer.get_mut(..name.len())?.copy_from_slice(name);
-    *buffer.get_mut(name.len())? = b'.';
     loop {
-        let end = start + locale.len();
-        buffer.get_mut(start..end)?.copy_from_slice(locale);
-        if let Some(route) = lookup(routes, &buffer[..end]) {
-            let route = route.dereference();
+        if let Some(route) = find_dotted(routes, name, locale) {
             let defaults = packed(route.array()?)?.get(1)?.dereference().array()?;
-            if matches_default(defaults, "_canonical_route", name) {
+            if CANONICAL
+                .find(defaults)
+                .and_then(Zval::zend_str)
+                .is_some_and(|route| route.as_bytes() == name.as_bytes())
+            {
                 return Some(Some(route));
             }
         }
@@ -280,11 +290,11 @@ fn localized<'a>(
 }
 
 /// Browsers resolve "." and ".." segments, so PHP refuses such values.
-fn adds_dots(prefix: &[u8], value: &[u8], rest: &[(&[u8], Text)]) -> Option<bool> {
+fn adds_dots(prefix: &[u8], value: &[u8], rest: &[Option<(&[u8], Text)>]) -> Option<bool> {
     let mut text = export::Writer::new();
     text.raw(prefix)?;
     text.raw(value)?;
-    'rest: for (prefix, value) in rest.iter().rev() {
+    'rest: for (prefix, value) in rest.iter().rev().flatten() {
         for part in [prefix, value.bytes()] {
             if let Some(end) = part.iter().position(|&byte| byte == b'/') {
                 text.raw(&part[..end])?;
@@ -360,15 +370,28 @@ fn write_path(
     parameters: &Parameters,
     strict: bool,
 ) -> Option<bool> {
+    const USUAL: usize = 8;
     let tokens = packed(tokens)?;
-    let mut parts: Vec<(&[u8], Text)> = Vec::with_capacity(tokens.len());
+    let mut local = [const { None }; USUAL];
+    let mut heap = vec![];
+    let parts: &mut [Option<(&[u8], Text)>] = if let Some(parts) = local.get_mut(..tokens.len()) {
+        parts
+    } else {
+        heap.resize_with(tokens.len(), || None);
+        &mut heap
+    };
+    let mut count = 0;
     let mut matched = false;
+    let mut found = 0;
     for token in tokens {
         let token = packed(token.dereference().array()?)?;
         let kind = token.first()?.dereference().zend_str()?.as_bytes();
         let prefix = token.get(1)?.dereference().zend_str()?.as_bytes();
-        if kind != b"variable" {
-            parts.push((prefix, Text::Borrowed(b"")));
+        let traits = encoding::traits(prefix);
+        if kind.len() != 8 || kind != b"variable" {
+            found |= traits;
+            parts[count] = Some((prefix, Text::Borrowed(b"")));
+            count += 1;
             continue;
         }
         let name = token.get(3)?.dereference();
@@ -377,17 +400,18 @@ fn write_path(
             Some(value) => value.dereference().bool(),
             None => Some(false),
         };
-        if parts.is_empty()
+        if count == 0
             && !flag(5)?
-            && let Some(default) = lookup_string(parameters.defaults, name)
+            && let Some(default) = find(parameters.defaults, name)
             && (value.is_null() || same_text(&Text::new(value)?, default)?)
         {
             continue;
         }
         let value = Text::new(value)?;
         let text = value.bytes();
+        let written = encoding::traits(text);
         // Each of these can change the meaning of the path.
-        if text.contains(&b'%') || prefix.contains(&b'%') {
+        if (written | traits) & PERCENT != 0 {
             return None;
         }
         if strict {
@@ -396,25 +420,31 @@ fn write_path(
             }
             matched = true;
         }
-        if text.iter().any(|byte| matches!(byte, b'.' | b'/')) {
-            if adds_dots(prefix, text, &parts)? {
+        if written & (DOT | SLASH) != 0 {
+            if adds_dots(prefix, text, &parts[..count])? {
                 return None;
             }
             matched = true;
         }
-        parts.push((prefix, value));
+        found |= written | traits;
+        parts[count] = Some((prefix, value));
+        count += 1;
     }
-    let mut path = export::Writer::new();
-    for (prefix, value) in parts.iter().rev() {
-        path.raw(prefix)?;
-        path.raw(value.bytes())?;
+    let start = output.bytes().len();
+    for (prefix, value) in parts[..count].iter().rev().flatten() {
+        output.raw(prefix)?;
+        output.raw(value.bytes())?;
     }
-    let path = if path.bytes().is_empty() {
-        b"/"
-    } else {
-        path.bytes()
-    };
-    output.raw(&encoding::path(path, true, true)?)?;
+    let path = &output.bytes()[start..];
+    if path.is_empty() {
+        output.raw(b"/")?;
+    } else if found & (ENCODED | DOT) != 0 {
+        let path = path.to_vec();
+        output.truncate(start);
+        output.raw(&encoding::path(&path, true, true)?)?;
+    } else if path[0] != b'/' {
+        return None;
+    }
     Some(matched)
 }
 
@@ -448,8 +478,10 @@ fn write_flat(
     let mut separator: &[u8] = b"?";
     let mut complete = true;
     let mut write = |entry: Entry| {
-        let key = match entry.key {
-            Some(key) if !matches!(key.as_bytes(), b"_query" | b"_fragment") => key.as_bytes(),
+        let (name, key) = match entry.key {
+            Some(key) if !matches!(key.as_bytes(), b"_query" | b"_fragment") => {
+                (key, key.as_bytes())
+            }
             _ => {
                 complete = false;
                 return None;
@@ -462,7 +494,11 @@ fn write_flat(
         }
         let value = entry.value.dereference();
         if !parameters.defaults.is_empty()
-            && let Some(default) = lookup(parameters.defaults, key)
+            // SAFETY: Zend only reads both tables, and computes the hash of the
+            // key if it is missing.
+            && let Some(default) = unsafe {
+                zend_hash_find(parameters.defaults, std::ptr::from_ref(name).cast_mut()).as_ref()
+            }
             && !differs(value, default.dereference())?
         {
             return Some(());
@@ -531,8 +567,8 @@ impl<'a> Query<'a> {
             None => Some(None),
         };
         let (default, explicit) = (
-            map(value(defaults, "_query"))?,
-            map(value(parameters.given, "_query"))?,
+            map(QUERY.value(defaults))?,
+            map(QUERY.value(parameters.given))?,
         );
         if !default.is_none_or(|query| visit(query, |entry| plain(entry.value, 1))) {
             return None;
@@ -542,7 +578,7 @@ impl<'a> Query<'a> {
             parameters,
             default: default.filter(|query| !query.is_empty()),
             explicit: explicit.filter(|query| !query.is_empty()),
-            fragment: value(defaults, "_fragment"),
+            fragment: FRAGMENT.value(defaults),
             separator: b"?",
         })
     }
@@ -669,6 +705,117 @@ fn each<'a>(
     .then_some(())
 }
 
+/// The values of a RequestContext that inherits all the standard getters.
+pub(super) struct Context<'a> {
+    base: &'a Zval,
+    pub(super) host: &'a Zval,
+    pub(super) scheme: &'a Zval,
+    http: &'a Zval,
+    https: &'a Zval,
+    parameters: &'a Zval,
+    pub(super) method: &'a Zval,
+}
+
+#[inline]
+pub(super) fn context(context: &Zval) -> Option<Context<'_>> {
+    let [base, host, scheme, http, https, parameters, method] = CONTEXT_LAYOUT.with(|cache| {
+        Layout::read_inherited(
+            cache,
+            context,
+            CONTEXT,
+            [
+                "baseUrl",
+                "host",
+                "scheme",
+                "httpPort",
+                "httpsPort",
+                "parameters",
+                "method",
+            ],
+            &[
+                "getbaseurl",
+                "gethost",
+                "getscheme",
+                "gethttpport",
+                "gethttpsport",
+                "getparameter",
+                "getparameters",
+                "getmethod",
+            ],
+        )
+    })?;
+    Some(Context {
+        base,
+        host,
+        scheme,
+        http,
+        https,
+        parameters,
+        method,
+    })
+}
+
+/// The generator of a router that inherits the standard getGenerator().
+#[inline]
+fn routed(router: &Zval) -> Option<&Zval> {
+    let object = router.object()?;
+    let (class, mut offset) = ROUTERS.get();
+    if !std::ptr::eq(object.ce, class) {
+        offset = generator_offset(object.ce).unwrap_or(0);
+        ROUTERS.set((object.ce, offset));
+    }
+    if offset == 0 {
+        return None;
+    }
+    // SAFETY: The offset belongs to this class, and the object owns its slots.
+    let generator = unsafe { crate::values::slot(object, offset) };
+    generator.is_object().then_some(generator)
+}
+
+#[cold]
+fn generator_offset(class: *const zend_class_entry) -> Option<usize> {
+    // SAFETY: A live object keeps its class, and the class its methods.
+    let standard = unsafe {
+        let method = zend_hash_str_find(
+            &class.as_ref()?.function_table,
+            c"getgenerator".as_ptr(),
+            12,
+        )
+        .as_ref()?
+        .value
+        .ptr
+        .cast::<zend_function>()
+        .as_ref()?;
+        class_name(method.common.scope) == Some(ROUTER)
+    };
+    if !standard {
+        return None;
+    }
+    // SAFETY: The class is alive, and its own name accepts it.
+    let layout = unsafe { Layout::resolve(class.cast_mut(), class_name(class)?, ["generator"]) }?;
+    Some(layout.offsets()[0])
+}
+
+/// The generator itself, or the router that would call it.
+fn url(target: &Zval, name: &Zval, parameters: &Zval, kind: &Zval) -> Option<Zval> {
+    if REFUSED.replace(false) {
+        return None;
+    }
+    let Some(generator) = routed(target) else {
+        return generate(target, name, parameters, kind, true);
+    };
+    let url = generate(generator, name, parameters, kind, true);
+    REFUSED.set(url.is_none() && generator_reached(generator));
+    url
+}
+
+/// Whether the next call certainly comes from this generator.
+fn generator_reached(generator: &Zval) -> bool {
+    let class = generator.object().map(|object| object.ce);
+    // SAFETY: The object keeps its class.
+    class.and_then(|class| unsafe { class_name(class) }) == Some(GENERATOR)
+}
+
 fn generate(
     generator: &Zval,
     name: &Zval,
@@ -676,11 +823,6 @@ fn generate(
     kind: &Zval,
     complete: bool,
 ) -> Option<Zval> {
-    // The compiled generator calls some functions itself, so it also needs a
-    // first URL when PHP has already generated one with the other generator.
-    if !COMPILED.replace(true) || !STARTED.get() {
-        return None;
-    }
     let mut kind = kind.dereference().long()?;
     let name = name.dereference();
     let given = given.dereference().array()?;
@@ -717,34 +859,22 @@ fn generate(
         strict.bool()?;
         true
     };
-    let [base, host, scheme, http, https, context] = CONTEXT_LAYOUT.with(|cache| {
-        Layout::read(
-            cache,
-            context,
-            CONTEXT,
-            [
-                "baseUrl",
-                "host",
-                "scheme",
-                "httpPort",
-                "httpsPort",
-                "parameters",
-            ],
-        )
-    })?;
+    let Context {
+        base,
+        host,
+        scheme,
+        http,
+        https,
+        parameters: context,
+        ..
+    } = self::context(context)?;
     let context = context.array()?;
     let routes = routes.array()?;
 
-    let localized = localized(
-        routes,
-        name.zend_str()?.as_bytes(),
-        given,
-        context,
-        default_locale,
-    )?;
+    let localized = localized(routes, name.zend_str()?, given, context, default_locale)?;
     let route = match localized {
         Some(route) => route,
-        None => lookup_string(routes, name)?,
+        None => find(routes, name)?,
     };
     let [
         variables,
@@ -766,9 +896,9 @@ fn generate(
     if !deprecations.dereference().array()?.is_empty()
         || !complete
             && (!host_tokens.is_empty()
-                || has(defaults, "_query")
-                || has(defaults, "_fragment")
-                || has(given, "_fragment"))
+                || QUERY.value(defaults).is_some()
+                || FRAGMENT.value(defaults).is_some()
+                || FRAGMENT.value(given).is_some())
     {
         return None;
     }
@@ -792,15 +922,12 @@ fn generate(
         defaults,
         locale: Locale::Unchanged,
     };
-    if has(defaults, "_canonical_route")
-        && let Some(locale) = defaults
-            .get("_locale")
-            .map(Zval::dereference)
-            .filter(|locale| !locale.is_null())
+    if CANONICAL.value(defaults).is_some()
+        && let Some(locale) = LOCALE.value(defaults)
     {
         if !contains(variables, b"_locale") {
             parameters.locale = Locale::Removed;
-        } else if !has(given, "_locale") {
+        } else if LOCALE.value(given).is_none() {
             parameters.locale = Locale::Replaced(locale);
         }
     }
@@ -837,7 +964,8 @@ fn generate(
     }
     let length = url.bytes().len();
     if !(flat
-        && (defaults.is_empty() || !has(defaults, "_query") && !has(defaults, "_fragment"))
+        && (defaults.is_empty()
+            || QUERY.value(defaults).is_none() && FRAGMENT.value(defaults).is_none())
         && write_flat(&mut url, variables, &parameters)?)
     {
         url.truncate(length);
@@ -864,18 +992,27 @@ pub fn symfony_rust_route_generate(
 }
 
 /// Also accept a host, another scheme, a fragment and nested query parameters.
-#[php_function]
-pub fn symfony_rust_route_url(
-    generator: &Zval,
-    name: &Zval,
-    parameters: &Zval,
-    kind: &Zval,
-) -> Option<Zval> {
-    generate(generator, name, parameters, kind, true)
+static URL: crate::frameless::Function<5> = crate::frameless::Function::new(
+    c"symfony_rust_route_url",
+    1 << IS_STRING | 1 << IS_NULL,
+    [c"", c"generator", c"name", c"parameters", c"kind"],
+    route_url,
+    std::ptr::null_mut(),
+);
+
+unsafe extern "C" fn route_url(call: *mut zend_execute_data, result: *mut Zval) {
+    // SAFETY: Zend supplies the frame of this call and an empty result.
+    unsafe {
+        if let Some([generator, name, parameters, kind]) = crate::frameless::arguments(call) {
+            result.write(url(generator, name, parameters, kind).unwrap_or_else(Zval::null));
+        }
+    }
+}
+
+pub(crate) fn register_direct() -> i32 {
+    URL.register()
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module
-        .function(wrap_function!(symfony_rust_route_generate))
-        .function(wrap_function!(symfony_rust_route_url))
+    module.function(wrap_function!(symfony_rust_route_generate))
 }
