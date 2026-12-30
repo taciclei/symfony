@@ -84,8 +84,8 @@ if (!trait_exists(ContainerAvailability::class, false)) {
          */
         public function get(string $id, int $invalidBehavior = self::EXCEPTION_ON_INVALID_REFERENCE): ?object
         {
-            return $this->getServiceEntry('services', $id)
-                ?? $this->getServiceEntry('services', $id = $this->getServiceEntry('aliases', $id) ?? $id)
+            return $this->services[$id]
+                ?? $this->services[$id = $this->aliases[$id] ?? $id]
                 ?? ('service_container' === $id ? $this : ($this->getServiceEntry('factories', $id) ?? self::$make ??= self::make(...))($this, $id, $invalidBehavior));
         }
 
