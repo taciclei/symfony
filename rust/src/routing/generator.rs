@@ -305,8 +305,7 @@ impl<'a> Text<'a> {
             DataType::True => Self::Borrowed(b"1"),
             _ => {
                 let number = value.double().filter(|number| !number.is_nan())?;
-                // SAFETY: Zend returns a new string owned by the caller.
-                let text = unsafe { ZBox::from_raw(zend_double_to_str(number)) };
+                let text = decimal_text(number);
                 let mut digits = [0; 24];
                 digits
                     .get_mut(..text.len())?
@@ -323,6 +322,12 @@ impl<'a> Text<'a> {
             Self::Decimal(digits, length) => &digits[..usize::from(*length)],
         }
     }
+}
+
+/// `(string) $number`, with the warning of PHP about NAN
+pub(super) fn decimal_text(number: f64) -> ZBox<ZendStr> {
+    // SAFETY: Zend returns a new string owned by the caller.
+    unsafe { ZBox::from_raw(zend_double_to_str(number)) }
 }
 
 /// `(string) $value === (string) $default`
@@ -1063,47 +1068,6 @@ impl Generator {
         // SAFETY: The layout comes from the class of this object.
         unsafe { Self::slot(generator, self.decoded) }
     }
-}
-
-/// The context of a generator after PHP code has run. Every class keeps the
-/// slots of its parent, so the ones of a standard context stay valid.
-pub(super) fn current(context: &Zval) -> Option<Context<'_>> {
-    self::context(context).or_else(|| {
-        let object = context.object()?;
-        let parent = parent_named(object.ce, CONTEXT)?;
-        let layout = Layout::resolve(
-            parent.cast_mut(),
-            CONTEXT,
-            [
-                "baseUrl",
-                "host",
-                "scheme",
-                "httpPort",
-                "httpsPort",
-                "parameters",
-                "pathInfo",
-            ],
-        )?;
-        // SAFETY: The offsets belong to a parent of the class of this object.
-        Some(Context::new(
-            layout
-                .offsets()
-                .map(|offset| unsafe { slot(object, offset) }),
-        ))
-    })
-}
-
-fn parent_named(
-    mut class: *const zend_class_entry,
-    name: &[u8],
-) -> Option<*const zend_class_entry> {
-    // SAFETY: A live object keeps its class and all the parents of it.
-    unsafe {
-        while class_name(class)? != name {
-            class = class.as_ref()?.__bindgen_anon_1.parent;
-        }
-    }
-    Some(class)
 }
 
 /// The generator of a router that inherits the standard getGenerator().

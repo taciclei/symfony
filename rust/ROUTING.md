@@ -1996,7 +1996,7 @@ Symfony caches the routes, so this gain applies when they are built.
 Rust answers in two places, because an exception must have the same trace as before:
 
 - `symfony_rust_route_link()` runs first. It never calls PHP code, so it can refuse at any time. It handles scalar values, with numbers that have decimals, relative paths and encoded slashes, localized routes, defaults, hosts, required schemes, fragments, nested query parameters, `_query` and requirements. It also tells that no route has this name.
-- [`symfony_rust_route_render()`](src/routing/rendering.rs) runs at the start of `UrlGenerator::doGenerate()`. It also serves the generator that reads a `RouteCollection`, and the subclasses that override `generate()` or `doGenerate()`. It handles objects and reports the errors. It looks for every reason to refuse before the first `__toString()`, because PHP would call that method again. PHP throws the exception or calls the logger.
+- [`symfony_rust_route_render()`](src/routing/rendering.rs) runs at the start of `UrlGenerator::doGenerate()`. It also serves the generator that reads a `RouteCollection`, and the subclasses that override `generate()` or `doGenerate()`. It handles objects and reports the errors. It looks for every reason to refuse before the first `__toString()`, because PHP would call that method again. PHP throws the exception or calls the logger. Rust stops with "Recursion detected" when the values of an object are nested more than 4,000 levels deep, where PHP goes on until its stack is full.
 
 These functions replace seventeen small steps inside `doGenerate()`. The original code remains below the call, and costs what it did in Symfony when the extension is absent.
 
@@ -2007,6 +2007,7 @@ PHP still generates the URL in these cases:
 - the first URL of each request, so that PHP binds its functions as before;
 - the context overrides one of its getters;
 - a function of the namespace replaces the one that PHP calls;
+- an object together with a value that is a reference, because the object can change that value;
 - a null value for the host, an array for a variable of the path, or a table that the dumper did not write;
 - a generator that reads a `RouteCollection` runs each part of `doGenerate()` in PHP once.
 
@@ -2062,6 +2063,8 @@ Some calls still cost more than in the original:
 - a deprecated alias: 0.7%, and 5 to 6% when the generator or the context is a subclass;
 - a context that overrides a getter: 1 to 3%, and up to 25% more than before this change;
 - a requirement with a back reference: 2.5%;
+- an object together with a reference among the parameters: 5 to 8%;
+- an error that goes to the logger: 1 to 6%, against 7% before;
 - without the extension, errors and queries of a generator that reads a `RouteCollection`: up to 1.2%.
 
 With PHP-FPM, the first URL of a request costs 0.9 to 1.5% more than in PHP, against 17 to 21% before. Two URLs cost 9 to 20% less. Errors gain little or nothing there. A request with one error costs 1.5 to 2.3% more than in PHP. With two missing parameters it costs 10% more, with two invalid values 5% and with two unknown routes 3%, because Rust reads the classes for the first time. With five, the difference is 5%, -2% and 4%.
@@ -2112,3 +2115,5 @@ A table with a condition costs 1% more than before this change, a context that o
 `UrlMatcher` and `TraceableUrlMatcher`, which read a `RouteCollection`, had one body for both backends. It cost 4 to 8% more than the original without the extension. The original body is back, and the one with Rust has its own method. The difference is now at most 1.3% without the extension, and at most 3% more than before with it. It stays 4 to 21% below the original with the extension.
 
 A first comparison of 240,000 random calls with the original source mostly tested PCRE, because one process read hundreds of tables and kept only 64 expressions. It was therefore done again with 320 processes that read 25 tables each: 100,000 paths and 100,000 URLs. Longer processes added 625,000 calls, 137,500 of them without the extension. They include subclasses of the matchers, of the generators and of the context, objects that throw or change the context, circular references, errors and loggers. The results, exceptions, messages, traces, warnings, calls of overridden methods and PCRE errors were the same. The traces were compared without the internal functions, `doMatch()` and the private methods that call Rust: an exception thrown by `__toString()` no longer shows `str_replace()` or `array_walk_recursive()` below it. The [tests of the paths](tests/RouteRecognitionTest.php) and [of the errors and objects](tests/RouteRenderingTest.php) run on both backends.
+
+A second comparison then changed parameters through references during a conversion, replaced the context from an object, nested objects deeply, and used values without a text such as NAN and streams. It found conversions that ran twice, a lost deprecation for a null host and references that were no longer shared. [Tests](tests/RouteRenderingLimitsTest.php) cover them. One difference remains: when a function of the namespace is declared after the first call, Rust and PHP can disagree on the calls that already use it.

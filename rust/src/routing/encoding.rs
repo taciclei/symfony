@@ -161,6 +161,21 @@ pub(super) fn adds_dots(prefix: &[u8], value: &[u8], rest: &[u8]) -> bool {
         .any(|segment| matches!(segment, b"." | b".."))
 }
 
+/// Encode the "." and ".." segments of a path that is already encoded.
+pub(super) fn segments(path: &[u8]) -> Vec<u8> {
+    if !path.windows(2).any(|pair| pair == b"/.") {
+        return path.to_vec();
+    }
+    path.split(|&byte| byte == b'/')
+        .map(|segment| match segment {
+            b"." => b"%2E".as_slice(),
+            b".." => b"%2E%2E",
+            _ => segment,
+        })
+        .collect::<Vec<_>>()
+        .join(&b'/')
+}
+
 /// The same as path() for a path that can start without a slash.
 pub(super) fn any_path(raw: Vec<u8>) -> Option<Vec<u8>> {
     if raw.starts_with(b"/") {

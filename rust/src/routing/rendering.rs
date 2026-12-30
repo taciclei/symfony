@@ -6,10 +6,11 @@
 //! reason to leave the URL to PHP is therefore looked for before that.
 use super::generator::{
     self, ABSOLUTE_URL, Context, FRAGMENT, Generator, Hint, Level, NETWORK_PATH, Parameters, QUERY,
-    RELATIVE_PATH, Rules, Text, contains, current, differs, find, forbidden, is_plain, is_strict,
-    parts, query_text, standard_functions, standard_path_table, symfony_zend_pcre_success,
+    RELATIVE_PATH, Rules, Text, contains, decimal_text, differs, find, forbidden, is_plain,
+    is_strict, parts, query_text, standard_functions, standard_path_table,
+    symfony_zend_pcre_success,
 };
-use super::{authority, encoding, export, validation};
+use super::{authority, compiled::string_key, encoding, export, validation};
 use crate::registry::{assign, pending_exception};
 use crate::relative_path::RelativePath;
 use crate::values::{Functions, Known, functions, packed, visit};
@@ -33,10 +34,11 @@ static GET_OBJECT_VARS: Known = Known::new("get_object_vars");
 static PREG_MATCH: Known = Known::new("preg_match");
 static PREG_REPLACE: Known = Known::new("preg_replace");
 static RAWURLENCODE: Known = Known::new("rawurlencode");
+static STRTR: Known = Known::new("strtr");
 /// Stop before a cycle of references.
 const DEPTH: usize = 64;
-/// No array of an object is that deep, except in such a cycle.
-const DEEPEST: usize = 1000;
+/// A fiber still has enough stack for this many levels.
+const DEEPEST: usize = 4_000;
 
 const INVALID: &str = "Parameter \"{parameter}\" for route \"{route}\" must match \"{expected}\" (\"{given}\" given) to generate a corresponding URL.";
 const SEGMENTS: &str = "Parameter \"{parameter}\" for route \"{route}\" must not add \".\" or \"..\" segments to the path (\"{given}\" given) to generate a corresponding URL.";
@@ -113,6 +115,12 @@ impl Held<'_> {
 }
 
 fn text(value: &Zval) -> Step<Held<'_>> {
+    if let Some(number) = value.double() {
+        let text = decimal_text(number);
+        // The handler of a warning about NAN can throw.
+        pending_exception().map_err(|_| Stop::Thrown)?;
+        return Ok(Held::Object(text));
+    }
     if !value.is_object() {
         return known(Text::new(value).map(Held::Scalar));
     }
@@ -238,13 +246,24 @@ fn has_object(value: &Zval, depth: usize) -> Option<bool> {
             });
             found?
         }
-        _ => {
-            Text::new(inner)?;
-            false
-        }
+        _ if is_plain(inner) => false,
+        _ => return None,
     };
     // PHP writes the new value through the reference.
     (!found || !value.is_reference()).then_some(found)
+}
+
+/// Whether nothing else shares this value through a reference. The renderer
+/// reads the objects themselves only when PHP does.
+fn is_owned(value: &Zval, depth: usize) -> bool {
+    !value.is_reference()
+        && value
+            .array()
+            .is_none_or(|values| depth < DEPTH && are_owned(values, depth + 1))
+}
+
+fn are_owned(values: &ZendHashTable, depth: usize) -> bool {
+    visit(values, |entry| is_owned(entry.value, depth))
 }
 
 fn insert(table: &mut ZendHashTable, key: Option<&ZendStr>, index: u64, value: Zval) {
@@ -270,6 +289,15 @@ fn merge(
     .then_some(())
 }
 
+/// What contains the value that the renderer converts.
+#[derive(Default)]
+struct Parents {
+    objects: Vec<u32>,
+    /// The references to arrays.
+    references: Vec<*const Zval>,
+    depth: usize,
+}
+
 struct Renderer<'a> {
     generator: &'a Zval,
     class: Generator,
@@ -293,6 +321,14 @@ impl<'a> Renderer<'a> {
     /// refuse what only PHP can do. Nothing refuses after that.
     fn prepare(&self, plain: bool) -> Step<()> {
         let (given, defaults) = (self.parameters.given, self.parameters.defaults);
+        // An object can write through a reference.
+        if !plain
+            && ![given, defaults, self.parameters.context]
+                .iter()
+                .all(|values| are_owned(values, 0))
+        {
+            return Err(Stop::Refused);
+        }
         if QUERY.value(defaults).is_some_and(|query| !query.is_array()) {
             let name = known(self.name.zend_str())?.as_bytes();
             return Err(Self::failed(
@@ -312,11 +348,15 @@ impl<'a> Renderer<'a> {
         let mut missing: Option<ZBox<ZendHashTable>> = None;
         for name in self.rules.variables {
             let name = name.dereference();
-            known(name.zend_str())?;
-            if self.parameters.get(name).is_none() {
-                let _ = missing
-                    .get_or_insert_with(|| ZendHashTable::with_capacity(2))
-                    .push(name.shallow_clone());
+            if self.parameters.get(name).is_some() {
+                continue;
+            }
+            let missing = missing.get_or_insert_with(|| ZendHashTable::with_capacity(2));
+            let text = name.zend_str().map(ZendStr::as_bytes);
+            if visit(missing, |entry| {
+                entry.value.zend_str().map(ZendStr::as_bytes) != text
+            }) {
+                let _ = missing.push(name.shallow_clone());
             }
         }
         if let Some(missing) = missing {
@@ -480,7 +520,15 @@ impl<'a> Renderer<'a> {
         if path.is_empty() {
             path.push(b'/');
         }
-        encoding::any_path(path).ok_or(Stop::Thrown)
+        let decoded = self.class.decoded(self.generator);
+        let Some(decoded) = decoded.filter(|table| !table.array().is_some_and(standard_path_table))
+        else {
+            return encoding::any_path(path).ok_or(Stop::Thrown);
+        };
+        // An object has changed the characters of the generator.
+        let path = call(&RAWURLENCODE, [&string(&path)])?;
+        let path = call(&STRTR, [&path, decoded])?;
+        Ok(encoding::segments(text(&path)?.bytes()))
     }
 
     fn host(&self) -> Step<Vec<u8>> {
@@ -508,21 +556,58 @@ impl<'a> Renderer<'a> {
         Ok(host)
     }
 
+    /// The context, unless an object has replaced it with one that PHP has to
+    /// ask.
+    fn context(&self) -> Option<Context<'_>> {
+        let context = self.class.context(self.generator)?;
+        generator::context(context).filter(|context| context.host.is_string())
+    }
+
+    /// Ask the context itself, because it is not a standard one.
+    #[cold]
+    fn ask(&self, method: &str) -> Step<Zval> {
+        let context = self.class.context(self.generator).and_then(Zval::object);
+        let answer = context.ok_or(Stop::Thrown)?.try_call_method(method, vec![]);
+        pending_exception().map_err(|_| Stop::Thrown)?;
+        answer.map_err(|_| Stop::Thrown)
+    }
+
+    fn text_of(&self, known: Option<&Zval>, method: &str) -> Step<Vec<u8>> {
+        let bytes = |value: &Zval| value.zend_str().map(|text| text.as_bytes().to_vec());
+        match known {
+            Some(value) => bytes(value),
+            None => bytes(&self.ask(method)?),
+        }
+        .ok_or(Stop::Thrown)
+    }
+
+    /// PHP asks again for a port that it writes.
+    fn port(&self, known: Option<&Zval>, method: &str, usual: i64) -> Step<i64> {
+        let port = match known {
+            Some(value) => value.long(),
+            None => match self.ask(method)?.long() {
+                Some(port) if port != usual => self.ask(method)?.long(),
+                port => port,
+            },
+        };
+        port.ok_or(Stop::Thrown)
+    }
+
     /// Everything before the query.
     fn address(&self, mut kind: i64) -> Step<Vec<u8>> {
         let path = self.path()?;
-        // An object can have changed the context.
-        let context = || self.class.context(self.generator).and_then(current);
-        let bytes = |value: &Zval| value.zend_str().map(|text| text.as_bytes().to_vec());
-        let (mut host, mut scheme) = context()
-            .and_then(|context: Context| bytes(context.host).zip(bytes(context.scheme)))
-            .ok_or(Stop::Thrown)?;
+        // No other code runs from here to the end, except the one of a context
+        // that is not a standard one.
+        let context = self.context();
+        let context = context.as_ref();
+        let mut host = self.text_of(context.map(|context| context.host), "getHost")?;
+        let mut scheme = self.text_of(context.map(|context| context.scheme), "getScheme")?;
         let schemes = known(self.rules.schemes.array().and_then(packed))?;
         if let Some(first) = schemes.first()
             && !contains(schemes, &scheme)
         {
             kind = ABSOLUTE_URL;
-            scheme = known(bytes(first.dereference()))?;
+            scheme = known(first.dereference().zend_str())?.as_bytes().to_vec();
         }
         if self
             .rules
@@ -538,27 +623,31 @@ impl<'a> Renderer<'a> {
                 }
             }
         }
-        let context = context().ok_or(Stop::Thrown)?;
         let mut url = export::Writer::new();
         if kind == ABSOLUTE_URL || kind == NETWORK_PATH {
-            context
-                .http
-                .long()
-                .zip(context.https.long())
-                .and_then(|(http, https)| {
-                    authority::write(&mut url, &scheme, &host, kind == NETWORK_PATH, http, https)
-                })
+            let (http, https) = match scheme.as_slice() {
+                b"http" if !host.is_empty() => (
+                    self.port(context.map(|context| context.http), "getHttpPort", 80)?,
+                    443,
+                ),
+                b"https" if !host.is_empty() => (
+                    80,
+                    self.port(context.map(|context| context.https), "getHttpsPort", 443)?,
+                ),
+                _ => (80, 443),
+            };
+            authority::write(&mut url, &scheme, &host, kind == NETWORK_PATH, http, https)
                 .ok_or(Stop::Thrown)?;
         }
         if kind == RELATIVE_PATH {
-            let base = bytes(context.path).ok_or(Stop::Thrown)?;
+            let base = self.text_of(context.map(|context| context.path), "getPathInfo")?;
             return Ok(if base == path {
                 Vec::new()
             } else {
                 RelativePath::between(&base, &path).render().into_owned()
             });
         }
-        let base = bytes(context.base).ok_or(Stop::Thrown)?;
+        let base = self.text_of(context.map(|context| context.base), "getBaseUrl")?;
         let local = url.bytes().is_empty();
         let url = [url.bytes(), &base, &path].concat();
         // Without a host, such a path would point to another one.
@@ -568,37 +657,32 @@ impl<'a> Renderer<'a> {
         })
     }
 
-    /// array_walk_recursive() with the conversion of the objects. SEEN has the
-    /// objects that contain this value.
-    fn converted(&self, value: &Zval, seen: &mut Vec<u32>, depth: usize) -> Step<Zval> {
+    /// array_walk_recursive() with the conversion of the objects.
+    fn converted(&self, value: &Zval, parents: &mut Parents) -> Step<Zval> {
         let inner = value.dereference();
         let result = if inner.is_array() {
-            map(self.converted_map(inner, seen, depth + 1)?)
+            let shared = value.is_reference().then_some(value);
+            if shared.is_some() {
+                if parents.references.contains(&std::ptr::from_ref(inner)) {
+                    return Err(Self::endless());
+                }
+                parents.references.push(inner);
+            }
+            let result = self.converted_map(inner, shared, parents)?;
+            if shared.is_some() {
+                parents.references.pop();
+            }
+            map(result)
         } else if let Some(object) = inner.object() {
             let identifier = object.get_id();
-            if seen.contains(&identifier) {
-                let class = call(&GET_DEBUG_TYPE, [inner])?;
-                let class = text(&class)?;
-                let name = self
-                    .name
-                    .zend_str()
-                    .map_or(b"".as_slice(), ZendStr::as_bytes);
-                return Err(Self::failed(
-                    &[
-                        b"Parameters for route \"",
-                        name,
-                        b"\" cannot contain a circular reference (in object of class \"",
-                        class.bytes(),
-                        b"\").",
-                    ]
-                    .concat(),
-                ));
+            if parents.objects.contains(&identifier) {
+                return Err(self.circular(inner));
             }
             let fields = call(&GET_OBJECT_VARS, [inner])?;
             if fields.array().is_some_and(|fields| !fields.is_empty()) {
-                seen.push(identifier);
-                let fields = self.converted_map(&fields, seen, depth + 1)?;
-                seen.pop();
+                parents.objects.push(identifier);
+                let fields = self.converted_map(&fields, None, parents)?;
+                parents.objects.pop();
                 map(fields)
             } else if is_text(inner) {
                 string(text(inner)?.bytes())
@@ -615,11 +699,42 @@ impl<'a> Renderer<'a> {
         Ok(result)
     }
 
+    #[cold]
+    #[inline(never)]
+    fn circular(&self, object: &Zval) -> Stop {
+        let class = match call(&GET_DEBUG_TYPE, [object]) {
+            Ok(class) => class,
+            Err(stop) => return stop,
+        };
+        let bytes = |value: &Zval| {
+            value
+                .zend_str()
+                .map_or(vec![], |text| text.as_bytes().into())
+        };
+        Self::failed(
+            &[
+                b"Parameters for route \"".as_slice(),
+                &bytes(self.name),
+                b"\" cannot contain a circular reference (in object of class \"",
+                &bytes(&class),
+                b"\").",
+            ]
+            .concat(),
+        )
+    }
+
+    #[cold]
+    fn endless() -> Stop {
+        PhpException::new("Recursion detected".into(), 0, ce::error()).throw();
+        Stop::Thrown
+    }
+
+    /// SHARED is the reference to this table: PHP changes it entry by entry.
     fn converted_map(
         &self,
         value: &Zval,
-        seen: &mut Vec<u32>,
-        depth: usize,
+        shared: Option<&Zval>,
+        parents: &mut Parents,
     ) -> Step<ZBox<ZendHashTable>> {
         // The code of an object can change the original table.
         let source = value.shallow_clone();
@@ -628,23 +743,43 @@ impl<'a> Renderer<'a> {
             entries.push(entry);
             true
         });
-        if depth > DEEPEST {
-            PhpException::new("Recursion detected".into(), 0, ce::error()).throw();
-            return Err(Stop::Thrown);
+        if parents.depth == DEEPEST {
+            return Err(Self::endless());
         }
-        let mut result = ZendHashTable::new();
+        parents.depth += 1;
+        let mut result = ZendHashTable::with_capacity(entries.len() as u32);
+        let mut stop = None;
         for entry in entries {
-            let converted = self.converted(entry.value, seen, depth)?;
-            insert(&mut result, entry.key, entry.index, converted);
+            let value = match &stop {
+                None => match self.converted(entry.value, parents) {
+                    // The other owners of this reference still share it.
+                    Ok(_) if entry.value.is_reference() => entry.value.shallow_clone(),
+                    Ok(value) => value,
+                    Err(error) if shared.is_none() => return Err(error),
+                    Err(error) => {
+                        stop = Some(error);
+                        entry.value.shallow_clone()
+                    }
+                },
+                Some(_) => entry.value.shallow_clone(),
+            };
+            insert(&mut result, entry.key, entry.index, value);
         }
-        Ok(result)
+        parents.depth -= 1;
+        let Some(stop) = stop else {
+            return Ok(result);
+        };
+        if let Some(shared) = shared {
+            let _ = assign(&mut shared.shallow_clone(), map(result));
+        }
+        Err(stop)
     }
 
     fn url(&self, kind: i64) -> Step<Zval> {
         let mut url = self.address(kind)?;
         let mut extra = known(self.extra())?;
         if !extra.is_empty() {
-            extra = self.converted_map(&map(extra), &mut Vec::new(), 0)?;
+            extra = self.converted_map(&map(extra), None, &mut Parents::default())?;
         }
         let written = FRAGMENT.value(&extra).map(Zval::shallow_clone);
         if written.is_some() {
@@ -695,7 +830,13 @@ fn query(
             if let Some(values) = value.array() {
                 return query(url, start, Some(&key), values);
             }
-            if let Some(text) = query_text(value).ok_or(Stop::Thrown)? {
+            // PHP skips the resources.
+            let text = match value.get_type() {
+                DataType::Resource => None,
+                DataType::Double => Some(text(value)?),
+                _ => query_text(value).ok_or(Stop::Thrown)?.map(Held::Scalar),
+            };
+            if let Some(text) = text {
                 url.push(if url.len() == start { b'?' } else { b'&' });
                 url.extend_from_slice(&key);
                 url.push(b'=');
@@ -765,6 +906,15 @@ fn render(
         strict: known(class.strict(generator).and_then(is_strict))?,
     };
     let kind = known(kind.long())?;
+
+    // PHP turns such a name into an integer, or removes this parameter before it
+    // looks for the variables.
+    for name in rules.variables {
+        let name = known(name.dereference().zend_str())?.as_bytes();
+        if !string_key(name) || name == b"_query" {
+            return Err(Stop::Refused);
+        }
+    }
 
     let mut flat = true;
     let plain = visit(parameters.given, |entry| {
