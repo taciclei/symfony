@@ -20,6 +20,7 @@ mod pattern;
 mod prefix_order;
 mod program;
 pub(crate) mod recognition;
+mod rendering;
 mod requirement;
 mod rules;
 mod separator;

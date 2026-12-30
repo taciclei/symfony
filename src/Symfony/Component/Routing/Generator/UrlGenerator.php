@@ -18,25 +18,9 @@ use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RouteCollection;
 
-use function array_replace as mergeRouteParameters;
-use function symfony_rust_route_authority as routeAuthority;
-use function symfony_rust_route_context_path as contextPath;
-use function symfony_rust_route_encode as encodeUrlPart;
-use function symfony_rust_route_encode_path as encodePath;
-use function symfony_rust_route_encoding_builtin as usesBuiltinEncoding;
-use function symfony_rust_route_filter_query as filterQuery;
 use function symfony_rust_route_localized_object as localizedRoute;
-use function symfony_rust_route_optional_path as optionalPath;
-use function symfony_rust_route_parameter_builtins as usesBuiltinParameters;
-use function symfony_rust_route_parameter_slot as parameterSlot;
-use function symfony_rust_route_path_sites as pathSites;
-use function symfony_rust_route_query_defaults_builtin as usesBuiltinQueryDefaults;
 use function symfony_rust_route_relative as relativePath;
-use function symfony_rust_route_scalar_parameters as hasScalarParameters;
-use function symfony_rust_route_static_url as staticUrl;
-use function symfony_rust_route_validation_builtin as usesBuiltinValidation;
-use function symfony_rust_route_validation_pattern as validationPattern;
-use function symfony_rust_route_walk_builtin as usesBuiltinWalk;
+use function symfony_rust_route_render as renderUrl;
 
 /**
  * UrlGenerator can generate a URL or a path for any route in the RouteCollection
@@ -62,10 +46,22 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         '%2A' => '*',
     ];
 
+    private const REQUIREMENT_MISMATCH = 'Parameter "{parameter}" for route "{route}" must match "{expected}" ("{given}" given) to generate a corresponding URL.';
+
     // rawurlencode() keeps these chars as is
     private const UNRESERVED_CHARS_AND_SLASH = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/';
 
-    private const PATH_DECODED = [
+    protected ?bool $strictRequirements = true;
+
+    /**
+     * This array defines the characters (besides alphanumeric ones) that will not be percent-encoded in the path segment of the generated URL.
+     *
+     * PHP's rawurlencode() encodes all chars except "a-zA-Z0-9-._~" according to RFC 3986. But we want to allow some chars
+     * to be used in their literal form (reasons below). Other chars inside the path must of course be encoded, e.g.
+     * "?" and "#" (would be interpreted wrongly as query and fragment identifier),
+     * "'" and """ (are used as delimiters in HTML).
+     */
+    protected array $decodedChars = [
         // the slash can be used to designate a hierarchical structure and we want allow using it with this meaning
         // some webservers don't allow the slash in encoded form in the path for security reasons anyway
         // see http://stackoverflow.com/questions/4069002/http-400-if-2f-part-of-get-url-in-jboss
@@ -85,18 +81,6 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         '%2A' => '*',
         '%7C' => '|',
     ];
-
-    protected ?bool $strictRequirements = true;
-
-    /**
-     * This array defines the characters (besides alphanumeric ones) that will not be percent-encoded in the path segment of the generated URL.
-     *
-     * PHP's rawurlencode() encodes all chars except "a-zA-Z0-9-._~" according to RFC 3986. But we want to allow some chars
-     * to be used in their literal form (reasons below). Other chars inside the path must of course be encoded, e.g.
-     * "?" and "#" (would be interpreted wrongly as query and fragment identifier),
-     * "'" and """ (are used as delimiters in HTML).
-     */
-    protected array $decodedChars = self::PATH_DECODED;
 
     public function __construct(
         protected RouteCollection $routes,
@@ -133,7 +117,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
 
         if (null !== $locale) {
             do {
-                if (self::class === static::class && \defined('SYMFONY_RUST_ABI_1') && null !== $localizedRoute = localizedRoute($this->routes, $name, $locale)) {
+                if (\defined('SYMFONY_RUST_ABI_1') && self::class === static::class && null !== $localizedRoute = localizedRoute($this->routes, $name, $locale)) {
                     if (false !== $localizedRoute) {
                         $route = $localizedRoute;
                         break;
@@ -176,6 +160,20 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
      */
     protected function doGenerate(array $variables, array $defaults, array $requirements, array $tokens, array $parameters, string $name, int $referenceType, array $hostTokens, array $requiredSchemes = []): string
     {
+        // Rust returns null, before any effect, when PHP has to generate the URL.
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_route_render') && null !== $rendered = renderUrl($this, $variables, $defaults, $tokens, $parameters, $name, $referenceType, $hostTokens, $requiredSchemes)) {
+            if (\is_string($rendered)) {
+                return $rendered;
+            }
+            if (!isset($rendered[1])) {
+                throw \is_array($rendered[0]) ? new MissingMandatoryParametersException($name, $rendered[0]) : new InvalidParameterException($rendered[0]);
+            }
+
+            $this->logger?->error($rendered[0], $rendered[1]);
+
+            return '';
+        }
+
         $defaultQuery = $defaults['_query'] ?? [];
 
         if (!\is_array($defaultQuery)) {
@@ -193,71 +191,16 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             }
         }
 
-        // Static variables cost time on each call, even when nothing reads them.
-        if ($rust = \defined('SYMFONY_RUST_ABI_1')) {
-            static $nativeParameters;
-        }
-        $url = '';
-        $extra = [];
-        if ($rust && !$variables && $nativeParameters && !$parameters && !$hostTokens && null !== $path = staticUrl($tokens)) {
-            // Keep the context read and its returned values alive through generation.
-            $mergedParams = $this->context->getParameters();
-            $url = $path;
-            $tokens = [];
-            $diff = [];
-        } elseif ($rust && $nativeParameters && $variables && null !== $slot = parameterSlot($variables, $parameters, $defaults)) {
-            $mergedParams = $this->context->getParameters();
-            // For a single defaulted variable Rust can return the path or
-            // the one parameter map needed by the original rendering loop.
-            if ($defaults && 1 === \count($variables) && !$hostTokens && \array_key_exists($variables[0], $defaults)
-                && null !== $path = contextPath($tokens, $defaults, $mergedParams, $parameters)
-            ) {
-                $diff = [];
-                if (\is_string($path)) {
-                    $url = $path;
-                    $tokens = [];
-                } else {
-                    // Keep temporary context values alive through the original rendering loop.
-                    $contextParameters = $mergedParams;
-                    $mergedParams = $path;
-                }
-            } else {
-                if (!$parameters && !$mergedParams) {
-                    $mergedParams = $defaults;
-                } elseif ($defaults || ($parameters && $mergedParams)) {
-                    $mergedParams = mergeRouteParameters($defaults, $mergedParams, $parameters);
-                } elseif ($parameters) {
-                    $mergedParams = $parameters;
-                }
+        $variables = array_flip($variables);
+        $mergedParams = array_replace($defaults, $this->context->getParameters(), $parameters);
 
-                // An integer identifies the only variable which still needs
-                // a lookup. Both boolean results guarantee full coverage.
-                $diff = \is_int($slot) && !\array_key_exists($variables[$slot], $mergedParams) ? [$variables[$slot] => $slot] : [];
-
-                // Tokens are reversed. Rust returns the whole path or the
-                // remaining prefix for PHP to validate and render.
-                if (false === $slot && null !== $path = optionalPath($tokens, $defaults, $mergedParams)) {
-                    if (\is_string($path)) {
-                        $url = $path;
-                        $tokens = [];
-                    } else {
-                        $tokens = $path;
-                    }
-                }
-            }
-        } else {
-            $extra = null;
-            $variables = array_flip($variables);
-            $mergedParams = array_replace($defaults, $this->context->getParameters(), $parameters);
-            $diff = array_diff_key($variables, $mergedParams);
-        }
-
-        if ($diff) {
+        // all params must be given
+        if ($diff = array_diff_key($variables, $mergedParams)) {
             throw new MissingMandatoryParametersException($name, array_keys($diff));
         }
 
+        $url = '';
         $optional = true;
-        $message = 'Parameter "{parameter}" for route "{route}" must match "{expected}" ("{given}" given) to generate a corresponding URL.';
         foreach ($tokens as $token) {
             if ('variable' === $token[0]) {
                 $varName = $token[3];
@@ -266,27 +209,17 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
 
                 if (!$optional || $important || !\array_key_exists($varName, $defaults) || (null !== $mergedParams[$varName] && (string) $mergedParams[$varName] !== (string) $defaults[$varName])) {
                     // "%2F" is kept as is in the generated path (see $decodedChars) and the matcher decodes it to "/"
-                    $decodedValue = str_replace('%2F', '/', $mergedParams[$token[3]] ?? '');
+                    $decodedValue = str_replace('%2F', '/', $mergedParams[$varName] ?? '');
 
-                    // Bind preg_replace independently for path and host requirements.
-                    if ($rust) {
-                        static $nativePathPattern;
-                    }
-                    if (null !== $this->strictRequirements) {
-                        $pattern = $rust && $nativePathPattern ? validationPattern($token) : null;
-                        if (!preg_match($pattern ?? '#^(?:'.preg_replace('/\(\?(?:=|<=|!|<!)((?:[^()\\\\]+|\\\\.|\((?1)\))*)\)/', '', $token[2]).')$#i'.(empty($token[4]) ? '' : 'u'), $decodedValue)) {
-                            if ($this->strictRequirements) {
-                                throw new InvalidParameterException(strtr($message, ['{parameter}' => $varName, '{route}' => $name, '{expected}' => $token[2], '{given}' => $mergedParams[$varName]]));
-                            }
-
-                            $this->logger?->error($message, ['parameter' => $varName, 'route' => $name, 'expected' => $token[2], 'given' => $mergedParams[$varName]]);
-
-                            return '';
+                    // check requirement (while ignoring look-around patterns)
+                    if (null !== $this->strictRequirements && !preg_match('#^(?:'.preg_replace('/\(\?(?:=|<=|!|<!)((?:[^()\\\\]+|\\\\.|\((?1)\))*)\)/', '', $token[2]).')$#i'.(empty($token[4]) ? '' : 'u'), $decodedValue)) {
+                        if ($this->strictRequirements) {
+                            throw new InvalidParameterException(strtr(self::REQUIREMENT_MISMATCH, ['{parameter}' => $varName, '{route}' => $name, '{expected}' => $token[2], '{given}' => $mergedParams[$varName]]));
                         }
 
-                        if ($rust) {
-                            $nativePathPattern ??= usesBuiltinValidation();
-                        }
+                        $this->logger?->error(self::REQUIREMENT_MISMATCH, ['parameter' => $varName, 'route' => $name, 'expected' => $token[2], 'given' => $mergedParams[$varName]]);
+
+                        return '';
                     }
 
                     // browsers resolve "." and ".." path segments even when they are percent-encoded
@@ -318,34 +251,23 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         }
 
         // the contexts base URL is already encoded (see Symfony\Component\HttpFoundation\Request)
-        if ($rust) {
-            static $pathSites = 0;
+        if (\strlen($url) !== strspn($url, self::UNRESERVED_CHARS_AND_SLASH) || '/' !== ($this->decodedChars['%2F'] ?? null)) {
+            $url = strtr(rawurlencode($url), $this->decodedChars);
         }
-        if ($rust && 0 < $pathSites && (self::class === static::class || CompiledUrlGenerator::class === static::class) && isset($this->decodedChars['%2F']) && self::PATH_DECODED === $this->decodedChars && null !== $encodedPath = encodePath($url, $pathSites)) {
-            $url = $encodedPath;
-        } else {
-            if ($escapes = \strlen($url) !== strspn($url, self::UNRESERVED_CHARS_AND_SLASH) || '/' !== ($this->decodedChars['%2F'] ?? null)) {
-                $url = strtr(rawurlencode($url), $this->decodedChars);
-            }
 
-            // the path segments "." and ".." are interpreted as relative reference when resolving a URI; see http://tools.ietf.org/html/rfc3986#section-3.3
-            // so we need to encode them as they are not used for this purpose here
-            // otherwise we would generate a URI that, when followed by a user agent (e.g. browser), does not match this route
-            if ($dots = (bool) str_contains($url, '/.')) {
-                $segments = explode('/', $url);
-                foreach ($segments as $i => $segment) {
-                    if ('.' === $segment) {
-                        $segments[$i] = '%2E';
-                    } elseif ('..' === $segment) {
-                        $segments[$i] = '%2E%2E';
-                    }
+        // the path segments "." and ".." are interpreted as relative reference when resolving a URI; see http://tools.ietf.org/html/rfc3986#section-3.3
+        // so we need to encode them as they are not used for this purpose here
+        // otherwise we would generate a URI that, when followed by a user agent (e.g. browser), does not match this route
+        if (str_contains($url, '/.')) {
+            $segments = explode('/', $url);
+            foreach ($segments as $i => $segment) {
+                if ('.' === $segment) {
+                    $segments[$i] = '%2E';
+                } elseif ('..' === $segment) {
+                    $segments[$i] = '%2E%2E';
                 }
-                $url = implode('/', $segments);
             }
-
-            if ($rust && 0 <= $pathSites) {
-                $pathSites = pathSites($pathSites, $escapes, $dots);
-            }
+            $url = implode('/', $segments);
         }
 
         $schemeAuthority = '';
@@ -363,25 +285,15 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             $routeHost = '';
             foreach ($hostTokens as $token) {
                 if ('variable' === $token[0]) {
-                    // Bind preg_replace independently for path and host requirements.
-                    if ($rust) {
-                        static $nativeHostPattern;
-                    }
-                    if (null !== $this->strictRequirements) {
-                        $pattern = $rust && $nativeHostPattern ? validationPattern($token) : null;
-                        if (!preg_match($pattern ?? '#^(?:'.preg_replace('/\(\?(?:=|<=|!|<!)((?:[^()\\\\]+|\\\\.|\((?1)\))*)\)/', '', $token[2]).')$#i'.(empty($token[4]) ? '' : 'u'), $mergedParams[$token[3]])) {
-                            if ($this->strictRequirements) {
-                                throw new InvalidParameterException(strtr($message, ['{parameter}' => $token[3], '{route}' => $name, '{expected}' => $token[2], '{given}' => $mergedParams[$token[3]]]));
-                            }
-
-                            $this->logger?->error($message, ['parameter' => $token[3], 'route' => $name, 'expected' => $token[2], 'given' => $mergedParams[$token[3]]]);
-
-                            return '';
+                    // check requirement (while ignoring look-around patterns)
+                    if (null !== $this->strictRequirements && !preg_match('#^(?:'.preg_replace('/\(\?(?:=|<=|!|<!)((?:[^()\\\\]+|\\\\.|\((?1)\))*)\)/', '', $token[2]).')$#i'.(empty($token[4]) ? '' : 'u'), $mergedParams[$token[3]])) {
+                        if ($this->strictRequirements) {
+                            throw new InvalidParameterException(strtr(self::REQUIREMENT_MISMATCH, ['{parameter}' => $token[3], '{route}' => $name, '{expected}' => $token[2], '{given}' => $mergedParams[$token[3]]]));
                         }
 
-                        if ($rust) {
-                            $nativeHostPattern ??= usesBuiltinValidation();
-                        }
+                        $this->logger?->error(self::REQUIREMENT_MISMATCH, ['parameter' => $token[3], 'route' => $name, 'expected' => $token[2], 'given' => $mergedParams[$token[3]]]);
+
+                        return '';
                     }
 
                     // characters that are forbidden in a host, or that IDNA maps to ".", can change which host the URL points to
@@ -414,9 +326,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         }
 
         if (self::ABSOLUTE_URL === $referenceType || self::NETWORK_PATH === $referenceType) {
-            if ($rust && null !== $authority = routeAuthority($this->context, $scheme, $host, self::NETWORK_PATH === $referenceType)) {
-                $schemeAuthority = $authority;
-            } elseif ('' !== $host || ('' !== $scheme && 'http' !== $scheme && 'https' !== $scheme)) {
+            if ('' !== $host || ('' !== $scheme && 'http' !== $scheme && 'https' !== $scheme)) {
                 $port = '';
                 if ('http' === $scheme && 80 !== $this->context->getHttpPort()) {
                     $port = ':'.$this->context->getHttpPort();
@@ -440,35 +350,18 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             }
         }
 
-        // Native selection already established that every supplied key belongs to the route.
-        if ($rust) {
-            static $nativeDefaults;
-        }
-        if (null === $extra && $extra = array_diff_key($parameters, $variables)) {
-            if ($rust && $nativeDefaults && null !== $filtered = filterQuery($extra, $defaults)) {
-                $extra = $filtered;
-            } else {
-                $extra = array_udiff_assoc($extra, $defaults, static fn ($a, $b) => $a == $b ? 0 : 1);
-                if ($rust) {
-                    $nativeDefaults ??= usesBuiltinQueryDefaults();
-                }
-            }
-        }
-
-        // Wait for both array_diff_key calls. An invalid parameter can abort generation before the second call.
-        if ($rust) {
-            $nativeParameters ??= usesBuiltinParameters();
+        // add a query string if needed
+        if ($extra = array_diff_key($parameters, $variables)) {
+            $extra = array_udiff_assoc($extra, $defaults, static fn ($a, $b) => $a == $b ? 0 : 1);
         }
 
         if ($defaultQuery || $queryParameters) {
             $extra = array_replace($defaultQuery, $extra, $queryParameters);
-            unset($filtered);
         }
 
-        if ($rust) {
-            static $nativeWalk;
-        }
-        if ($extra && (!$rust || !$nativeWalk || (!isset($filtered) && !hasScalarParameters($extra)))) {
+        $fragment = $defaults['_fragment'] ?? '';
+
+        if ($extra) {
             $seen = [];
             array_walk_recursive($extra, $caster = static function (&$v) use (&$caster, &$seen, $name) {
                 if (\is_object($v)) {
@@ -487,46 +380,20 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                     }
                 }
             });
-            if ($rust) {
-                $nativeWalk ??= usesBuiltinWalk();
+
+            // extract fragment
+            if (isset($extra['_fragment'])) {
+                $fragment = $extra['_fragment'];
+                unset($extra['_fragment']);
             }
-        }
 
-        // extract fragment
-        $fragment = $defaults['_fragment'] ?? '';
-
-        if (isset($extra['_fragment'])) {
-            $fragment = $extra['_fragment'];
-            unset($extra['_fragment']);
-        }
-
-        if ($extra && $query = http_build_query($extra, '', '&', \PHP_QUERY_RFC3986)) {
-            // Bind each unqualified PHP call before reusing its native equivalent.
-            if ($rust) {
-                static $nativeQuery;
-            }
-            if ($rust && $nativeQuery && null !== $encoded = encodeUrlPart($query, false)) {
-                $url .= '?'.$encoded;
-            } else {
+            if ($extra && $query = http_build_query($extra, '', '&', \PHP_QUERY_RFC3986)) {
                 $url .= '?'.strtr($query, self::QUERY_FRAGMENT_DECODED);
-                if ($rust) {
-                    $nativeQuery ??= usesBuiltinEncoding(false);
-                }
             }
         }
 
         if ('' !== $fragment) {
-            if ($rust) {
-                static $nativeFragment;
-            }
-            if ($rust && $nativeFragment && null !== $encoded = encodeUrlPart($fragment, true)) {
-                $url .= '#'.$encoded;
-            } else {
-                $url .= '#'.strtr(rawurlencode($fragment), self::QUERY_FRAGMENT_DECODED);
-                if ($rust) {
-                    $nativeFragment ??= usesBuiltinEncoding(true);
-                }
-            }
+            $url .= '#'.strtr(rawurlencode($fragment), self::QUERY_FRAGMENT_DECODED);
         }
 
         return $url;

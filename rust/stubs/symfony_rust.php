@@ -3533,6 +3533,29 @@ function symfony_rust_route_url(object $generator, string $name, #[SensitivePara
 {
 }
 
+/**
+ * The same with a number that has decimals and with a relative path.
+ *
+ * Null means that PHP must generate the URL. False means that no route has
+ * this name. A router only gets a URL or null.
+ */
+function symfony_rust_route_link(object $generator, string $name, #[SensitiveParameter] array $parameters, int $kind): string|false|null
+{
+}
+
+/**
+ * Do the work of UrlGenerator::doGenerate(), including its errors.
+ *
+ * Null means that PHP must do it. An array is an error: it contains the missing
+ * parameters, the message of the exception, or a message for the logger with
+ * its context.
+ *
+ * @return string|array{list<string>|string}|array{string, array<string, mixed>}|null
+ */
+function symfony_rust_route_render(object $generator, array $variables, array $defaults, array $tokens, #[SensitiveParameter] array $parameters, string $name, int $kind, array $hostTokens, array $schemes): string|array|null
+{
+}
+
 function symfony_rust_validates(object $validator, #[SensitiveParameter] mixed $value, ?array $initialized, string|object|array|null $groups = null): bool|array
 {
 }

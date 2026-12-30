@@ -102,6 +102,11 @@ pub(super) mod traits {
     pub const SLASH: u8 = 1 << 3;
 }
 
+/// A byte that PHP encodes, then writes as is.
+pub(super) fn literal(byte: u8) -> bool {
+    PATH[usize::from(byte)] == LITERAL
+}
+
 pub(super) fn traits(text: &[u8]) -> u8 {
     const TRAITS: [u8; 256] = {
         let mut table = [0; 256];
@@ -120,6 +125,57 @@ pub(super) fn traits(text: &[u8]) -> u8 {
     };
     text.iter()
         .fold(0, |all, byte| all | TRAITS[usize::from(*byte)])
+}
+
+/// `str_replace('%2F', '/', $text)`
+pub(super) fn slashes(text: &[u8]) -> Cow<'_, [u8]> {
+    if !text.contains(&b'%') {
+        return Cow::Borrowed(text);
+    }
+    let mut output = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((&byte, after)) = rest.split_first() {
+        rest = if let Some(after) = rest.strip_prefix(b"%2F") {
+            output.push(b'/');
+            after
+        } else {
+            output.push(byte);
+            after
+        };
+    }
+    Cow::Owned(output)
+}
+
+/// This value with what precedes and follows it in its segments.
+pub(super) fn segment(prefix: &[u8], value: &[u8], rest: &[u8]) -> Vec<u8> {
+    let rest = slashes(rest);
+    let next = rest.split(|&byte| byte == b'/').next().unwrap_or_default();
+    [prefix, value, next].concat()
+}
+
+/// Browsers resolve "." and ".." segments, so the generator refuses a value
+/// that adds one. REST is the path that already follows this value.
+pub(super) fn adds_dots(prefix: &[u8], value: &[u8], rest: &[u8]) -> bool {
+    segment(prefix, value, rest)
+        .split(|&byte| byte == b'/')
+        .any(|segment| matches!(segment, b"." | b".."))
+}
+
+/// The same as path() for a path that can start without a slash.
+pub(super) fn any_path(raw: Vec<u8>) -> Option<Vec<u8>> {
+    if raw.starts_with(b"/") {
+        return path(&raw, true, true).map(Cow::into_owned);
+    }
+    let segments = raw.windows(2).any(|pair| pair == b"/.");
+    let mut encoded = path(&[b"/", raw.as_slice()].concat(), true, true)?.into_owned();
+    encoded.remove(0);
+    // Without this pair PHP does not look at the segments.
+    Some(match raw.as_slice() {
+        _ if segments => encoded,
+        [b'.', b'.'] | [b'.', b'.', b'/', ..] => [b"..", &encoded[6..]].concat(),
+        [b'.'] | [b'.', b'/', ..] => [b".", &encoded[3..]].concat(),
+        _ => encoded,
+    })
 }
 
 pub(super) fn path(raw: &[u8], escapes_bound: bool, dots_bound: bool) -> Option<Cow<'_, [u8]>> {
@@ -200,7 +256,51 @@ pub(super) fn fragment(raw: &[u8]) -> Option<Cow<'_, [u8]>> {
 
 #[cfg(test)]
 mod path_tests {
-    use super::{Cow, path, traits};
+    use super::{Cow, adds_dots, any_path, path, slashes, traits};
+
+    #[test]
+    fn only_uppercase_slashes_are_decoded_once() {
+        assert!(matches!(slashes(b"a/b"), Cow::Borrowed(_)));
+        assert_eq!(slashes(b"%2F%2f%252F%%2F%2").as_ref(), b"/%2f%252F%/%2");
+    }
+
+    #[test]
+    fn dots_can_come_from_three_parts() {
+        for (prefix, value, rest, expected) in [
+            ("/", "..", "", true),
+            ("/", "..", "/a", true),
+            ("/", "..", "%2Fa", true),
+            ("/", "..", "a/..", false),
+            ("/.", ".", "", true),
+            ("/", ".", ".", true),
+            ("/", "a/./b", "", true),
+            ("/", "a.b", "/..", false),
+            ("%2F", ".", "", false),
+            ("", "", ".", true),
+        ] {
+            assert_eq!(
+                adds_dots(prefix.as_bytes(), value.as_bytes(), rest.as_bytes()),
+                expected,
+                "{prefix} {value} {rest}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_can_start_without_a_slash() {
+        for (raw, expected) in [
+            ("/a b/.", "/a%20b/%2E"),
+            ("a b", "a%20b"),
+            (".", "."),
+            ("..", ".."),
+            ("../a", "../a"),
+            ("./a/..", "%2E/a/%2E%2E"),
+            (".a", ".a"),
+            ("...", "..."),
+        ] {
+            assert_eq!(any_path(raw.into()).unwrap(), expected.as_bytes(), "{raw}");
+        }
+    }
 
     #[test]
     fn a_path_without_these_traits_is_written_as_is() {

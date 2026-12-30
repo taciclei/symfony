@@ -117,6 +117,9 @@ impl<const N: usize> Layout<N> {
         // SAFETY: A live object keeps its class, and the class its methods.
         unsafe {
             let entry = class.as_ref()?;
+            if entry.name.as_ref()?.as_bytes() == class_name {
+                return Self::declared(entry, None, names);
+            }
             for method in methods {
                 let method =
                     zend_hash_str_find(&entry.function_table, method.as_ptr().cast(), method.len())

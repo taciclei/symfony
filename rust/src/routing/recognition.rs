@@ -6,16 +6,16 @@ use super::compiled::{permits, string_key, symfony_zend_route_named_capture};
 use super::generator;
 use super::program::{Found, Program};
 use crate::frameless::Function as Entry;
-use crate::values::{Functions, Known, functions, packed, visit};
+use crate::values::{Functions, Known, Layout as Slots, functions, packed, visit};
 use ext_php_rs::ffi::{
-    IS_PTR, MAY_BE_ANY, ZEND_ACC_STATIC, zend_class_entry, zend_execute_data, zend_function,
-    zend_hash_str_find, zend_property_info,
+    IS_PTR, MAY_BE_ANY, ZEND_ACC_STATIC, zend_call_known_function, zend_class_entry,
+    zend_execute_data, zend_function, zend_hash_str_find, zend_property_info,
 };
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
-use ext_php_rs::zend::{ExecutorGlobals, Function};
+use ext_php_rs::zend::ExecutorGlobals;
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::mem::MaybeUninit;
+use std::mem::{ManuallyDrop, MaybeUninit};
 use std::rc::Rc;
 
 const MATCHER: &[u8] = br"Symfony\Component\Routing\Matcher\CompiledUrlMatcher";
@@ -40,6 +40,9 @@ static MARK: Known = Known::new("MARK");
 
 // Bound the memory that a worker keeps for its expressions.
 const EXPRESSIONS: usize = 64;
+const ANSWERS: usize = 128;
+/// PHP keeps this expression.
+const REFUSED: usize = usize::MAX;
 const EXPRESSION_BYTES: usize = 1 << 15;
 const TOTAL_BYTES: usize = 1 << 18;
 /// The flag that zend_string.h gives to interned strings.
@@ -47,29 +50,31 @@ const IS_STR_INTERNED: u32 = 1 << 6;
 
 struct Compiled {
     text: Box<[u8]>,
-    /// The interned string that had this text in the current request.
-    seen: *const ZendStr,
     program: Option<Rc<Program>>,
 }
 
 thread_local! {
+    static CONTEXT: Cell<Slots<3>> = const { Cell::new(Slots::EMPTY) };
     static LAYOUT: Cell<Layout> = const { Cell::new(Layout::EMPTY) };
     static BOUND: Cell<bool> = const { Cell::new(false) };
     static INTERNAL: Cell<bool> = const { Cell::new(false) };
+    /// The answers for the last interned strings of this request, found by their
+    /// address. A worker can use more expressions than it keeps.
+    static SEEN: Answers =
+        const { [const { Cell::new((std::ptr::null(), REFUSED)) }; ANSWERS] };
     /// Compiled from their text alone, so they outlive the request.
     static PROGRAMS: RefCell<Vec<Compiled>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Forget the classes and the functions of the request that ends.
 pub(super) fn reset() {
+    CONTEXT.set(Slots::EMPTY);
     LAYOUT.set(Layout::EMPTY);
     BOUND.set(false);
     // OPcache can free its strings between two requests.
-    let _ = PROGRAMS.try_with(|programs| {
-        if let Ok(mut programs) = programs.try_borrow_mut() {
-            for compiled in programs.iter_mut() {
-                compiled.seen = std::ptr::null();
-            }
+    let _ = SEEN.try_with(|seen| {
+        for answer in seen {
+            answer.set((std::ptr::null(), REFUSED));
         }
     });
 }
@@ -322,47 +327,92 @@ fn same(left: &[u8], right: &[u8]) -> bool {
 
 /// Find or compile an expression. Its program only depends on its text.
 fn program(regex: &ZendStr) -> Option<Rc<Program>> {
-    PROGRAMS.with(|programs| {
-        let mut programs = programs.try_borrow_mut().ok()?;
-        // A string that is not interned can be freed, and another one can then
-        // have its address.
-        // SAFETY: The flags of a string are always initialized.
-        let interned = unsafe { regex.gc.u.type_info } & IS_STR_INTERNED != 0;
-        if interned
-            && let Some(compiled) = programs
-                .iter()
-                .find(|compiled| std::ptr::eq(compiled.seen, regex))
-        {
-            return compiled.program.clone();
-        }
-        let text = regex.as_bytes();
-        if let Some(compiled) = programs
-            .iter_mut()
-            .find(|compiled| same(&compiled.text, text))
-        {
-            if interned {
-                compiled.seen = regex;
-            }
-            return compiled.program.clone();
-        }
-        let used = programs
-            .iter()
-            .map(|compiled| compiled.text.len())
-            .sum::<usize>();
-        if programs.len() == EXPRESSIONS
-            || text.len() > EXPRESSION_BYTES
-            || used + text.len() > TOTAL_BYTES
-        {
-            return None;
-        }
-        let program = Program::new(text).map(Rc::new);
-        programs.push(Compiled {
-            text: text.into(),
-            seen: std::ptr::null(),
-            program: program.clone(),
+    remembered(regex, regex.as_bytes())
+}
+
+/// The program of a requirement that this request already searched.
+pub(super) fn known_requirement(requirement: &ZendStr) -> Option<Rc<Program>> {
+    let (last, index) = SEEN.with(|seen| slot(seen, requirement).get());
+    if !std::ptr::eq(last, requirement) {
+        return None;
+    }
+    PROGRAMS.with(|programs| programs.try_borrow().ok()?.get(index)?.program.clone())
+}
+
+/// The program that checks a whole value. The generator ignores the case.
+pub(super) fn requirement(requirement: &ZendStr, plain: &[u8]) -> Option<Rc<Program>> {
+    // SAFETY: The flags of a string are always initialized.
+    if unsafe { requirement.gc.u.type_info } & IS_STR_INTERNED == 0 {
+        return None;
+    }
+    let known = SEEN.with(|seen| std::ptr::eq(slot(seen, requirement).get().0, requirement));
+    if known {
+        return remembered(requirement, b"");
+    }
+    // PHP delimits it with this byte.
+    if plain.contains(&b'#') {
+        return None;
+    }
+    remembered(requirement, &[b"{^(?:", plain, b")$}sDi"].concat())
+}
+
+type Answers = [Cell<(*const ZendStr, usize)>; ANSWERS];
+
+fn slot<'a>(seen: &'a Answers, text: &ZendStr) -> &'a Cell<(*const ZendStr, usize)> {
+    &seen[(std::ptr::from_ref(text).addr() >> 5) % ANSWERS]
+}
+
+/// The program of this text. The address of the first string stands for it
+/// until the end of the request.
+fn remembered(regex: &ZendStr, text: &[u8]) -> Option<Rc<Program>> {
+    // A string that is not interned can be freed, and another one can then have
+    // its address.
+    // SAFETY: The flags of a string are always initialized.
+    let interned = unsafe { regex.gc.u.type_info } & IS_STR_INTERNED != 0;
+    if !interned {
+        return PROGRAMS.with(|programs| {
+            let mut programs = programs.try_borrow_mut().ok()?;
+            let index = compile(&mut programs, text)?;
+            programs[index].program.clone()
         });
-        program
+    }
+    SEEN.with(|seen| {
+        let answer = slot(seen, regex);
+        PROGRAMS.with(|programs| {
+            let mut programs = programs.try_borrow_mut().ok()?;
+            let (last, mut index) = answer.get();
+            if !std::ptr::eq(last, regex) {
+                index = compile(&mut programs, text).unwrap_or(REFUSED);
+                answer.set((regex, index));
+            }
+            programs.get(index)?.program.clone()
+        })
     })
+}
+
+/// The index of this text, unless PHP has to keep it.
+fn compile(programs: &mut Vec<Compiled>, text: &[u8]) -> Option<usize> {
+    let known = programs
+        .iter()
+        .position(|compiled| same(&compiled.text, text));
+    if known.is_some() {
+        return known;
+    }
+    let used = programs
+        .iter()
+        .map(|compiled| compiled.text.len())
+        .sum::<usize>();
+    if programs.len() == EXPRESSIONS
+        || text.len() > EXPRESSION_BYTES
+        || used + text.len() > TOTAL_BYTES
+    {
+        return None;
+    }
+    programs.push(Compiled {
+        text: text.into(),
+        program: Program::new(text).map(Rc::new),
+    });
+    Some(programs.len() - 1)
 }
 
 impl<'a> Expression<'a> {
@@ -430,13 +480,34 @@ fn preg_match(regex: Zval, subject: &[u8]) -> Option<Option<Zval>> {
     let mut matches = Zval::null();
     // SAFETY: Both values are alive, and the second one owns its reference.
     unsafe { symfony_zend_reference(&mut empty, &mut matches) };
-    let result = Function::try_from_function("preg_match")?
-        .try_call(vec![&regex, &path, &matches])
-        .ok()?;
-    if ExecutorGlobals::has_exception() {
-        return None;
-    }
+    static MATCHES: Known = Known::new("preg_match");
+    let result = call(&MATCHES, [&regex, &path, &matches])?;
     Some((result.long() == Some(1)).then(|| matches.dereference().shallow_clone()))
+}
+
+/// Call a function of PHP. The result is missing after an exception.
+pub(super) fn call<const N: usize>(name: &Known, arguments: [&Zval; N]) -> Option<Zval> {
+    let function = name.find(generator::function_table()?)?;
+    // SAFETY: The table owns this function. Zend copies the arguments before it
+    // calls the function, and only then writes the result.
+    unsafe {
+        if u32::from(function.u1.v.type_) != IS_PTR {
+            return None;
+        }
+        let mut arguments = arguments.map(|value| ManuallyDrop::new(std::ptr::read(value)));
+        let mut result = Zval::null();
+        zend_call_known_function(
+            function.value.ptr.cast(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &raw mut result,
+            N as u32,
+            arguments.as_mut_ptr().cast(),
+            std::ptr::null_mut(),
+        );
+        crate::registry::pending_exception().ok()?;
+        Some(result)
+    }
 }
 
 /// The result of doMatch().
@@ -459,6 +530,7 @@ struct Matcher<'a> {
     /// The method is GET or HEAD.
     reads: bool,
     redirectable: bool,
+    context: &'a Zval,
     /// The values that own everything above, and a copy of them for the time
     /// when PHP code can run.
     owned: [&'a Zval; 6],
@@ -725,6 +797,11 @@ impl<'a> Matcher<'a> {
     }
 
     fn redirect(&self, path: &[u8], scheme: &[u8]) -> Option<Zval> {
+        // PHP changes the scheme of the context during this search.
+        static SETTER: Known = Known::new("setscheme");
+        if !inherits(self.context, &SETTER) {
+            return None;
+        }
         let lower = scheme.to_ascii_lowercase();
         let pass = self.pass(path, &lower)?;
         if pass.unconfigured {
@@ -880,6 +957,18 @@ fn routed(found: Zval) -> Option<Zval> {
     ROUTE.value(found.array()?)?.is_string().then_some(found)
 }
 
+/// Whether the context has this method of RequestContext itself.
+fn inherits(context: &Zval, method: &Known) -> bool {
+    // SAFETY: A live object keeps its class, and the class its methods.
+    unsafe {
+        context
+            .object()
+            .and_then(|context| method.find(&context.ce.as_ref()?.function_table))
+            .and_then(|method| method.value.ptr.cast::<zend_function>().as_ref())
+            .is_some_and(|method| class_name(method.common.scope) == Some(generator::CONTEXT))
+    }
+}
+
 fn recognize(matcher: &Zval, path: &Zval) -> Option<Zval> {
     let (layout, [hosts, fixed, expressions, routes, condition, context]) = Layout::read(matcher)?;
     // The caller has to evaluate the conditions.
@@ -900,16 +989,32 @@ fn recognize(matcher: &Zval, path: &Zval) -> Option<Zval> {
         // PHP also keeps the functions that it found on its first call.
         BOUND.set(true);
     }
-    let context = generator::context(context)?;
+    let object = context;
+    // PHP does not call the other methods.
+    let [host, scheme_slot, method_slot] = CONTEXT.with(|slots| {
+        Slots::read_inherited(
+            slots,
+            object,
+            generator::CONTEXT,
+            ["host", "scheme", "method"],
+            &["getmethod", "getscheme"],
+        )
+    })?;
     let hosts = hosts.bool()?;
-    let method = context.method.zend_str()?;
-    let scheme = text(context.scheme)?;
+    if hosts {
+        static GETTER: Known = Known::new("gethost");
+        if !inherits(object, &GETTER) {
+            return None;
+        }
+    }
+    let method = method_slot.zend_str()?;
+    let scheme = text(scheme_slot)?;
     // Refuse these before any expression, because it can cause a warning.
     if hosts && !layout.merges || !string_key(method.as_bytes()) || !string_key(scheme) {
         return None;
     }
-    let host = if hosts {
-        let host = text(context.host)?;
+    let name = if hosts {
+        let host = text(host)?;
         if host.iter().any(u8::is_ascii_uppercase) {
             Cow::Owned(host.to_ascii_lowercase())
         } else {
@@ -923,18 +1028,12 @@ fn recognize(matcher: &Zval, path: &Zval) -> Option<Zval> {
         fixed: fixed.array()?,
         expressions: expressions.array()?,
         routes: routes.array()?,
-        host,
+        host: name,
         method,
         reads: matches!(method.as_bytes(), b"GET" | b"HEAD"),
         redirectable: layout.redirectable,
-        owned: [
-            fixed,
-            expressions,
-            routes,
-            context.host,
-            context.method,
-            context.scheme,
-        ],
+        context: object,
+        owned: [fixed, expressions, routes, host, method_slot, scheme_slot],
         kept: OnceCell::new(),
     }
     .recognize(text(path)?, scheme)

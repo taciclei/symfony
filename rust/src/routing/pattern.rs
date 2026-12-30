@@ -225,42 +225,49 @@ fn one_of(pattern: &[u8], value: &[u8]) -> Option<bool> {
 }
 
 /// Whether the requirement certainly accepts the whole value.
-pub(super) fn accepts(mut pattern: &[u8], value: &[u8]) -> bool {
+#[cfg(test)]
+fn accepts(pattern: &[u8], value: &[u8]) -> bool {
+    check(pattern, value) == Some(true)
+}
+
+/// Whether the requirement accepts the whole value. None leaves it to PCRE.
+pub(super) fn check(mut pattern: &[u8], value: &[u8]) -> Option<bool> {
     // "$" ignores a final newline. A long value or pattern can reach the limits
     // of PCRE.
     if pattern.len() > 1000 || value.len() > 1000 || value.contains(&b'\n') {
-        return false;
+        return None;
     }
     let ascii = value.is_ascii();
     if !ascii && std::str::from_utf8(value).is_err() {
-        return false;
+        return None;
     }
+    // Some letters outside of ASCII are variants of "k" and "s".
+    let certain = |accepted: bool| (accepted || ascii).then_some(accepted);
     if let Some(accepted) = one_of(pattern, value) {
-        return accepted;
+        return certain(accepted);
     }
     // Requirement::ASCII_SLUG
     if pattern == b"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*" {
-        return value
-            .split(|&byte| byte == b'-')
-            .all(|word| !word.is_empty() && word.iter().all(u8::is_ascii_alphanumeric));
+        return certain(
+            value
+                .split(|&byte| byte == b'-')
+                .all(|word| !word.is_empty() && word.iter().all(u8::is_ascii_alphanumeric)),
+        );
     }
     let mut accepted = false;
     loop {
         // Read the whole pattern: its end can contain an unsupported element.
-        match alternative(&mut pattern, value, ascii) {
-            Some(result) => accepted |= result,
-            None => return false,
-        }
+        accepted |= alternative(&mut pattern, value, ascii)?;
         match pattern.split_first() {
             Some((_, rest)) => pattern = rest,
-            None => return accepted,
+            None => return certain(accepted),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::accepts;
+    use super::{accepts, check};
 
     #[test]
     fn usual_requirements() {
@@ -318,5 +325,28 @@ mod tests {
             );
         }
         assert!(!accepts(b"[^/]++", b"\xff"));
+    }
+
+    #[test]
+    fn only_a_certain_refusal_avoids_pcre() {
+        for (pattern, value, expected) in [
+            (r"\d+", "4x", Some(false)),
+            (r"\d+", "", Some(false)),
+            (r"\d+", "42\n", None),
+            ("en|fr", "de", Some(false)),
+            ("en|sk", "s\u{212a}", None),
+            ("[a-z]+", "\u{212a}", None),
+            ("[^/]++", "a/b", Some(false)),
+            ("[^/]++", "é", Some(true)),
+            ("a|(b)", "c", None),
+            (r"\d{4}-\d{2}", "2026-1", Some(false)),
+        ] {
+            assert_eq!(
+                check(pattern.as_bytes(), value.as_bytes()),
+                expected,
+                "{pattern} {value:?}"
+            );
+        }
+        assert_eq!(check(b"[^/]++", b"\xff"), None);
     }
 }

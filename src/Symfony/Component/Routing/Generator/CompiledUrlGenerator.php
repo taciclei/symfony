@@ -15,8 +15,8 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\RequestContext;
 
+use function symfony_rust_route_link as linkRoute;
 use function symfony_rust_route_localized as localizedRoute;
-use function symfony_rust_route_url as generateRoute;
 
 /**
  * Generates URLs based on rules dumped by CompiledUrlGeneratorDumper.
@@ -39,8 +39,12 @@ class CompiledUrlGenerator extends UrlGenerator
     public function generate(string $name, array $parameters = [], int $referenceType = self::ABSOLUTE_PATH): string
     {
         // Rust returns null, before any effect, when PHP has to generate the URL.
-        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_route_url') && null !== $url = generateRoute($this, $name, $parameters, $referenceType)) {
-            return $url;
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_route_link') && null !== $url = linkRoute($this, $name, $parameters, $referenceType)) {
+            if (\is_string($url)) {
+                return $url;
+            }
+
+            goto route_not_found;
         }
 
         $locale = $parameters['_locale']
@@ -61,16 +65,13 @@ class CompiledUrlGenerator extends UrlGenerator
             } while (false !== $locale = strstr($locale, '_', true));
         }
 
-        if (null === $route = $this->compiledRoutes[$name] ?? null) {
+        if (!isset($this->compiledRoutes[$name])) {
+            route_not_found:
             throw new RouteNotFoundException(\sprintf('Unable to generate a URL for the named route "%s" as such route does not exist.', $name));
         }
 
         // The current dumper includes deprecations. Only older tables need the extra slot.
-        if (!\is_array($route) || !\array_key_exists(6, $route)) {
-            $route += [6 => []];
-        }
-        [$variables, $defaults, $requirements, $tokens, $hostTokens, $requiredSchemes, $deprecations] = $route;
-        unset($route);
+        [$variables, $defaults, $requirements, $tokens, $hostTokens, $requiredSchemes, $deprecations] = isset($this->compiledRoutes[$name][6]) ? $this->compiledRoutes[$name] : $this->compiledRoutes[$name] + [6 => []];
 
         foreach ($deprecations as $deprecation) {
             trigger_deprecation($deprecation['package'], $deprecation['version'], $deprecation['message']);

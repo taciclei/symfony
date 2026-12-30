@@ -29,7 +29,7 @@ use Symfony\Component\Routing\Matcher\Dumper\MatcherDumperInterface;
 use Symfony\Component\Routing\Matcher\RequestMatcherInterface;
 use Symfony\Component\Routing\Matcher\UrlMatcherInterface;
 
-use function symfony_rust_route_url as generateRoute;
+use function symfony_rust_route_link as linkRoute;
 
 /**
  * The Router class is an example of the integration of all pieces of the
@@ -172,7 +172,7 @@ class Router implements RouterInterface, RequestMatcherInterface
     public function generate(string $name, array $parameters = [], int $referenceType = self::ABSOLUTE_PATH): string
     {
         // Rust reads the generator itself. It returns null, before any effect, when PHP has to generate the URL.
-        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_route_url') && null !== $url = generateRoute($this, $name, $parameters, $referenceType)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_route_link') && \is_string($url = linkRoute($this, $name, $parameters, $referenceType))) {
             return $url;
         }
 

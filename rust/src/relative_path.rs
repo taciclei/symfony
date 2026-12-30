@@ -46,7 +46,7 @@ impl<'a> RelativePath<'a> {
         result
     }
 
-    fn render(&self) -> Cow<'a, [u8]> {
+    pub(crate) fn render(&self) -> Cow<'a, [u8]> {
         let escape = self.needs_prefix()
             || self.parents == 0
                 && self
