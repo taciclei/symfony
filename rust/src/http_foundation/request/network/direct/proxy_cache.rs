@@ -135,6 +135,16 @@ fn path_prefix(value: &[u8]) -> &[u8] {
     }
 }
 
+// PCRE reads other bytes and its limits from the settings of PHP.
+fn plain_prefix(value: &[u8]) -> bool {
+    value.len() <= 512 && value.is_ascii() && super::prepare::ordinary_pcre()
+}
+
+// The characters that PHP's trim() removes.
+fn trim(value: &str) -> &str {
+    value.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0b'])
+}
+
 fn header<'a>(headers: &'a ZendHashTable, name: &'static str) -> Option<&'a str> {
     match first_header(headers, name)? {
         Some(value) if !value.is_null() => value.str(),
@@ -189,9 +199,16 @@ impl Proxy<'_> {
             // Run Symfony's conflict resolution with all its state changes.
             (true, true) => return None,
             (true, false) if kind == 2 => Some(field),
-            (true, false) if !field.contains(',') => {
-                Some(field.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0b']))
+            // No other header completes a list of prefixes.
+            (true, false) if kind == PREFIX => {
+                let array = crate::listener_array(&mut list).ok()?;
+                for item in field.split(',') {
+                    let item = super::prepare::string(trim(item).as_bytes());
+                    array.push(item).ok()?;
+                }
+                return Some(list);
             }
+            (true, false) if !field.contains(',') => Some(trim(field)),
             (true, false) => return None,
             (false, true) => self.forwarded_field(kind)?,
             (false, false) => None,
@@ -325,6 +342,13 @@ pub(super) fn read(
         return Some(boolean(true));
     }
     let headers = request_headers(request)?;
+    // Leave a prefix that needs PHP before any other work.
+    if key == b"prefix"
+        && mask & PREFIX != 0
+        && !plain_prefix(header(headers, "x-forwarded-prefix")?.as_bytes())
+    {
+        return None;
+    }
     let mut proxy = Proxy {
         headers,
         server,
@@ -343,10 +367,9 @@ pub(super) fn read(
     let value = match key {
         b"secure" => boolean(proxy.secure()?),
         b"prefix" => match proxy.first(PREFIX, "x-forwarded-prefix")? {
-            // PCRE reads other bytes and its limits from the settings of PHP.
             Some(prefix) => {
                 let raw = prefix.zend_str()?.as_bytes();
-                if raw.len() > 512 || !raw.is_ascii() || !super::prepare::ordinary_pcre() {
+                if !plain_prefix(raw) {
                     return None;
                 }
                 match path_prefix(raw) {

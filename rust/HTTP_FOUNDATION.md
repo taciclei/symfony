@@ -1808,10 +1808,10 @@ A framework reads the origin, base URL and client address several times per requ
 
 - keeps the HTTPS flag and the host while it answers one read, since no PHP code runs in between;
 - returns the peer as the client when no address was forwarded, instead of asking PHP again;
-- reads and validates `X-Forwarded-Prefix` for `getBaseUrl()`. Prefixes over 512 bytes, lists, bytes outside ASCII and changed PCRE limits stay in PHP;
+- reads and validates `X-Forwarded-Prefix` for `getBaseUrl()`. Headers over 512 bytes, bytes outside ASCII and changed PCRE limits stay in PHP, which is decided before any other work;
 - answers [`RequestContext::fromRequest()`](ROUTING.md#request-context) with one trust check and one list per header.
 
-The lists stored in the request are the same as before, in the same order. The [added tests](tests/ProxyRequestContextTest.php) run on both backends and on pinned PHP. A local comparison of 300,000 random sequences with pinned PHP, including subclasses, header changes, clones and both caches, found no difference with the extension, with tracing JIT or without the extension.
+The lists stored in the request are the same as before, in the same order. The [added tests](tests/ProxyRequestContextTest.php) and [fallback tests](tests/NetworkFallbackTest.php) run on both backends and on pinned PHP. A local comparison of 300,000 random sequences with pinned PHP, including subclasses, header changes, clones and both caches, found no difference with the extension, with tracing JIT or without the extension.
 
 Thousands of instructions per call, with four trusted ranges, `127.0.0.1` as the peer and no forwarded header:
 

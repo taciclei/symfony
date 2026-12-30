@@ -9,6 +9,7 @@
  * file that was distributed with this source code.
  */
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\ServerBag;
@@ -41,6 +42,28 @@ final class NetworkFallbackTest extends TestCase
         $bag->reads = [];
         self::assertSame('/a', $request->getBasePath());
         self::assertSame($expected, $bag->reads);
+    }
+
+    #[DataProvider('prefixLists')]
+    public function testTheFirstPrefixOfAListIsUsed(string $header, array $values, string $expected)
+    {
+        Request::setTrustedProxies(['127.0.0.1'], Request::HEADER_X_FORWARDED_PREFIX);
+        for ($i = 0; $i < 3; ++$i) {
+            $request = new Request([], [], [], [], [], ['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_PREFIX' => $header]);
+            self::assertSame($expected, $request->getBaseUrl());
+            self::assertSame($expected, $request->getBaseUrl());
+            self::assertSame(["32\0$header\0\0" => $values], (new ReflectionProperty(Request::class, 'trustedValuesCache'))->getValue($request));
+        }
+    }
+
+    public static function prefixLists(): iterable
+    {
+        yield ['/a, /b', ['/a', '/b'], '/a'];
+        yield [' /a/ ,,/b', ['/a/', '', '/b'], '/a'];
+        yield [',/b', ['', '/b'], ''];
+        yield ['//host, /b', ['//host', '/b'], ''];
+        yield ['/é', ['/é'], '/é'];
+        yield [$long = str_repeat('/ab', 200), [$long], $long];
     }
 
     public function testANamespacedTrimFunctionIsCalledForThePrefix()
