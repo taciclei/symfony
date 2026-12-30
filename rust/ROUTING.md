@@ -2040,30 +2040,31 @@ Median instructions of one call on macOS arm64 with PHP 8.5.6 and OPcache. "Befo
 | Call | Original Symfony | Before | Without | Now |
 | --- | ---: | ---: | ---: | ---: |
 | No parameter | 9,560 | 3,820 | 9,188 | 3,025 |
-| One number | 14,076 | 4,776 | 13,617 | 4,030 |
-| Object in the path and in the query | 19,317 | 18,758 | 18,854 | 13,233 |
-| Number with decimals | 18,628 | 17,313 | 18,198 | 6,660 |
-| Relative path | 19,431 | 16,115 | 19,055 | 5,079 |
-| Nested query | 22,727 | 6,289 | 22,320 | 5,449 |
-| Date | 15,290 | 16,862 | 14,817 | 4,399 |
-| Nested query, subclass of the generator | 22,590 | 24,091 | 22,063 | 5,449 |
-| One number, from a `RouteCollection` | 15,149 | 13,453 | 15,085 | 8,255 |
-| Missing parameter | 15,085 | 15,604 | 14,818 | 15,000 |
-| Invalid number | 19,591 | 20,431 | 19,264 | 18,475 |
-| Invalid date | 20,711 | 22,790 | 20,398 | 18,475 |
-| Invalid value with an encoded slash | 21,101 | 22,714 | 20,800 | 20,673 |
+| One number | 14,076 | 4,776 | 13,617 | 4,033 |
+| Object in the path and in the query | 19,317 | 18,758 | 18,878 | 13,293 |
+| Number with decimals | 18,628 | 17,313 | 18,198 | 6,856 |
+| Relative path | 19,431 | 16,115 | 19,060 | 4,946 |
+| Nested query | 22,727 | 6,289 | 22,331 | 5,524 |
+| Date | 15,290 | 16,862 | 14,817 | 4,423 |
+| Nested query, subclass of the generator | 22,590 | 24,091 | 22,149 | 5,469 |
+| One number, from a `RouteCollection` | 15,149 | 13,453 | 15,073 | 8,241 |
+| Missing parameter | 15,085 | 15,604 | 14,848 | 15,013 |
+| Invalid number | 19,591 | 20,431 | 19,289 | 18,499 |
+| Invalid date | 20,711 | 22,790 | 20,412 | 18,504 |
+| Invalid value with an encoded slash | 21,101 | 22,714 | 20,808 | 20,712 |
 | Unknown route | 7,464 | 8,690 | 7,509 | 7,513 |
 
 Some calls still cost more than in the original:
 
 - an unknown route: 0.7%, and 0.6% without the extension;
-- a `_query` that is not an array: 25%;
+- a `_query` that is not an array: 25%, and 20% from a `RouteCollection`;
 - a forbidden host when the requirements are not checked: 12%;
+- a deprecated alias: 0.7%, and 5 to 6% when the generator or the context is a subclass;
 - a context that overrides a getter: 1 to 3%, and up to 25% more than before this change;
 - a requirement with a back reference: 2.5%;
 - without the extension, errors and queries of a generator that reads a `RouteCollection`: up to 1.2%.
 
-With PHP-FPM, the first URL of a request costs 0.9 to 1.5% more than in PHP, against 17 to 21% before. Two URLs cost 9 to 20% less. When the second URL of the request is an error, both cost 5 to 11% more, because Rust reads the classes for the first time.
+With PHP-FPM, the first URL of a request costs 0.9 to 1.5% more than in PHP, against 17 to 21% before. Two URLs cost 9 to 20% less. Errors gain little or nothing there. A request with one error costs 1.5 to 2.3% more than in PHP. With two missing parameters it costs 10% more, with two invalid values 5% and with two unknown routes 3%, because Rust reads the classes for the first time. With five, the difference is 5%, -2% and 4%.
 
 The effect on a request depends on its number of URLs. With the pages of Symfony Demo in one process, which contain 33 to 75 URLs, requests took 2.5 to 6.8% less time than before. In a JSON API that generates at most one URL per request, the difference was about 2% at most.
 
@@ -2110,4 +2111,4 @@ A table with a condition costs 1% more than before this change, a context that o
 
 `UrlMatcher` and `TraceableUrlMatcher`, which read a `RouteCollection`, had one body for both backends. It cost 4 to 8% more than the original without the extension. The original body is back, and the one with Rust has its own method. The difference is now at most 1.3% without the extension, and at most 3% more than before with it. It stays 4 to 21% below the original with the extension.
 
-A first comparison of 240,000 random calls with the original source mostly tested PCRE, because one process read hundreds of tables and kept only 64 expressions. It was therefore done again with 320 processes that read 25 tables each: 100,000 paths and 100,000 URLs. Longer processes added 625,000 calls, 100,000 of them without the extension. They include subclasses of the matchers, of the generators and of the context, objects that throw or change the context, circular references, errors and loggers. The results, exceptions, messages, traces, warnings, calls of overridden methods and PCRE errors were the same. The traces were compared without the internal functions, `doMatch()` and the private methods that call Rust: an exception thrown by `__toString()` no longer shows `str_replace()` or `array_walk_recursive()` below it. The [tests of the paths](tests/RouteRecognitionTest.php) and [of the errors and objects](tests/RouteRenderingTest.php) run on both backends.
+A first comparison of 240,000 random calls with the original source mostly tested PCRE, because one process read hundreds of tables and kept only 64 expressions. It was therefore done again with 320 processes that read 25 tables each: 100,000 paths and 100,000 URLs. Longer processes added 625,000 calls, 137,500 of them without the extension. They include subclasses of the matchers, of the generators and of the context, objects that throw or change the context, circular references, errors and loggers. The results, exceptions, messages, traces, warnings, calls of overridden methods and PCRE errors were the same. The traces were compared without the internal functions, `doMatch()` and the private methods that call Rust: an exception thrown by `__toString()` no longer shows `str_replace()` or `array_walk_recursive()` below it. The [tests of the paths](tests/RouteRecognitionTest.php) and [of the errors and objects](tests/RouteRenderingTest.php) run on both backends.
