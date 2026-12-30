@@ -98,12 +98,20 @@ class PropertyAccessor implements PropertyAccessorInterface
 
     public function getValue(object|array $objectOrArray, string|PropertyPathInterface $propertyPath): mixed
     {
-        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_read_value') && \function_exists('symfony_rust_read_last')) {
-            // the object means that readProperty() must read this name, and the accessor that another call tells what to do
-            if ($this !== $value = symfony_rust_read_value($this, $objectOrArray, $propertyPath)) {
-                return !\is_object($value) || $value !== $objectOrArray ? $value : $this->readProperty($value, (string) $propertyPath, $this->ignoreInvalidProperty, false, false, true);
-            }
-            if (null !== $value = symfony_rust_read_last($this, $objectOrArray, $propertyPath)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_get_value') && \function_exists('symfony_rust_read_last')) {
+            $value = symfony_rust_get_value($this, $objectOrArray, $propertyPath);
+            if (\is_object($value)) {
+                // the object means that readProperty() must read this name, and the accessor that PHP must follow the path
+                if ($value === $objectOrArray) {
+                    return $this->readProperty($value, (string) $propertyPath, $this->ignoreInvalidProperty, false, false, true);
+                }
+                if ($value !== $this) {
+                    return $value;
+                }
+            } elseif (\PHP_INT_MIN !== $value) {
+                return $value;
+            } elseif (null !== $value = symfony_rust_read_last($this, $objectOrArray, $propertyPath)) {
+                // this rare number means that another call tells what to do
                 return isset($value[1]) ? $this->readProperty($value[0], $value[1], $this->ignoreInvalidProperty, false, false, true) : $value[0];
             }
         } elseif (\is_object($objectOrArray) && (\is_string($propertyPath) || $propertyPath instanceof PropertyPath) && (!strpbrk($path = (string) $propertyPath, '.[?') || $objectOrArray instanceof \stdClass && property_exists($objectOrArray, $path))) {
@@ -111,7 +119,7 @@ class PropertyAccessor implements PropertyAccessorInterface
         }
 
         if (\is_string($propertyPath)) {
-            $propertyPath = $this->propertyPathCache[$propertyPath] ?? $this->getPropertyPath($propertyPath);
+            $propertyPath = $this->propertyPathCache[$propertyPath] ?? (1000 < \count($this->propertyPathCache) ? $this->getPropertyPath($propertyPath) : $this->propertyPathCache[$propertyPath] = new PropertyPath($propertyPath));
         }
 
         $propertyValues = $this->readPropertiesUntil([self::VALUE => $objectOrArray], $propertyPath, $propertyPath->getLength(), $this->ignoreInvalidIndices, true);

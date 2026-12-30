@@ -984,19 +984,22 @@ arm64 with PHP 8.5.6:
 
 | Read | Original Symfony | Extension before | Extension now | Without extension |
 | --- | ---: | ---: | ---: | ---: |
-| Public property | 3,402 | 3,410 | 1,672 | 3,397 |
-| Getter that returns a property | 3,254 | 3,262 | 1,686 | 3,249 |
-| Getter that computes its value | 3,277 | 3,285 | 3,268 | 3,272 |
-| Hooked property | 4,209 | 4,217 | 4,200 | 4,204 |
-| `stdClass` property | 3,451 | 3,459 | 1,519 | 3,339 |
-| Public property of a public property | 13,489 | 4,288 | 2,417 | 13,115 |
-| Computed getter of a public property | 13,364 | 15,702 | 5,143 | 12,990 |
-| Path that leads back to its first object | 13,535 | 4,424 | 4,362 | 13,161 |
-| `[a][b]` with a missing key | 9,609 | 10,529 | 1,779 | 9,274 |
-| `[*]` on an array | 21,739 | 22,263 | 2,897 | 21,404 |
-| New accessor for each read | 23,805 | 23,804 | 23,804 | 23,679 |
+| Public property | 3,402 | 3,410 | 1,634 | 3,397 |
+| Getter that returns a property | 3,254 | 3,262 | 1,669 | 3,249 |
+| Getter that computes its value | 3,277 | 3,285 | 3,196 | 3,272 |
+| Hooked property | 4,209 | 4,217 | 4,128 | 4,204 |
+| `stdClass` property | 3,451 | 3,459 | 1,470 | 3,339 |
+| Public property of a public property | 13,489 | 4,288 | 2,208 | 13,115 |
+| Computed getter of a public property | 13,364 | 15,702 | 4,997 | 12,990 |
+| Path that leads back to its first object | 13,535 | 4,424 | 3,942 | 13,161 |
+| `[a][b]` with a missing key | 9,609 | 10,529 | 1,561 | 9,274 |
+| `[*]` on an array | 21,739 | 22,263 | 2,803 | 21,404 |
+| New accessor for each read | 23,805 | 23,804 | 23,730 | 23,670 |
 
-No measured read costs more than the original, with or without the extension.
+No measured read that returns a value costs more than the original, with or
+without the extension. With the extension, a few errors do: 3.6% more for a
+missing key when the accessor must report it, and 0.6% for a name read from an
+array.
 Rust remembers the last names that it can never read, so it examines them once.
 This profile comes before the
 [steps that inherited normalizers now share](SERIALIZER.md#normalizers-that-extend-abstractobjectnormalizer).

@@ -3,7 +3,7 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 
 use crate::registry::copy;
-use crate::serializer::{find, getter};
+use crate::serializer::{LAZY, find, find_bytes, getter};
 use crate::values::{Layout, declared_field, lookup_string, private_offset, slot, visit};
 use ext_php_rs::zend::ClassEntry;
 use std::cell::Cell;
@@ -68,7 +68,7 @@ struct Name {
 type Table = [Cell<Name>; 64];
 
 impl Name {
-    const LONGEST: usize = 32;
+    const LONGEST: usize = 64;
     const EMPTY: Self = Self {
         class: std::ptr::null(),
         length: 0,
@@ -196,14 +196,13 @@ unsafe extern "C" {
 /// never possible for the class of the object.
 fn property<'a>(
     object: &'a Zval,
-    name: &Zval,
     cache: &ZendHashTable,
     never: &mut bool,
+    access: impl FnOnce(&ZendHashTable) -> Option<&Zval>,
 ) -> Option<&'a Zval> {
     // SAFETY: A live object keeps its class and the name of that class.
     let class = unsafe { &*(*object.object()?.ce).name };
-    let class = find(cache, class)?.array()?;
-    let access = lookup_string(class, name)?;
+    let access = access(find(cache, class)?.array()?)?;
     // The accessor has no way to read this name.
     *never = access.is_null();
     let [kind, name, visibility] = ACCESS_LAYOUT.with(|layout| {
@@ -250,35 +249,42 @@ struct Rules<'a> {
     wildcards: bool,
 }
 
+/// The value of a key that PHP can convert to an integer.
+#[inline]
+fn lookup<'a>(values: &'a ZendHashTable, key: &[u8]) -> Option<&'a Zval> {
+    if matches!(key.first(), Some(b'0'..=b'9' | b'-')) {
+        return lookup_string(values, &string(key));
+    }
+    find_bytes(values, key)
+}
+
+fn string(text: &[u8]) -> Zval {
+    let mut value = Zval::new();
+    value.set_zend_string(ZendStr::new(text, false));
+    value
+}
+
 /// Whether the next segment of a path is a key, its name and where it ends.
 /// Escapes, optional segments and mistakes are left to PHP.
-fn segment(text: &str, position: usize) -> Option<(bool, &str, usize)> {
-    let bytes = text.as_bytes();
+#[inline]
+fn segment(bytes: &[u8], position: usize) -> Option<(bool, &[u8], usize)> {
     let first = position == 0;
     let index = bytes[position] == b'[';
     if !first && !index && bytes[position] != b'.' {
         return None;
     }
     let start = position + usize::from(index || !first);
-    let end = bytes[start..]
-        .iter()
-        .position(|byte| match byte {
-            b']' => index,
-            b'.' | b'[' => !index,
-            _ => false,
-        })
-        .map(|length| start + length);
-    let end = if index {
-        end?
-    } else {
-        end.unwrap_or(text.len())
-    };
-    let name = &text[start..end];
-    let plain = !name.is_empty()
-        && !name
-            .bytes()
-            .any(|byte| matches!(byte, b'\\' | b'?' | b']' | b'\n'));
-    plain.then_some((index, name, end + usize::from(index)))
+    let mut end = start;
+    loop {
+        match bytes.get(end) {
+            Some(b']') if index => break,
+            Some(b'.' | b'[') if !index => break,
+            None if !index => break,
+            None | Some(b'\\' | b'?' | b']' | b'\n') => return None,
+            Some(_) => end += 1,
+        }
+    }
+    (end > start).then(|| (index, &bytes[start..end], end + usize::from(index)))
 }
 
 impl Rules<'_> {
@@ -287,7 +293,7 @@ impl Rules<'_> {
     fn follow<'a>(
         &self,
         root: &'a Zval,
-        text: &str,
+        text: &[u8],
         mut rest: usize,
         never: &mut bool,
     ) -> Option<End<'a>> {
@@ -298,18 +304,16 @@ impl Rules<'_> {
                 return None;
             };
             rest = end;
-            if index && name == "*" && self.wildcards {
+            if index && name == b"*" && self.wildcards {
                 return self.expand(value?, text, rest, never).map(End::List);
             }
-            let mut key = Zval::new();
-            key.set_string(name, false).ok()?;
             value = if index {
                 // PHP continues with an empty array after a missing key.
                 let found = match value {
                     Some(value) => {
                         // An object gives the value of a key.
                         *never |= value.is_object();
-                        lookup_string(value.array()?, &key)
+                        lookup(value.array()?, name)
                     }
                     None => None,
                 };
@@ -319,9 +323,9 @@ impl Rules<'_> {
                 found
             } else {
                 let object = value?;
-                match property(object, &key, self.cache, never) {
+                match property(object, self.cache, never, |class| lookup(class, name)) {
                     None if object.is_object() && rest == text.len() => {
-                        return Some(End::Last(object, key));
+                        return Some(End::Last(object, string(name)));
                     }
                     None => return None,
                     found => found,
@@ -333,7 +337,7 @@ impl Rules<'_> {
     }
 
     /// Follow the rest of the path from each item of an array.
-    fn expand(&self, items: &Zval, text: &str, rest: usize, never: &mut bool) -> Option<Zval> {
+    fn expand(&self, items: &Zval, text: &[u8], rest: usize, never: &mut bool) -> Option<Zval> {
         let items = items.array()?;
         let mut end = rest;
         // PHP reports a mistake in the path even without items.
@@ -377,7 +381,10 @@ pub fn symfony_rust_read_path(root: &Zval, path: &Zval, cache: &Zval) -> Option<
         wildcards: false,
     };
     // The accessor can expand the wildcards.
-    let text = path.str().filter(|text| !text.contains('*'))?;
+    let text = path.zend_str()?.as_bytes();
+    if text.contains(&b'*') {
+        return None;
+    }
     match rules.follow(root.dereference(), text, 0, &mut false)? {
         End::Value(value) => Some(copy(value)),
         _ => None,
@@ -472,19 +479,17 @@ fn class_of(value: &Zval) -> *const ClassEntry {
         .map_or(std::ptr::null(), |object| object.ce.cast_const())
 }
 
-fn refusal(class: *const ClassEntry, path: &ZendStr) -> Option<i64> {
-    Literal::get(class, path).or_else(|| {
-        let bytes = path.as_bytes();
-        let answer =
-            REFUSED.with(|table| Name::get(Name::place(table, class, bytes)?, class, bytes));
-        if let Some(answer) = answer {
-            Literal::set(class, path, answer);
-        }
-        answer
-    })
+/// The answer for a path that is not a literal seen before.
+fn remembered(class: *const ClassEntry, path: &ZendStr) -> Option<i64> {
+    let bytes = path.as_bytes();
+    let answer =
+        REFUSED.with(|table| Name::get(Name::place(table, class, bytes)?, class, bytes))?;
+    Literal::set(class, path, answer);
+    Some(answer)
 }
 
 fn refuse(class: *const ClassEntry, path: &ZendStr, answer: i64) {
+    Literal::set(class, path, answer);
     REFUSED.with(|table| {
         if let Some(place) = Name::place(table, class, path.as_bytes()) {
             Name::set(place, class, path.as_bytes(), answer);
@@ -492,64 +497,117 @@ fn refuse(class: *const ClassEntry, path: &ZendStr, answer: i64) {
     });
 }
 
+/// Tells PHP to call `last()`. A property that contains this number does too.
+fn ask() -> Zval {
+    let mut number = Zval::new();
+    number.set_long(i64::MIN);
+    number
+}
+
 /// The value for PHP when it must read the path.
 #[inline(always)]
 fn refused(accessor: &Zval, root: &Zval, answer: i64) -> Zval {
-    copy(if answer == NAME_IN_PHP {
-        root
+    match answer {
+        NAME_IN_PHP => copy(root),
+        PATH_IN_PHP => follow_in_php(accessor, root),
+        _ => ask(),
+    }
+}
+
+/// The accessor, unless it is also the object to read.
+fn follow_in_php(accessor: &Zval, root: &Zval) -> Zval {
+    if accessor
+        .object()
+        .is_some_and(|object| is_root(object, root))
+    {
+        ask()
     } else {
-        accessor
-    })
+        copy(accessor)
+    }
+}
+
+fn is_lazy(object: &Zval) -> bool {
+    object
+        .object()
+        .is_some_and(|object| object.extra_flags & LAZY != 0)
 }
 
 /// Read a value like `getValue()`. The object itself means that `readProperty()`
-/// must read this name. The accessor means that `last()` tells what PHP must do.
+/// must read this name, and the accessor that PHP must follow the path.
 #[inline(always)]
 fn value(accessor: &Zval, root: &Zval, path: &Zval) -> Zval {
     let path = text(path);
     let name = path.and_then(Zval::zend_str);
+    // Rust does not read lazy objects.
+    if is_lazy(root)
+        && let Some(name) = name
+    {
+        return left(accessor, root, name);
+    }
     match name.and_then(|name| Literal::get(class_of(root), name)) {
         Some(answer) => refused(accessor, root, answer),
         // A new accessor knows no name.
         None if root.is_object()
             && resolved(accessor).is_none_or(|rules| rules.cache.is_empty())
-            && name.is_some_and(|name| is_name(name.as_bytes())) =>
+            && let Some(name) = name =>
         {
-            copy(root)
+            left(accessor, root, name)
         }
         None => found(accessor, root, path),
     }
 }
 
+/// The value for PHP when nothing is known about the names of an object.
+fn left(accessor: &Zval, root: &Zval, path: &ZendStr) -> Zval {
+    if is_name(path.as_bytes()) {
+        copy(root)
+    } else if standard(class_of(root)) {
+        ask()
+    } else {
+        follow_in_php(accessor, root)
+    }
+}
+
 fn found(accessor: &Zval, root: &Zval, path: Option<&Zval>) -> Zval {
-    let Some((path, name)) = path.and_then(|path| Some((path, path.zend_str()?))) else {
-        return copy(accessor);
-    };
     let class = class_of(root);
-    if let Some(answer) = refusal(class, name) {
+    let Some((path, name)) = path.and_then(|path| Some((path, path.zend_str()?))) else {
+        // Only names of objects are read in another way than paths.
+        return if class.is_null() {
+            copy(accessor)
+        } else {
+            ask()
+        };
+    };
+    if class.is_null() && name.as_bytes().first() != Some(&b'[') {
+        // An array has no property.
+        refuse(class, name, PATH_IN_PHP);
+        return copy(accessor);
+    }
+    if let Some(answer) = remembered(class, name) {
         return refused(accessor, root, answer);
     }
-    let simple = !class.is_null() && is_name(name.as_bytes());
-    let answer = || copy(if simple { root } else { accessor });
     // A dynamic property of these classes can have the whole path as its name.
     if std::ptr::eq(class, ext_php_rs::zend::ce::stdclass()) {
-        return dynamic(accessor, root, path)
-            .map_or_else(answer, |value| given(accessor, root, value));
+        return match dynamic(accessor, root, path) {
+            Some(value) => given(accessor, root, value),
+            None => left(accessor, root, name),
+        };
     }
+    let simple = !class.is_null() && is_name(name.as_bytes());
     if !simple && standard(class) {
-        return answer();
+        return ask();
     }
+    let answer = if simple { NAME_IN_PHP } else { PATH_IN_PHP };
     let Some(rules) = resolved(accessor) else {
-        return answer();
+        return refused(accessor, root, answer);
     };
     let mut never = false;
     let found = if simple {
-        property(root, path, rules.cache, &mut never)
+        property(root, rules.cache, &mut never, |class| {
+            lookup_string(class, path)
+        })
     } else {
-        match path
-            .str()
-            .and_then(|text| rules.follow(root, text, 0, &mut never))
-        {
+        match rules.follow(root, name.as_bytes(), 0, &mut never) {
             Some(End::Value(value)) => Some(value),
             Some(End::List(values)) => return values,
             Some(End::Missing) => return Zval::null(),
@@ -558,30 +616,27 @@ fn found(accessor: &Zval, root: &Zval, path: Option<&Zval>) -> Zval {
                 if never {
                     refuse(class, name, LAST_IN_PHP);
                 }
-                return copy(accessor);
+                return ask();
             }
             None => None,
         }
     };
     let Some(found) = found else {
         if never {
-            let answer = if simple { NAME_IN_PHP } else { PATH_IN_PHP };
             refuse(class, name, answer);
         }
-        return answer();
+        return refused(accessor, root, answer);
     };
     given(accessor, root, found)
 }
 
-/// A value for PHP. The object itself would tell something else.
+/// A value for PHP. The object itself and the accessor would tell something
+/// else.
 fn given(accessor: &Zval, root: &Zval, value: &Zval) -> Zval {
-    copy(
-        if value.object().is_some_and(|object| is_root(object, root)) {
-            accessor
-        } else {
-            value
-        },
-    )
+    let special = value
+        .object()
+        .is_some_and(|object| is_root(object, root) || is_root(object, accessor));
+    if special { ask() } else { copy(value) }
 }
 
 /// The text of a path whose class extends `PropertyPath`.
@@ -597,10 +652,12 @@ fn extended(path: &Zval) -> Option<Zval> {
         }
         if std::ptr::eq(class.__tostring, owner.__tostring) {
             let text = slot(object, private_offset(class, owner, "pathAsString")?);
-            return text.is_string().then(|| copy(text));
+            if text.is_string() {
+                return Some(copy(text));
+            }
         }
     }
-    // An exception stays in the engine.
+    // The engine initializes a lazy path, and keeps the exceptions.
     crate::serializer::call(path, c"__tostring", []).ok()
 }
 
@@ -634,12 +691,13 @@ fn is_name(path: &[u8]) -> bool {
     !path.iter().any(|byte| matches!(byte, b'.' | b'[' | b'?'))
 }
 
-/// What is left of a path for which `value()` returned the accessor: an object
+/// What is left of a path for which `value()` returned `ask()`: an object
 /// and the name that `readProperty()` must read, or only the value. Null means
 /// that PHP must follow the whole path.
 fn last(accessor: &Zval, root: &Zval, path: &Zval) -> Zval {
     let read = || {
-        let exact = text(path);
+        // A lazy path has no text yet.
+        let exact = text(path).filter(|text| text.is_string());
         let converted;
         let path = match exact {
             Some(path) => path,
@@ -651,13 +709,14 @@ fn last(accessor: &Zval, root: &Zval, path: &Zval) -> Zval {
         };
         let name = path.zend_str()?;
         let class = class_of(root);
-        if refusal(class, name) == Some(PATH_IN_PHP) {
-            return None;
-        }
         if !class.is_null() && is_name(name.as_bytes()) {
             // This value is the object itself.
             let known = resolved(accessor)
-                .and_then(|rules| property(root, path, rules.cache, &mut false))
+                .and_then(|rules| {
+                    property(root, rules.cache, &mut false, |class| {
+                        lookup_string(class, path)
+                    })
+                })
                 .or_else(|| dynamic(accessor, root, path));
             return Some(match known {
                 Some(value) => [Some(copy(value)), None],
@@ -669,7 +728,7 @@ fn last(accessor: &Zval, root: &Zval, path: &Zval) -> Zval {
         }
         // PHP calls the methods of the other paths.
         exact?;
-        match resolved(accessor)?.follow(root, path.str()?, 0, &mut false)? {
+        match resolved(accessor)?.follow(root, path.zend_str()?.as_bytes(), 0, &mut false)? {
             End::Value(value) => Some([Some(copy(value)), None]),
             End::List(values) => Some([Some(values), None]),
             End::Missing => Some([Some(Zval::null()), None]),
@@ -690,9 +749,28 @@ fn last(accessor: &Zval, root: &Zval, path: &Zval) -> Zval {
     result
 }
 
+/// The same for the PHP code that does not know `last()`.
+fn value_only(accessor: &Zval, root: &Zval, path: &Zval) -> Zval {
+    let value = value(accessor, root, path);
+    if value.long() == Some(i64::MIN) {
+        copy(accessor)
+    } else {
+        value
+    }
+}
+
+crate::frameless::frameless!(
+    VALUE_ONLY,
+    c"symfony_rust_read_value",
+    MAY_BE_ANY,
+    value_only,
+    accessor: c"accessor",
+    root: c"root",
+    path: c"path"
+);
 crate::frameless::frameless!(
     VALUE,
-    c"symfony_rust_read_value",
+    c"symfony_rust_get_value",
     MAY_BE_ANY,
     value,
     accessor: c"accessor",
@@ -710,10 +788,11 @@ crate::frameless::frameless!(
 );
 
 pub(crate) fn register_direct() -> i32 {
-    match VALUE.register() {
-        0 => LAST.register(),
-        error => error,
-    }
+    [&VALUE_ONLY, &VALUE, &LAST]
+        .iter()
+        .map(|function| function.register())
+        .find(|&error| error != 0)
+        .unwrap_or(0)
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {

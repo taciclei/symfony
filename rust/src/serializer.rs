@@ -34,7 +34,7 @@ const COUNTERS: &str = "circular_reference_limit_counters";
 // Leave deeper graphs to PHP, which checks its own stack limit.
 const DEPTH: usize = 64;
 // The marks of a lazy object, in its extra flags.
-const LAZY: u32 = 3 << 30;
+pub(crate) const LAZY: u32 = 3 << 30;
 
 thread_local! {
     static DATES_LAYOUT: Cell<Layout<1>> = const { Cell::new(Layout::EMPTY) };
