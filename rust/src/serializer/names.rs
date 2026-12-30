@@ -2,10 +2,11 @@
 //! Its cache has one table per class and list of groups. The key contains a
 //! hash, which PHP computes again for each attribute.
 use super::{find, find_bytes};
+use crate::json_streamer::encode::{Encoder, precision};
 use crate::registry::copy;
 use crate::values::{Layout, visit};
 use ext_php_rs::ffi::{IS_FALSE, IS_NULL, IS_STRING};
-use ext_php_rs::types::{ZendStr, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void};
 
@@ -39,19 +40,18 @@ impl Key {
         full: Vec::new(),
     };
 
-    fn build(&mut self, class: &[u8], context: &Zval) -> Option<&[u8]> {
-        let context = context.array()?;
+    fn build(
+        &mut self,
+        class: &[u8],
+        groups: Option<&Zval>,
+        context: &ZendHashTable,
+    ) -> Option<&[u8]> {
         self.text.clear();
-        write_groups(
-            &mut self.text,
-            find_bytes(context, b"groups").filter(|groups| !groups.is_null()),
-        )?;
-        match find_bytes(context, b"enable_default_groups").filter(|flag| !flag.is_null()) {
-            None => self.text.extend(b"b:0;"),
-            Some(flag) => {
-                let flag = flag.bool()?;
-                self.text.extend(if flag { b"b:1;" } else { b"b:0;" });
-            }
+        write_groups(&mut self.text, groups)?;
+        match find_bytes(context, b"enable_default_groups") {
+            Some(flag) if !flag.is_scalar() && !flag.is_null() => return None,
+            Some(flag) if flag.coerce_to_bool() => write_value(&mut self.text, flag)?,
+            _ => self.text.extend(b"b:0;"),
         }
         if self.text != self.hashed {
             self.hashed.clear();
@@ -65,37 +65,50 @@ impl Key {
     }
 }
 
-/// Write what `serialize()` gives for a name, or a list or map of names.
+/// Write what `serialize()` gives for a value or a list or map of values.
 fn write_groups(text: &mut Vec<u8>, groups: Option<&Zval>) -> Option<()> {
     let Some(groups) = groups else {
         text.extend(b"a:0:{}");
         return Some(());
     };
-    if let Some(name) = groups.zend_str() {
-        write_text(text, name.as_bytes());
-        return Some(());
-    }
-    let groups = groups.array()?;
+    let Some(groups) = groups.array() else {
+        return write_value(text, groups);
+    };
     text.extend(b"a:");
     text.extend(itoa::Buffer::new().format(groups.len()).as_bytes());
     text.extend(b":{");
     // serialize() can write a reference as a link to a previous value.
     visit(groups, |entry| {
-        if entry.value.is_reference() {
-            return false;
-        }
         match entry.key {
             Some(key) => write_text(text, key.as_bytes()),
             None => write_integer(text, entry.index.cast_signed()),
         }
-        match (entry.value.zend_str(), entry.value.long()) {
-            (Some(name), _) => write_text(text, name.as_bytes()),
-            (_, Some(number)) => write_integer(text, number),
-            _ => return false,
-        }
-        true
+        write_value(text, entry.value).is_some()
     })
     .then(|| text.push(b'}'))
+}
+
+/// Write a value that is neither an array nor an object.
+fn write_value(text: &mut Vec<u8>, value: &Zval) -> Option<()> {
+    if let Some(name) = value.zend_str() {
+        write_text(text, name.as_bytes());
+    } else if let Some(number) = value.long() {
+        write_integer(text, number);
+    } else if let Some(flag) = value.bool() {
+        text.extend(if flag { b"b:1;" } else { b"b:0;" });
+    } else if value.is_null() {
+        text.extend(b"N;");
+    } else {
+        // Only json_encode() writes the exponents of other numbers in lowercase.
+        let number = value
+            .double()
+            .filter(|number| *number == 0.0 || (1e-4..1e14).contains(&number.abs()))
+            .filter(|_| precision() == -1)?;
+        text.extend(b"d:");
+        Encoder::default().double(text, number, false);
+        text.push(b';');
+    }
+    Some(())
 }
 
 fn write_text(output: &mut Vec<u8>, text: &[u8]) {
@@ -167,6 +180,19 @@ fn hash(text: &[u8]) -> Option<[u8; DIGEST * 2]> {
 /// its fallback converter decides. Null leaves the call to PHP.
 fn converted(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) -> Zval {
     let read = || {
+        let options = context.array()?;
+        // PHP serializes the objects.
+        let groups = find_bytes(options, b"groups").filter(|groups| !groups.is_null());
+        let simple = |value: &Zval| value.is_scalar() || value.is_null();
+        let acceptable = groups.is_none_or(|groups| {
+            simple(groups)
+                || groups
+                    .array()
+                    .is_some_and(|groups| visit(groups, |group| simple(group.value)))
+        });
+        if !acceptable {
+            return None;
+        }
         let [cache, fallback] = LAYOUT.with(|layout| {
             Layout::read(
                 layout,
@@ -176,7 +202,7 @@ fn converted(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) ->
             )
         })?;
         let name = KEY.with_borrow_mut(|key| {
-            let key = key.build(class.zend_str()?.as_bytes(), context)?;
+            let key = key.build(class.zend_str()?.as_bytes(), groups, options)?;
             find_bytes(cache.array()?, key)
         })?;
         let name = find(name.array()?, property.zend_str()?)?;
