@@ -83,15 +83,15 @@ class ChainEncoder implements ContextAwareEncoderInterface
      */
     private function getEncoder(string $format, array $context): EncoderInterface
     {
-        if (isset($this->encoderByFormat[$format])
-            && isset($this->encoders[$this->encoderByFormat[$format]])
-        ) {
-            return $this->encoders[$this->encoderByFormat[$format]];
+        if (isset($this->encoderByFormat[$format]) && isset($this->encoders[$i = $this->encoderByFormat[$format]])) {
+            return $this->encoders[$i];
         }
 
         $cache = true;
         foreach ($this->encoders as $i => $encoder) {
-            $cache = $cache && !$encoder instanceof ContextAwareEncoderInterface;
+            if ($cache && $encoder instanceof ContextAwareEncoderInterface) {
+                $cache = false;
+            }
             if ($encoder->supportsEncoding($format, $context)) {
                 if ($cache) {
                     $this->encoderByFormat[$format] = $i;

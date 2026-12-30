@@ -66,16 +66,16 @@ The maximum depth, callbacks, `#[Context]` and `#[SerializedPath]` keep the PHP 
 
 | `normalize()` | Original Symfony | Extension before | Extension now | Without extension |
 | --- | ---: | ---: | ---: | ---: |
-| Normalizer that extends the class | 104,567 | 103,549 | 40,947 | 99,068 |
-| The same, with a normalizer of `*` | 109,765 | 112,330 | 66,083 | 104,271 |
-| It overrides both context methods | 108,699 | 107,201 | 86,945 | 102,762 |
-| `#[Context]` on one attribute | 113,976 | 112,765 | 92,732 | 108,192 |
-| `#[SerializedPath]` on one attribute | 133,966 | 133,818 | 107,683 | 128,596 |
-| Callback on one attribute | 128,981 | 128,213 | 107,905 | 123,558 |
-| First object of a new process | 207,011 | 205,390 | 185,084 | 203,441 |
-| `ObjectNormalizer` | 119,544 | 11,461 | 11,304 | 114,293 |
+| Normalizer that extends the class | 104,567 | 103,549 | 40,454 | 98,504 |
+| The same, with a normalizer of `*` | 109,765 | 112,330 | 65,520 | 103,564 |
+| It overrides both context methods | 108,699 | 107,201 | 86,306 | 102,386 |
+| `#[Context]` on one attribute | 113,976 | 112,765 | 92,310 | 107,477 |
+| `#[SerializedPath]` on one attribute | 133,966 | 133,818 | 106,328 | 128,313 |
+| Callback on one attribute | 128,981 | 128,213 | 106,921 | 123,105 |
+| First object of a new process | 207,011 | 205,390 | 172,543 | 202,783 |
+| `ObjectNormalizer` | 119,544 | 11,461 | 11,404 | 113,636 |
 
-No measured case costs more than the original, with or without the extension. Names of groups that are neither text nor integers are also read in Rust, except enumerations, nested arrays and references, which PHP serializes.
+No measured case of this table costs more than the original, with or without the extension. Names of groups that are neither text nor integers are also read in Rust, except enumerations, nested arrays and references, which PHP serializes.
 
 Requests of the unmodified API Platform demo with SQLite and Redis, in one process that stays in memory (median of three runs, millions of CPU instructions per request):
 
@@ -94,7 +94,7 @@ The responses are identical. The runs of one series differ by up to 2%, so the c
 
 A random comparison of 280,000 cases, with child classes that override each of these methods, several normalizers of scalars, factories and converters, found no difference with PHP in the values, the errors, or the order and arguments of the calls. The [tests](tests/InheritedNormalizerTest.php) run on both backends.
 
-`Serializer::serialize()` also asks its encoders fewer questions: when it already chose an exact `JsonEncoder` for the format and nothing overrides the checks, Rust [knows the answers](src/serializer/json.rs). Values that stay in PHP, such as an object that implements `JsonSerializable`, used to cost up to 25% more than the original and now cost 5 to 17% less. The [tests](tests/KnownEncoderTest.php) cover the encoders and serializers that must still be asked.
+`Serializer::serialize()` also asks its encoders fewer questions: when its encoder of JSON is a `JsonEncoder`, or a class that does not depend on the context, and nothing overrides the checks, Rust [knows the answers](src/serializer/json.rs). Values that stay in PHP, such as an object that implements `JsonSerializable`, used to cost up to 25% more than the original and now cost 5 to 17% less. The tests of [encoders](tests/KnownEncoderTest.php) and [known answers](tests/KnownAnswerTest.php) cover the encoders and serializers that must still be asked. The slowest of these cases, an encoder that depends on the context before the `JsonEncoder` and an object that a custom normalizer takes, costs 0.2% more than the original.
 
 ## JSON without intermediate arrays
 

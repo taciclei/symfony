@@ -62,11 +62,14 @@ final class MetadataAwareNameConverter implements NameConverterInterface
             return $this->normalizeFallback($propertyName, $class, $format, $context);
         }
 
-        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_converted_name') && null !== $name = symfony_rust_converted_name($this, $propertyName, $class, $context)) {
-            return false !== $name ? $name : $this->normalizeFallback($propertyName, $class, $format, $context);
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_name_or_key') && null !== $name = symfony_rust_name_or_key($this, $propertyName, $class, $context)) {
+            if (!\is_array($name)) {
+                return false !== $name ? $name : $this->normalizeFallback($propertyName, $class, $format, $context);
+            }
+            [$cacheKey] = $name;
+        } else {
+            $cacheKey = $this->getCacheKey($class, $context);
         }
-
-        $cacheKey = $this->getCacheKey($class, $context);
 
         if (null === $name = $this->normalizeCache[$cacheKey][$propertyName] ?? null) {
             if (1000 < \count($this->normalizeCache[$cacheKey] ?? [])) {
@@ -205,6 +208,6 @@ final class MetadataAwareNameConverter implements NameConverterInterface
     private function getCacheKey(string $class, array $context): string
     {
         // the cache_key of the context isn't used since it changes with each nesting path
-        return $class.hash('xxh128', serialize($context[AbstractNormalizer::GROUPS] ?? []).(($context[AbstractNormalizer::ENABLE_DEFAULT_GROUPS] ?? false) ? serialize($context[AbstractNormalizer::ENABLE_DEFAULT_GROUPS]) : 'b:0;'));
+        return $class.hash('xxh128', serialize($context[AbstractNormalizer::GROUPS] ?? []).(isset($context[AbstractNormalizer::ENABLE_DEFAULT_GROUPS]) ? serialize($context[AbstractNormalizer::ENABLE_DEFAULT_GROUPS]) : 'b:0;'));
     }
 }

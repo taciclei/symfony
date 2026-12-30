@@ -87,7 +87,7 @@ final class KnownEncoderTest extends TestCase
             foreach ([[], [true], [false], [null], [1], [0], ['yes'], [[]]] as $flag) {
                 $converter = new MetadataAwareNameConverter($factory);
                 $context = ['groups' => $groups] + ($flag ? ['enable_default_groups' => $flag[0]] : []);
-                $key = GroupedNames::class.hash('xxh128', serialize($groups).(($flag[0] ?? false) ? serialize($flag[0]) : 'b:0;'));
+                $key = GroupedNames::class.hash('xxh128', serialize($groups).serialize($flag[0] ?? false));
                 for ($i = 0; $i < 3; ++$i) {
                     self::assertSame('other', $converter->normalize('other', GroupedNames::class, null, $context));
                 }

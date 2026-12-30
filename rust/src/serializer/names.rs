@@ -5,7 +5,7 @@ use super::{find, find_bytes};
 use crate::json_streamer::encode::{Encoder, precision};
 use crate::registry::copy;
 use crate::values::{Layout, visit};
-use ext_php_rs::ffi::{IS_FALSE, IS_NULL, IS_STRING};
+use ext_php_rs::ffi::{IS_ARRAY, IS_FALSE, IS_NULL, IS_STRING};
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void};
@@ -49,8 +49,7 @@ impl Key {
         self.text.clear();
         write_groups(&mut self.text, groups)?;
         match find_bytes(context, b"enable_default_groups") {
-            Some(flag) if !flag.is_scalar() && !flag.is_null() => return None,
-            Some(flag) if flag.coerce_to_bool() => write_value(&mut self.text, flag)?,
+            Some(flag) if !flag.is_null() => write_value(&mut self.text, flag)?,
             _ => self.text.extend(b"b:0;"),
         }
         if self.text != self.hashed {
@@ -176,10 +175,16 @@ fn hash(text: &[u8]) -> Option<[u8; DIGEST * 2]> {
     Some(hexadecimal(digest))
 }
 
-/// The name of a property that the converter already resolved, or false if
-/// its fallback converter decides. Null leaves the call to PHP.
-fn converted(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) -> Zval {
-    let read = || {
+/// What the converter knows about a name.
+enum Known {
+    /// The name, or false if the fallback converter decides.
+    Name(Zval),
+    /// The key of the names of this class, without this one.
+    Key(Zval),
+}
+
+fn known(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) -> Option<Known> {
+    {
         let options = context.array()?;
         // PHP serializes the objects.
         let groups = find_bytes(options, b"groups").filter(|groups| !groups.is_null());
@@ -201,11 +206,23 @@ fn converted(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) ->
                 ["normalizeCache", "fallbackNameConverter"],
             )
         })?;
+        let property_name = property.zend_str()?;
         let name = KEY.with_borrow_mut(|key| {
             let key = key.build(class.zend_str()?.as_bytes(), groups, options)?;
-            find_bytes(cache.array()?, key)
+            let names = find_bytes(cache.array()?, key).and_then(Zval::array);
+            match names.and_then(|names| find(names, property_name)) {
+                Some(name) => Some(Ok(name)),
+                None => {
+                    let mut text = Zval::new();
+                    text.set_zend_string(ZendStr::new(key, false));
+                    Some(Err(text))
+                }
+            }
         })?;
-        let name = find(name.array()?, property.zend_str()?)?;
+        let name = match name {
+            Ok(name) => name,
+            Err(key) => return Some(Known::Key(key)),
+        };
         if name.is_string() {
             Some(copy(name))
         } else if name.is_false() && fallback.is_null() {
@@ -213,8 +230,33 @@ fn converted(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) ->
         } else {
             name.is_false().then(|| copy(name))
         }
-    };
-    read().unwrap_or_else(Zval::null)
+        .map(Known::Name)
+    }
+}
+
+/// The name of a property that the converter already resolved, or false if
+/// its fallback converter decides. Null leaves the call to PHP.
+fn converted(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) -> Zval {
+    match known(converter, property, class, context) {
+        Some(Known::Name(name)) => name,
+        _ => Zval::null(),
+    }
+}
+
+/// The same, with the key of the names in an array when PHP must find the name.
+fn name_or_key(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) -> Zval {
+    match known(converter, property, class, context) {
+        Some(Known::Name(name)) => name,
+        Some(Known::Key(key)) => {
+            let mut table = ZendHashTable::with_capacity(1);
+            let mut result = Zval::null();
+            if table.push(key).is_ok() {
+                result.set_hashtable(table);
+            }
+            result
+        }
+        None => Zval::null(),
+    }
 }
 
 crate::frameless::frameless!(
@@ -228,8 +270,22 @@ crate::frameless::frameless!(
     context: c"context"
 );
 
+crate::frameless::frameless!(
+    NAME_OR_KEY,
+    c"symfony_rust_name_or_key",
+    1 << IS_STRING | 1 << IS_FALSE | 1 << IS_ARRAY | 1 << IS_NULL,
+    name_or_key,
+    converter: c"converter",
+    property: c"property",
+    class: c"class",
+    context: c"context"
+);
+
 pub(super) fn register() -> i32 {
-    CONVERTED.register()
+    match CONVERTED.register() {
+        0 => NAME_OR_KEY.register(),
+        error => error,
+    }
 }
 
 #[cfg(test)]

@@ -3733,9 +3733,11 @@ function symfony_rust_read_last(object $accessor, #[SensitiveParameter] object|a
 }
 
 /**
- * Tells whether supportsEncoding() and needsNormalization() return true for JSON without any effect.
+ * Returns null when PHP must call supportsEncoding() and needsNormalization() for JSON.
+ *
+ * Otherwise both return true without any effect: this tells whether the encoder is a JsonEncoder.
  */
-function symfony_rust_encodes_json(object $serializer): bool
+function symfony_rust_encodes_json(object $serializer): ?bool
 {
 }
 
@@ -3743,6 +3745,15 @@ function symfony_rust_encodes_json(object $serializer): bool
  * Returns false when the fallback converter decides.
  */
 function symfony_rust_converted_name(object $converter, string $property, string $class, array $context): string|false|null
+{
+}
+
+/**
+ * Returns the same, or the key of the names in an array when PHP must find this name.
+ *
+ * @return string|false|array{string}|null
+ */
+function symfony_rust_name_or_key(object $converter, string $property, string $class, array $context): string|false|array|null
 {
 }
 

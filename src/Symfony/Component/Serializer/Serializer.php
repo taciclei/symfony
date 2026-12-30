@@ -17,7 +17,6 @@ use Symfony\Component\Serializer\Encoder\ContextAwareDecoderInterface;
 use Symfony\Component\Serializer\Encoder\ContextAwareEncoderInterface;
 use Symfony\Component\Serializer\Encoder\DecoderInterface;
 use Symfony\Component\Serializer\Encoder\EncoderInterface;
-use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Serializer\Exception\InvalidArgumentException;
 use Symfony\Component\Serializer\Exception\LogicException;
 use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
@@ -142,14 +141,14 @@ class Serializer implements SerializerInterface, NormalizerInterface, Denormaliz
 
     final public function serialize(mixed $data, string $format, array $context = []): string
     {
-        // the encoder is known and only accepts normalized values
-        $json = \defined('SYMFONY_RUST_ABI_1') && JsonEncoder::FORMAT === $format && \function_exists('symfony_rust_encodes_json') && symfony_rust_encodes_json($this);
+        // true for a JsonEncoder, false for another encoder that needs normalized values, and null when PHP must ask
+        $json = \defined('SYMFONY_RUST_ABI_1') && 'json' === $format && \function_exists('symfony_rust_encodes_json') ? symfony_rust_encodes_json($this) : null;
 
-        if (!$json && !$this->supportsEncoding($format, $context)) {
+        if (null === $json && !$this->supportsEncoding($format, $context)) {
             throw new UnsupportedFormatException(\sprintf('Serialization for the format "%s" is not supported.', $format));
         }
 
-        if ($json || $this->encoder->needsNormalization($format, $context)) {
+        if (null !== $json || $this->encoder->needsNormalization($format, $context)) {
             if ($json && !\is_scalar($data) && $data && \function_exists('symfony_rust_serialize_json') && null !== $json = symfony_rust_serialize_json($this, $data, $format, $context)) {
                 // An array gives the value whose error is reported by json_encode()
                 return \is_string($json) ? $json : $this->encode($json[0], $format, $context);
