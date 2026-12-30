@@ -138,6 +138,10 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
      */
     protected function matchCollection(string $pathinfo, RouteCollection $routes): array
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return $this->matchRoutes($pathinfo, $routes);
+        }
+
         // HEAD and GET are equivalent as per RFC
         if ('HEAD' === $method = $requestMethod = $this->context->getMethod()) {
             $method = 'GET';
@@ -145,7 +149,87 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
         $supportsTrailingSlash = 'GET' === $method && $this instanceof RedirectableUrlMatcherInterface;
         $trimmedPathinfo = '' === ($trimmedPathinfo = rtrim($pathinfo, '/')) ? '/' : $trimmedPathinfo;
 
-        static $nativeMethod = \defined('SYMFONY_RUST_ABI_1') && usesBuiltinMethod();
+        foreach ($routes as $name => $route) {
+            $compiledRoute = $route->compile();
+            $staticPrefix = rtrim($compiledRoute->getStaticPrefix(), '/');
+            $requiredMethods = $route->getMethods();
+
+            // check the static prefix of the URL first. Only use the more expensive preg_match when it matches
+            if ('' !== $staticPrefix && !str_starts_with($trimmedPathinfo, $staticPrefix)) {
+                continue;
+            }
+            $regex = $compiledRoute->getRegex();
+
+            $pos = strrpos($regex, '$');
+            $hasTrailingSlash = '/' === $regex[$pos - 1];
+            $regex = substr_replace($regex, '/?$', $pos - $hasTrailingSlash, 1 + $hasTrailingSlash);
+
+            if (!preg_match($regex, $pathinfo, $matches)) {
+                continue;
+            }
+
+            $hasTrailingVar = $trimmedPathinfo !== $pathinfo && preg_match('#\{[\w\x80-\xFF]+\}/?$#', $route->getPath());
+
+            // the trailing slash of the route stands for one slash only: with more, the variable keeps them all
+            if ($hasTrailingVar && !str_ends_with($pathinfo, '//') && ($hasTrailingSlash || (null === $m = $matches[\count($compiledRoute->getPathVariables())] ?? null) || '/' !== ($m[-1] ?? '/')) && preg_match($regex, $trimmedPathinfo, $m)) {
+                if ($hasTrailingSlash) {
+                    $matches = $m;
+                } else {
+                    $hasTrailingVar = false;
+                }
+            }
+
+            $hostMatches = [];
+            if ($compiledRoute->getHostRegex() && !preg_match($compiledRoute->getHostRegex(), $this->context->getHost(), $hostMatches)) {
+                continue;
+            }
+
+            $attributes = $this->getAttributes($route, $name, array_replace($matches, $hostMatches));
+
+            $status = $this->handleRouteRequirements($pathinfo, $name, $route, $attributes);
+
+            if (self::REQUIREMENT_MISMATCH === $status[0]) {
+                continue;
+            }
+
+            if ('/' !== $pathinfo && !$hasTrailingVar && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo)) {
+                if ($supportsTrailingSlash && (!$requiredMethods || \in_array('GET', $requiredMethods, true))) {
+                    $this->trailingSlashSchemes = $this->allowSchemes;
+
+                    return $this->allow = $this->allowSchemes = [];
+                }
+                continue;
+            }
+
+            if ($route->getSchemes() && !$route->hasScheme($this->context->getScheme())) {
+                $this->allowSchemes = array_merge($this->allowSchemes, $route->getSchemes());
+                continue;
+            }
+
+            if ($requiredMethods && !\in_array($method, $requiredMethods, true) && !\in_array($requestMethod, $requiredMethods, true)) {
+                $this->allow = array_merge($this->allow, $requiredMethods);
+                continue;
+            }
+
+            return array_replace($attributes, $status[1] ?? []);
+        }
+
+        return [];
+    }
+
+    /**
+     * Does the same with the help of Rust.
+     */
+    private function matchRoutes(string $pathinfo, RouteCollection $routes): array
+    {
+        // HEAD and GET are equivalent as per RFC
+        if ('HEAD' === $method = $requestMethod = $this->context->getMethod()) {
+            $method = 'GET';
+        }
+        $supportsTrailingSlash = 'GET' === $method && $this instanceof RedirectableUrlMatcherInterface;
+        $trimmedPathinfo = '' === ($trimmedPathinfo = rtrim($pathinfo, '/')) ? '/' : $trimmedPathinfo;
+
+        static $nativeMethod = usesBuiltinMethod();
         static $nativePrefix, $prefixBound = false, $nativeSlash;
         foreach ($routes as $name => $route) {
             $compiledRoute = $route->compile();
@@ -158,7 +242,7 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
                 // Until str_starts_with runs, only empty prefixes may skip PHP.
                 if (null === $nativePrefix || (!$prefixBound && '' !== $staticPrefix)) {
                     $prefixBound = '' !== $staticPrefix;
-                    $nativePrefix = \defined('SYMFONY_RUST_ABI_1') && usesBuiltinPrefix();
+                    $nativePrefix = usesBuiltinPrefix();
                 }
             }
 
@@ -173,7 +257,7 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
                 $pos = strrpos($regex, '$');
                 $hasTrailingSlash = '/' === $regex[$pos - 1];
                 $regex = substr_replace($regex, '/?$', $pos - $hasTrailingSlash, 1 + $hasTrailingSlash);
-                $nativeSlash ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinSlash();
+                $nativeSlash ??= usesBuiltinSlash();
             }
 
             if (!preg_match($regex, $pathinfo, $matches)) {
@@ -200,7 +284,7 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
             static $nativeAttributes;
             if (!$nativeAttributes || $hostMatches || self::class !== static::class || null === $attributes = routeAttributes($route, $name, $matches)) {
                 $attributes = $this->getAttributes($route, $name, array_replace($matches, $hostMatches));
-                $nativeAttributes ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinAttributes();
+                $nativeAttributes ??= usesBuiltinAttributes();
             }
 
             static $nativeMatch;
@@ -301,19 +385,10 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
      */
     protected function mergeDefaults(array $params, array $defaults): array
     {
-        if (!$params) {
-            return $defaults;
+        if ($params && \defined('SYMFONY_RUST_ABI_1') && null !== $merged = mergeCaptures($params, $defaults)) {
+            return $merged;
         }
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return mergeCaptures($params, $defaults) ?? self::mergeCapturesInPhp($params, $defaults);
-        }
-
-        return self::mergeCapturesInPhp($params, $defaults);
-    }
-
-    private static function mergeCapturesInPhp(array $params, array $defaults): array
-    {
         foreach ($params as $key => $value) {
             if (!\is_int($key) && null !== $value) {
                 $defaults[$key] = $value;

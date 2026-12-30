@@ -62,6 +62,10 @@ class TraceableUrlMatcher extends UrlMatcher
 
     protected function matchCollection(string $pathinfo, RouteCollection $routes): array
     {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return $this->matchTracedRoutes($pathinfo, $routes);
+        }
+
         // HEAD and GET are equivalent as per RFC
         if ('HEAD' === $method = $requestMethod = $this->context->getMethod()) {
             $method = 'GET';
@@ -69,7 +73,116 @@ class TraceableUrlMatcher extends UrlMatcher
         $supportsTrailingSlash = 'GET' === $method && $this instanceof RedirectableUrlMatcherInterface;
         $trimmedPathinfo = '' === ($trimmedPathinfo = rtrim($pathinfo, '/')) ? '/' : $trimmedPathinfo;
 
-        static $nativeMethod = \defined('SYMFONY_RUST_ABI_1') && usesBuiltinMethod();
+        foreach ($routes as $name => $route) {
+            $compiledRoute = $route->compile();
+            $staticPrefix = rtrim($compiledRoute->getStaticPrefix(), '/');
+            $requiredMethods = $route->getMethods();
+
+            // check the static prefix of the URL first. Only use the more expensive preg_match when it matches
+            if ('' !== $staticPrefix && !str_starts_with($trimmedPathinfo, $staticPrefix)) {
+                $this->addTrace(\sprintf('Path "%s" does not match', $route->getPath()), self::ROUTE_DOES_NOT_MATCH, $name, $route);
+                continue;
+            }
+            $regex = $compiledRoute->getRegex();
+
+            $pos = strrpos($regex, '$');
+            $hasTrailingSlash = '/' === $regex[$pos - 1];
+            $regex = substr_replace($regex, '/?$', $pos - $hasTrailingSlash, 1 + $hasTrailingSlash);
+
+            if (!preg_match($regex, $pathinfo, $matches)) {
+                // does it match without any requirements?
+                $r = new Route($route->getPath(), $route->getDefaults(), [], $route->getOptions());
+                $cr = $r->compile();
+                if (!preg_match($cr->getRegex(), $pathinfo)) {
+                    $this->addTrace(\sprintf('Path "%s" does not match', $route->getPath()), self::ROUTE_DOES_NOT_MATCH, $name, $route);
+
+                    continue;
+                }
+
+                foreach ($route->getRequirements() as $n => $regex) {
+                    $r = new Route($route->getPath(), $route->getDefaults(), [$n => $regex], $route->getOptions());
+                    $cr = $r->compile();
+
+                    if (\in_array($n, $cr->getVariables()) && !preg_match($cr->getRegex(), $pathinfo)) {
+                        $this->addTrace(\sprintf('Requirement for "%s" does not match (%s)', $n, $regex), self::ROUTE_ALMOST_MATCHES, $name, $route);
+
+                        continue 2;
+                    }
+                }
+
+                continue;
+            }
+
+            $hasTrailingVar = $trimmedPathinfo !== $pathinfo && preg_match('#\{[\w\x80-\xFF]+\}/?$#', $route->getPath());
+
+            // the trailing slash of the route stands for one slash only: with more, the variable keeps them all
+            if ($hasTrailingVar && !str_ends_with($pathinfo, '//') && ($hasTrailingSlash || (null === $m = $matches[\count($compiledRoute->getPathVariables())] ?? null) || '/' !== ($m[-1] ?? '/')) && preg_match($regex, $trimmedPathinfo, $m)) {
+                if ($hasTrailingSlash) {
+                    $matches = $m;
+                } else {
+                    $hasTrailingVar = false;
+                }
+            }
+
+            $hostMatches = [];
+            if ($compiledRoute->getHostRegex() && !preg_match($compiledRoute->getHostRegex(), $this->context->getHost(), $hostMatches)) {
+                $this->addTrace(\sprintf('Host "%s" does not match the requirement ("%s")', $this->context->getHost(), $route->getHost()), self::ROUTE_ALMOST_MATCHES, $name, $route);
+                continue;
+            }
+
+            $attributes = $this->getAttributes($route, $name, array_replace($matches, $hostMatches));
+
+            $status = $this->handleRouteRequirements($pathinfo, $name, $route, $attributes);
+
+            if (self::REQUIREMENT_MISMATCH === $status[0]) {
+                $this->addTrace(\sprintf('Condition "%s" does not evaluate to "true"', $route->getCondition()), self::ROUTE_ALMOST_MATCHES, $name, $route);
+                continue;
+            }
+
+            if ('/' !== $pathinfo && !$hasTrailingVar && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo)) {
+                if ($supportsTrailingSlash && (!$requiredMethods || \in_array('GET', $requiredMethods, true))) {
+                    $this->addTrace('Route matches!', self::ROUTE_MATCHES, $name, $route);
+                    $this->trailingSlashSchemes = $this->allowSchemes;
+
+                    return $this->allow = $this->allowSchemes = [];
+                }
+                $this->addTrace(\sprintf('Path "%s" does not match', $route->getPath()), self::ROUTE_DOES_NOT_MATCH, $name, $route);
+                continue;
+            }
+
+            if ($route->getSchemes() && !$route->hasScheme($this->context->getScheme())) {
+                $this->allowSchemes = array_merge($this->allowSchemes, $route->getSchemes());
+                $this->addTrace(\sprintf('Scheme "%s" does not match any of the required schemes (%s)', $this->context->getScheme(), implode(', ', $route->getSchemes())), self::ROUTE_ALMOST_MATCHES, $name, $route);
+                continue;
+            }
+
+            if ($requiredMethods && !\in_array($method, $requiredMethods, true) && !\in_array($requestMethod, $requiredMethods, true)) {
+                $this->allow = array_merge($this->allow, $requiredMethods);
+                $this->addTrace(\sprintf('Method "%s" does not match any of the required methods (%s)', $this->context->getMethod(), implode(', ', $requiredMethods)), self::ROUTE_ALMOST_MATCHES, $name, $route);
+                continue;
+            }
+
+            $this->addTrace('Route matches!', self::ROUTE_MATCHES, $name, $route);
+
+            return array_replace($attributes, $status[1] ?? []);
+        }
+
+        return [];
+    }
+
+    /**
+     * Does the same with the help of Rust.
+     */
+    private function matchTracedRoutes(string $pathinfo, RouteCollection $routes): array
+    {
+        // HEAD and GET are equivalent as per RFC
+        if ('HEAD' === $method = $requestMethod = $this->context->getMethod()) {
+            $method = 'GET';
+        }
+        $supportsTrailingSlash = 'GET' === $method && $this instanceof RedirectableUrlMatcherInterface;
+        $trimmedPathinfo = '' === ($trimmedPathinfo = rtrim($pathinfo, '/')) ? '/' : $trimmedPathinfo;
+
+        static $nativeMethod = usesBuiltinMethod();
         static $nativePrefix, $prefixBound = false, $nativeSlash;
         foreach ($routes as $name => $route) {
             $compiledRoute = $route->compile();
@@ -82,7 +195,7 @@ class TraceableUrlMatcher extends UrlMatcher
                 // Until str_starts_with runs, only empty prefixes may skip PHP.
                 if (null === $nativePrefix || (!$prefixBound && '' !== $staticPrefix)) {
                     $prefixBound = '' !== $staticPrefix;
-                    $nativePrefix = \defined('SYMFONY_RUST_ABI_1') && usesBuiltinPrefix();
+                    $nativePrefix = usesBuiltinPrefix();
                 }
             }
 
@@ -98,7 +211,7 @@ class TraceableUrlMatcher extends UrlMatcher
                 $pos = strrpos($regex, '$');
                 $hasTrailingSlash = '/' === $regex[$pos - 1];
                 $regex = substr_replace($regex, '/?$', $pos - $hasTrailingSlash, 1 + $hasTrailingSlash);
-                $nativeSlash ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinSlash();
+                $nativeSlash ??= usesBuiltinSlash();
             }
 
             if (!preg_match($regex, $pathinfo, $matches)) {
@@ -146,7 +259,7 @@ class TraceableUrlMatcher extends UrlMatcher
             static $nativeAttributes;
             if (!$nativeAttributes || $hostMatches || self::class !== static::class || null === $attributes = routeAttributes($route, $name, $matches)) {
                 $attributes = $this->getAttributes($route, $name, array_replace($matches, $hostMatches));
-                $nativeAttributes ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinAttributes();
+                $nativeAttributes ??= usesBuiltinAttributes();
             }
 
             static $nativeMatch;

@@ -11,8 +11,13 @@ use std::mem::offset_of;
 
 use crate::registry::{array, copy, key_value, pending_exception};
 
+/// HashTable::u.flags of a list without keys.
+const HASH_FLAG_PACKED: u32 = 1 << 2;
+
+mod known;
 mod layout;
 mod string_slot;
+pub(crate) use known::{Functions, Known, find_dotted, functions};
 pub(crate) use layout::{Layout, slot};
 pub(crate) use string_slot::{Probe, probe_key, string_slot};
 
@@ -28,7 +33,6 @@ unsafe extern "C" {
         mixed: *mut *const Bucket,
     ) -> *const Zval;
     fn symfony_zend_dense_buckets(array: *const ZendHashTable) -> *const Bucket;
-    fn symfony_zend_packed_values(array: *const ZendHashTable) -> *const Zval;
     fn symfony_zend_bag_find(parameters: *const ZendHashTable, name: *const Zval) -> *const Zval;
     fn symfony_zend_read_field(
         receiver: *const Zval,
@@ -71,14 +75,14 @@ pub(crate) fn packed(array: &ZendHashTable) -> Option<&[Zval]> {
     if array.nNumUsed == 0 {
         return Some(&[]);
     }
-    // SAFETY: The bridge rejects holes and mixed layouts. The borrowed
-    // argument roots all elements. No callbacks run during traversal.
-    let values = unsafe { symfony_zend_packed_values(array) };
-    if values.is_null() {
-        return None;
+    // SAFETY: The flags are always initialized. A packed table without holes
+    // has nNumUsed contiguous, initialized zvals. The borrowed argument roots
+    // all of them, and no callbacks run during traversal.
+    unsafe {
+        (array.u.flags & HASH_FLAG_PACKED != 0 && array.nNumUsed == array.nNumOfElements).then(
+            || std::slice::from_raw_parts(array.__bindgen_anon_1.arPacked, array.nNumUsed as usize),
+        )
     }
-    // SAFETY: The nonempty table has nNumUsed contiguous, initialized zvals.
-    Some(unsafe { std::slice::from_raw_parts(values, array.nNumUsed as usize) })
 }
 
 // No callbacks or mutations of the input are allowed during a borrowed scan.

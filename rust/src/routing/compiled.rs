@@ -15,13 +15,13 @@ fn literal_host(name: &[u8], host: Option<&[u8]>) -> Option<bool> {
 
 // PHP converts some numeric strings to integer keys. Let Zend resolve
 // those cases for method lookups and for writes to captured parameters.
-fn string_key(key: &[u8]) -> bool {
+pub(super) fn string_key(key: &[u8]) -> bool {
     !matches!(key.first(), Some(b'0'..=b'9' | b'-'))
 }
 
 // Empty and unset restrictions accept any request. Use the same
 // presence check as isset(), including a stored false or zero.
-fn permits(methods: &Zval, request: &ZendStr) -> Option<bool> {
+pub(super) fn permits(methods: &Zval, request: &ZendStr) -> Option<bool> {
     if methods.is_null() {
         return Some(true);
     }
@@ -156,7 +156,7 @@ extern "C" fn symfony_route_static_selection(
 }
 
 unsafe extern "C" {
-    fn symfony_zend_route_named_capture(
+    pub(super) fn symfony_zend_route_named_capture(
         output: &mut MaybeUninit<Zval>,
         defaults: &Zval,
         name: &ZendStr,
