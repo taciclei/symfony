@@ -13,6 +13,10 @@ namespace Symfony\Component\Uid;
 
 use Symfony\Component\Uid\Exception\InvalidArgumentException;
 
+use function symfony_rust_uuid_create as createUuid;
+use function symfony_rust_uuid_normalize as normalizeUuid;
+use function symfony_rust_uuid_to_binary as uuidToBinary;
+
 /**
  * @author Grégoire Pineau <lyrixx@lyrixx.info>
  *
@@ -38,49 +42,57 @@ class Uuid extends AbstractUid
 
     public function __construct(string $uuid, bool $checkVariant = false)
     {
-        $type = preg_match('{^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$}Di', $uuid) ? (int) $uuid[14] : false;
+        $type = static::TYPE;
 
-        if (false === $type || (static::TYPE ?: $type) !== $type) {
-            throw new InvalidArgumentException(\sprintf('Invalid UUID%s.', static::TYPE ? 'v'.static::TYPE : ''), $uuid);
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uuid_normalize')) {
+            $uid = normalizeUuid($uuid);
+        } elseif (36 === \strlen($uuid) && preg_match('{^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$}Di', $uuid)) {
+            $uid = strtolower($uuid);
+        } else {
+            $uid = false;
         }
 
-        $this->uid = strtolower($uuid);
+        if (!$uid || $type && !(\is_int($type) && $uid[14] === (string) $type)) {
+            throw new InvalidArgumentException($type ? \sprintf('Invalid UUIDv%s.', $type) : 'Invalid UUID.', $uuid);
+        }
 
-        if ($checkVariant && !\in_array($this->uid[19], ['8', '9', 'a', 'b'], true)) {
-            throw new InvalidArgumentException(\sprintf('Invalid UUID%s.', static::TYPE ? 'v'.static::TYPE : ''), $uuid);
+        $this->uid = $uid;
+
+        if ($checkVariant && !\in_array($uid[19], ['8', '9', 'a', 'b'], true)) {
+            throw new InvalidArgumentException($type ? \sprintf('Invalid UUIDv%s.', $type) : 'Invalid UUID.', $uuid);
         }
     }
 
     public static function fromString(string $uuid): static
     {
-        if (36 !== \strlen($uuid)) {
-            $uuid = self::transformToRfc9562($uuid, self::FORMAT_ALL);
+        if (__CLASS__ !== static::class) {
+            return new static(36 === \strlen($uuid) ? $uuid : self::transformToRfc9562($uuid, self::FORMAT_ALL));
         }
 
-        if (__CLASS__ !== static::class || 36 !== \strlen($uuid)) {
-            return new static($uuid);
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uuid_create') && $uid = createUuid($uuid)) {
+            return $uid;
         }
 
-        if (!\in_array($uuid[19], ['8', '9', 'a', 'b', 'A', 'B'], true)) {
+        if (36 !== \strlen($uuid) && 36 !== \strlen($uuid = self::transformToRfc9562($uuid, self::FORMAT_ALL)) || !\in_array($uuid[19], ['8', '9', 'a', 'b', 'A', 'B'], true)) {
             if (self::NIL === $uuid) {
                 return new NilUuid();
             }
 
-            if (self::MAX === strtr($uuid, 'F', 'f')) {
+            if (36 === \strlen($uuid) && self::MAX === strtr($uuid, 'F', 'f')) {
                 return new MaxUuid();
             }
 
             return new self($uuid);
         }
 
-        return match ((int) $uuid[14]) {
-            UuidV1::TYPE => new UuidV1($uuid),
-            UuidV3::TYPE => new UuidV3($uuid),
-            UuidV4::TYPE => new UuidV4($uuid),
-            UuidV5::TYPE => new UuidV5($uuid),
-            UuidV6::TYPE => new UuidV6($uuid),
-            UuidV7::TYPE => new UuidV7($uuid),
-            UuidV8::TYPE => new UuidV8($uuid),
+        return match ($uuid[14]) {
+            '1' => new UuidV1($uuid),
+            '3' => new UuidV3($uuid),
+            '4' => new UuidV4($uuid),
+            '5' => new UuidV5($uuid),
+            '6' => new UuidV6($uuid),
+            '7' => new UuidV7($uuid),
+            '8' => new UuidV8($uuid),
             default => new self($uuid),
         };
     }
@@ -131,11 +143,15 @@ class Uuid extends AbstractUid
      */
     public static function isValid(string $uuid, int $format = self::FORMAT_RFC_9562): bool
     {
-        if (36 === \strlen($uuid) && !($format & self::FORMAT_RFC_9562)) {
+        if (36 === \strlen($uuid)) {
+            if (!($format & self::FORMAT_RFC_9562)) {
+                return false;
+            }
+        } elseif (false === $uuid = self::transformToRfc9562($uuid, $format)) {
             return false;
         }
 
-        if (false === $uuid = self::transformToRfc9562($uuid, $format)) {
+        if (36 !== \strlen($uuid)) {
             return false;
         }
 
@@ -143,11 +159,15 @@ class Uuid extends AbstractUid
             return true;
         }
 
-        if (self::MAX === strtr($uuid, 'F', 'f') && \in_array(static::class, [__CLASS__, MaxUuid::class], true)) {
+        if (\in_array($uuid[0], ['f', 'F'], true) && self::MAX === strtr($uuid, 'F', 'f') && \in_array(static::class, [__CLASS__, MaxUuid::class], true)) {
             return true;
         }
 
-        if (!preg_match('{^[0-9a-f]{8}(?:-[0-9a-f]{4}){2}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$}Di', $uuid)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uuid_normalize')) {
+            if (false === ($uuid = normalizeUuid($uuid)) || !\in_array($uuid[19], ['8', '9', 'a', 'b'], true)) {
+                return false;
+            }
+        } elseif (!preg_match('{^[0-9a-f]{8}(?:-[0-9a-f]{4}){2}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$}Di', $uuid)) {
             return false;
         }
 
@@ -156,7 +176,11 @@ class Uuid extends AbstractUid
 
     public function toBinary(): string
     {
-        return hex2bin(str_replace('-', '', $this->uid));
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uuid_to_binary') && null !== $binary = uuidToBinary($this->uid)) {
+            return $binary;
+        }
+
+        return (string) hex2bin(strtr($this->uid, ['-' => '']));
     }
 
     /**
@@ -198,7 +222,7 @@ class Uuid extends AbstractUid
         $inputUuid = $uuid;
         $fromBase58 = false;
         if (22 === \strlen($uuid) && 22 === strspn($uuid, BinaryUtil::BASE58['']) && $format & self::FORMAT_BASE_58) {
-            if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uuid, 36)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uid_convert') && null !== $converted = symfony_rust_uid_convert($uuid, 36)) {
                 return $converted;
             }
 
@@ -208,18 +232,16 @@ class Uuid extends AbstractUid
 
         // base-58 are always transformed to binary string, but they must only be valid when the format is FORMAT_BASE_58
         if (16 === \strlen($uuid) && $format & self::FORMAT_BINARY || $fromBase58 && $format & self::FORMAT_BASE_58) {
-            if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uuid, 36)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uid_convert') && null !== $converted = symfony_rust_uid_convert($uuid, 36)) {
                 return $converted;
             }
 
             // don't use uuid_unparse(), it's slower
-            $uuid = bin2hex($uuid);
-            $uuid = substr_replace($uuid, '-', 8, 0);
-            $uuid = substr_replace($uuid, '-', 13, 0);
-            $uuid = substr_replace($uuid, '-', 18, 0);
-            $uuid = substr_replace($uuid, '-', 23, 0);
-        } elseif (26 === \strlen($uuid) && Ulid::isValid($uuid) && $format & self::FORMAT_BASE_32) {
-            if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert(strtoupper($uuid), 36)) {
+            return substr_replace(substr_replace(substr_replace(substr_replace(bin2hex($uuid), '-', 8, 0), '-', 13, 0), '-', 18, 0), '-', 23, 0);
+        }
+
+        if (26 === \strlen($uuid) && Ulid::isValid($uuid) && $format & self::FORMAT_BASE_32) {
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uid_convert') && null !== $converted = symfony_rust_uid_convert(strtoupper($uuid), 36)) {
                 return $converted;
             }
 

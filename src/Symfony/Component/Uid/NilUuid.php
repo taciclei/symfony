@@ -20,6 +20,6 @@ class NilUuid extends Uuid
 
     public function __construct()
     {
-        $this->uid = parent::NIL;
+        $this->uid = Uuid::NIL;
     }
 }

@@ -36,6 +36,7 @@ unsafe extern "C" fn startup(kind: i32, number: i32) -> i32 {
             crate::dependency_injection::lookup::register,
             crate::dependency_injection::reset_call::register,
             crate::http_kernel::router_listener::register,
+            crate::uid::create::register,
         ] {
             let result = register();
             if result != 0 {

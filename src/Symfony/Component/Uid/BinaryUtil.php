@@ -46,11 +46,6 @@ class BinaryUtil
     private const TIME_OFFSET_COM1 = "\xfe\x4d\xe2\x2d\xec\x7e\xbf\xff";
     private const TIME_OFFSET_COM2 = "\xfe\x4d\xe2\x2d\xec\x7e\xc0\x00";
 
-    /**
-     * Whether the symfony_rust extension can convert the identifiers.
-     */
-    public static ?bool $useRust = null;
-
     public static function toBase(string $bytes, array $map): string
     {
         $base = \strlen($alphabet = $map['']);

@@ -13,6 +13,9 @@ namespace Symfony\Component\Uid;
 
 use Symfony\Component\Uid\Exception\InvalidArgumentException;
 
+use function symfony_rust_ulid_create as createUlid;
+use function symfony_rust_ulid_to_binary as ulidToBinary;
+
 /**
  * A ULID is lexicographically sortable and contains a 48-bit timestamp and 80-bit of crypto-random entropy.
  *
@@ -49,7 +52,7 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
 
             if (self::MAX === $this->uid) {
                 $this->uid = self::MAX;
-            } elseif (!self::isValid($ulid)) {
+            } elseif (26 !== \strlen($ulid) || !self::isValid($ulid)) {
                 throw new InvalidArgumentException('Invalid ULID.', $ulid);
             }
         }
@@ -62,11 +65,15 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
     {
         $format = \func_num_args() > 1 ? (int) func_get_arg(1) : self::FORMAT_BASE_32;
 
-        if (26 === \strlen($ulid) && !($format & self::FORMAT_BASE_32)) {
+        if (26 === \strlen($ulid)) {
+            if (!($format & self::FORMAT_BASE_32)) {
+                return false;
+            }
+        } elseif (false === $ulid = self::transformToBase32($ulid, $format)) {
             return false;
         }
 
-        if (false === $ulid = self::transformToBase32($ulid, $format)) {
+        if (26 !== \strlen($ulid)) {
             return false;
         }
 
@@ -84,10 +91,6 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
             return false;
         }
 
-        if (26 !== \strlen($ulid)) {
-            return false;
-        }
-
         if (26 !== strspn($ulid, '0123456789ABCDEFGHJKMNPQRSTVWXYZabcdefghjkmnpqrstvwxyz')) {
             return false;
         }
@@ -97,28 +100,33 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
 
     public static function fromString(string $ulid): static
     {
-        if (36 === \strlen($ulid) && preg_match('{^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$}Di', $ulid)) {
-            $ulid = hex2bin(str_replace('-', '', $ulid));
-        } elseif (22 === \strlen($ulid) && 22 === strspn($ulid, BinaryUtil::BASE58[''])) {
-            if (!(BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) || null === $converted = symfony_rust_uid_convert($ulid, 16)) {
-                $converted = str_pad(BinaryUtil::fromBase($ulid, BinaryUtil::BASE58), 16, "\0", \STR_PAD_LEFT);
+        if (\defined('SYMFONY_RUST_ABI_1') && __CLASS__ === static::class && \function_exists('symfony_rust_ulid_create') && $uid = createUlid($ulid)) {
+            return $uid;
+        }
+
+        if (self::NIL !== $ulid && 16 !== \strlen($ulid)) {
+            if (36 === \strlen($ulid) && preg_match('{^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$}Di', $ulid)) {
+                $ulid = hex2bin(strtr($ulid, ['-' => '']));
+            } elseif (22 === \strlen($ulid) && 22 === strspn($ulid, BinaryUtil::BASE58[''])) {
+                if (!(\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uid_convert')) || null === $converted = symfony_rust_uid_convert($ulid, 16)) {
+                    $converted = str_pad(BinaryUtil::fromBase($ulid, BinaryUtil::BASE58), 16, "\0", \STR_PAD_LEFT);
+                }
+                $ulid = $converted;
             }
-            $ulid = $converted;
+
+            if (16 !== \strlen($ulid)) {
+                return self::MAX === strtr($ulid, 'z', 'Z') ? new MaxUlid() : new static($ulid);
+            }
         }
 
-        if (16 !== \strlen($ulid)) {
-            return match (strtr($ulid, 'z', 'Z')) {
-                self::NIL => new NilUlid(),
-                self::MAX => new MaxUlid(),
-                default => new static($ulid),
-            };
-        }
-
-        $ulid = self::binaryToBase32($ulid);
-
-        if (self::NIL === $ulid) {
+        if (self::NIL === $ulid || "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0" === $ulid) {
             return new NilUlid();
         }
+
+        if (!(\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uid_convert')) || null === $converted = symfony_rust_uid_convert($ulid, 26)) {
+            $converted = self::binaryToBase32($ulid);
+        }
+        $ulid = $converted;
 
         if (self::MAX === $ulid) {
             return new MaxUlid();
@@ -132,8 +140,8 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
 
     public function toBinary(): string
     {
-        if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($this->uid, 16)) {
-            return $converted;
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_ulid_to_binary') && null !== $binary = ulidToBinary($this->uid)) {
+            return $binary;
         }
 
         $ulid = strtr($this->uid, 'ABCDEFGHJKMNPQRSTVWXYZ', 'abcdefghijklmnopqrstuv');
@@ -294,7 +302,7 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
         if (16 === \strlen($ulid) && ($format & self::FORMAT_BINARY || $fromBase58 && $format & self::FORMAT_BASE_58)) {
             $ulid = self::binaryToBase32($ulid);
         } elseif (36 === \strlen($ulid) && preg_match('{^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$}Di', $ulid) && $format & self::FORMAT_RFC_4122) {
-            $ulid = self::binaryToBase32(hex2bin(str_replace('-', '', $ulid)));
+            $ulid = self::binaryToBase32(hex2bin(strtr($ulid, ['-' => ''])));
         }
 
         if ($inputUlid === $ulid && !($format & self::FORMAT_BASE_32)) {
@@ -325,7 +333,7 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
 
     private static function binaryToBase32(string $ulid): string
     {
-        if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($ulid, 26)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uid_convert') && null !== $converted = symfony_rust_uid_convert($ulid, 26)) {
             return $converted;
         }
 
