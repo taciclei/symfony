@@ -38,6 +38,37 @@ The same API over HTTP, in requests per second with four PHP processes behind Ca
 
 **The extension needs a process that keeps the application in memory**, such as the application server of this repository or FrankenPHP in worker mode. PHP-FPM starts the application again for each request: the list gains 27%, one product 5%, and a new order is 3% slower than with the original Symfony. The differences of a few percent are close to the variation between rounds.
 
+### Two real applications
+
+Requests of two applications that we did not write or change, in a process that stays in memory. The figures are millions of processor instructions, which vary less than times on a busy computer. The responses are identical.
+
+The [API Platform demo](https://github.com/api-platform/demo):
+
+| Request | Original Symfony | This fork, no extension | This fork, with the extension | Instructions saved |
+| --- | ---: | ---: | ---: | ---: |
+| 30 books, JSON-LD | 42.9 | 42.5 | **38.4** | 10% |
+| 30 books, JSON | 59.5 | 59.0 | **53.4** | 10% |
+| 30 reviews | 50.8 | 50.3 | **44.0** | 13% |
+| Search | 50.4 | 50.1 | **45.8** | 9% |
+| One book | 3.55 | 3.55 | **2.74** | 23% |
+| New review | 16.8 | 16.7 | **15.1** | 10% |
+| Invalid review (422) | 6.65 | 6.62 | **5.57** | 16% |
+| Unknown book (404) | 2.54 | 2.53 | **1.70** | 33% |
+
+[Symfony Demo](https://github.com/symfony/demo), whose pages are HTML:
+
+| Request | Original Symfony | This fork, no extension | This fork, with the extension | Instructions saved |
+| --- | ---: | ---: | ---: | ---: |
+| Home | 4.96 | 4.96 | **4.32** | 13% |
+| List of posts | 17.2 | 17.2 | **15.8** | 8% |
+| One post | 16.1 | 16.1 | **15.4** | 5% |
+| Search | 7.81 | 7.80 | **7.10** | 9% |
+| Admin, form | 16.7 | 16.7 | **16.0** | 5% |
+| New comment | 15.2 | 15.1 | **15.0** | 1% |
+| Unknown page (404) | 5.29 | 5.28 | **4.68** | 12% |
+
+These applications gain less than the small API above, because Doctrine, Twig, API Platform and the code of the application stay in PHP.
+
 ### Components
 
 Single calls, in µs. A dash means that this suite does not measure the fork without the extension.
@@ -53,19 +84,19 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Validator | Validate a basket of 50 lines and its callback | 275 | 262 | 12.7 | 95% |
 | Validator | Validate an array with `Collection` | 21.5 | 19.8 | 1.25 | 94% |
 | ObjectMapper | Map 100 objects | 1,226 | 1,101 | 165 | 86% |
-| PropertyAccess | Read a nested property | 0.98 | 0.98 | 0.36 | 62% |
+| PropertyAccess | Read a nested property | 1.00 | 0.95 | 0.16 | 84% |
 | Yaml | Parse a file of 20 services | 574 | 571 | 22.7 | 96% |
 | JsonPath | Filter 100 items | 434 | 433 | 82.2 | 81% |
 | JsonStreamer | Read a list of 1,000 objects | 11,631 | 12,208 | 5,271 | 55% |
 | JsonStreamer | Write a list of 1,000 objects | 411 | 413 | 130 | 68% |
-| Uid | Convert a UUID to base 58 | 1.66 | 1.64 | 0.23 | 86% |
+| Uid | Convert a UUID to base 58 | 1.72 | 1.68 | 0.15 | 91% |
 | Mime | Write mail headers with accents | 34.2 | 34.2 | 14.2 | 58% |
 | ErrorHandler | Prepare an exception for the log | 1.98 | 2.00 | 0.74 | 62% |
 | HttpFoundation | First request behind two private proxies | 8.49 | 8.20 | 2.73 | 68% |
 | EventDispatcher | Dispatch to one listener | 0.14 | 0.19 | 0.12 | 17% |
-| DependencyInjection | Get a shared service | 0.06 | 0.08 | 0.04 | 21% |
+| DependencyInjection | Get a shared service | 0.06 | 0.06 | 0.04 | 22% |
 | HttpKernel | Resolve a boolean controller argument | 0.23 | – | 0.12 | 49% |
-| Routing | Match a route in a deep tree | 3.57 | – | 0.29 | 92% |
+| Routing | Match a route in a deep tree | 3.36 | – | 0.30 | 91% |
 | Config | Validate a mixed configuration tree | 2.94 | – | 0.55 | 81% |
 
 These calls were chosen as common uses. All 2,696 measured cases, including the slower ones:
@@ -74,20 +105,20 @@ These calls were chosen as common uses. All 2,696 measured cases, including the 
 | --- | ---: | ---: | ---: |
 | [EventDispatcher](rust/PERFORMANCE.md#event-dispatcher) | 28 of 29 | 1 | 28% |
 | [HttpFoundation](rust/PERFORMANCE.md#http-foundation) | 783 of 787 | 4 | 35% |
-| [Routing](rust/PERFORMANCE.md#routing) | 1101 of 1102 | 1 | 28% |
+| [Routing](rust/PERFORMANCE.md#routing) | 1102 of 1102 | 0 | 43% |
 | [HttpKernel](rust/PERFORMANCE.md#kernel-events) | 119 of 121 | 2 | 29% |
 | [Config](rust/PERFORMANCE.md#config-resources) | 80 of 81 | 1 | 51% |
-| [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 40% |
+| [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 39% |
 | [Serializer](rust/PERFORMANCE.md#serializer-calls) | 20 of 20 | 0 | 86% |
 | [Validator](rust/PERFORMANCE.md#validator-calls) | 10 of 11 | 1 | 94% |
-| [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 4 of 4 | 0 | 32% |
+| [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 3 of 4 | 1 | 69% |
 | [Yaml](rust/PERFORMANCE.md#yaml-calls) | 3 of 4 | 1 | 47% |
 | [JsonPath](rust/PERFORMANCE.md#json-path-calls) | 8 of 8 | 0 | 69% |
 | [JsonStreamer](rust/PERFORMANCE.md#json-streamer-calls) | 9 of 9 | 0 | 51% |
 | [Mime](rust/PERFORMANCE.md#mime-calls) | 5 of 5 | 0 | 39% |
 | [ErrorHandler](rust/PERFORMANCE.md#error-calls) | 3 of 3 | 0 | 38% |
 | [ObjectMapper](rust/PERFORMANCE.md#object-mapper-calls) | 7 of 7 | 0 | 86% |
-| [Uid](rust/PERFORMANCE.md#uid-calls) | 8 of 8 | 0 | 70% |
+| [Uid](rust/PERFORMANCE.md#uid-calls) | 8 of 8 | 0 | 80% |
 
 The slowest results are the error for an invalid parameter read through a property hook (15% more time), a dispatch without listeners (8%, or 6 ns), the error for an invalid uploaded file (6%) and a controller without arguments (5%, or 5 ns). Starting a kernel takes 10 to 12% more time.
 
@@ -109,7 +140,7 @@ Times are in µs, in a process that has already made the same call. These change
 
 [Packages](rust/PACKAGE.md#install) explains how to install the Linux binaries for PHP 8.5, and [taciclei/symfony-rust](https://github.com/taciclei/symfony-rust) how to install them with PIE. The extension does nothing with the official Symfony packages: the application must use those of this fork.
 
-Measured from 27 to 29 December 2026 with PHP 8.5.6 and OPcache on an Apple M1 Max, while other programs were running. Whole requests are medians of 9 runs in memory and of 9 rounds over HTTP, where the load generator shared the machine. The HTTP figures predate the latest changes. [Performance by component](rust/PERFORMANCE.md) gives every measurement of the components with its samples, and [Symfony Rust core](rust/README.md) describes the implementation.
+Measured from 27 to 30 December 2026 with PHP 8.5.6 and OPcache on an Apple M1 Max, while other programs were running. Whole requests of the small API are medians of 9 runs in memory and of 9 rounds over HTTP, where the load generator shared the machine. Those of the two applications are medians of 50 and of twice 40 requests. The HTTP figures predate the latest changes. [Performance by component](rust/PERFORMANCE.md) gives every measurement of the components with its samples, and [Symfony Rust core](rust/README.md) describes the implementation.
 
 Installation
 ------------

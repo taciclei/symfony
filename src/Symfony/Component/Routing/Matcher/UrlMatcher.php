@@ -385,7 +385,11 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
      */
     protected function mergeDefaults(array $params, array $defaults): array
     {
-        if ($params && \defined('SYMFONY_RUST_ABI_1') && null !== $merged = mergeCaptures($params, $defaults)) {
+        if (!$params) {
+            return $defaults;
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $merged = mergeCaptures($params, $defaults)) {
             return $merged;
         }
 
