@@ -180,7 +180,7 @@ class Uuid extends AbstractUid
             return $binary;
         }
 
-        return hex2bin(strtr($this->uid, ['-' => '']));
+        return (string) hex2bin(strtr($this->uid, ['-' => '']));
     }
 
     /**
