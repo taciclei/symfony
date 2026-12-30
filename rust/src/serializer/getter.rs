@@ -86,7 +86,7 @@ impl Property {
 }
 
 /// Borrow the property of a decision of `decide()`, if the getter would return it.
-pub(super) fn read(data: &Zval, reading: i64) -> Option<&Zval> {
+pub(crate) fn read(data: &Zval, reading: i64) -> Option<&Zval> {
     let object = data.dereference().object()?;
     let offset = usize::try_from(reading & 0xFFFF_FFFF).ok()?;
     // SAFETY: The plan belongs to this class, which describes the slot. An
@@ -99,11 +99,16 @@ pub(super) fn read(data: &Zval, reading: i64) -> Option<&Zval> {
 
 /// Borrow the property behind the getter that the accessor has chosen.
 pub(crate) fn follow<'a>(data: &'a Zval, info: &Zval) -> Option<&'a Zval> {
+    read(data, examine(data, info)?)
+}
+
+/// The property behind this getter, in the form that `read()` accepts.
+pub(crate) fn examine(data: &Zval, info: &Zval) -> Option<i64> {
     let object = data.dereference().object()?;
     // SAFETY: A live object keeps its class.
     let class = unsafe { object.ce.as_ref()? };
     let (offset, types) = resolve(object, class, info)?;
-    read(data, i64::from(offset) | i64::from(types) << 32)
+    Some(i64::from(offset) | i64::from(types) << 32)
 }
 
 /// Decide how to read an attribute, once the accessor has chosen its method.

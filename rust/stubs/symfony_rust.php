@@ -3708,3 +3708,73 @@ function symfony_rust_json_stream_chunk(int $plan, #[SensitiveParameter] mixed $
 function symfony_rust_json_stream_error(int $plan): string
 {
 }
+
+/**
+ * Returns the accessor when getValue() must do the whole call, and the object when only readProperty() can read the name.
+ */
+function symfony_rust_read_value(object $accessor, #[SensitiveParameter] object|array $root, #[SensitiveParameter] mixed $path): mixed
+{
+}
+
+/**
+ * Returns the same, and PHP_INT_MIN when symfony_rust_read_last() tells what to do.
+ */
+function symfony_rust_get_value(object $accessor, #[SensitiveParameter] object|array $root, #[SensitiveParameter] mixed $path): mixed
+{
+}
+
+/**
+ * Returns the value, or an object and the name that readProperty() must read, or null when PHP must follow the path.
+ *
+ * @return array{0: mixed, 1?: string}|null
+ */
+function symfony_rust_read_last(object $accessor, #[SensitiveParameter] object|array $root, #[SensitiveParameter] mixed $path): ?array
+{
+}
+
+/**
+ * Returns null when PHP must call supportsEncoding() and needsNormalization() for JSON.
+ *
+ * Otherwise both return true without any effect: this tells whether the encoder is a JsonEncoder.
+ */
+function symfony_rust_encodes_json(object $serializer): ?bool
+{
+}
+
+/**
+ * Returns false when the fallback converter decides.
+ */
+function symfony_rust_converted_name(object $converter, string $property, string $class, array $context): string|false|null
+{
+}
+
+/**
+ * Returns the same, or the key of the names in an array when PHP must find this name.
+ *
+ * @return string|false|array{string}|null
+ */
+function symfony_rust_name_or_key(object $converter, string $property, string $class, array $context): string|false|array|null
+{
+}
+
+/**
+ * @return array<int, bool>|null
+ */
+function symfony_rust_known_normalizers(array $cache, #[SensitiveParameter] mixed $value, ?string $format): ?array
+{
+}
+
+/**
+ * Returns 0, 1 when the attributes have nothing of their own, or 3 when some values can also skip the serializer.
+ */
+function symfony_rust_attribute_steps(object $normalizer, #[SensitiveParameter] object $data, string $class, ?string $format, array $context, ?array $metadata, array $attributes): int
+{
+}
+
+function symfony_rust_is_normalized(#[SensitiveParameter] mixed $value, object $serializer, ?string $format): bool
+{
+}
+
+function symfony_rust_child_context(object $normalizer, array $context, string $attribute): ?array
+{
+}

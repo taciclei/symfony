@@ -17,7 +17,6 @@ use Symfony\Component\Serializer\Encoder\ContextAwareDecoderInterface;
 use Symfony\Component\Serializer\Encoder\ContextAwareEncoderInterface;
 use Symfony\Component\Serializer\Encoder\DecoderInterface;
 use Symfony\Component\Serializer\Encoder\EncoderInterface;
-use Symfony\Component\Serializer\Encoder\JsonEncoder;
 use Symfony\Component\Serializer\Exception\InvalidArgumentException;
 use Symfony\Component\Serializer\Exception\LogicException;
 use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
@@ -142,12 +141,15 @@ class Serializer implements SerializerInterface, NormalizerInterface, Denormaliz
 
     final public function serialize(mixed $data, string $format, array $context = []): string
     {
-        if (!$this->supportsEncoding($format, $context)) {
+        // true for a JsonEncoder, false for another encoder that needs normalized values, and null when PHP must ask
+        $json = \defined('SYMFONY_RUST_ABI_1') && 'json' === $format && \function_exists('symfony_rust_encodes_json') ? symfony_rust_encodes_json($this) : null;
+
+        if (null === $json && !$this->supportsEncoding($format, $context)) {
             throw new UnsupportedFormatException(\sprintf('Serialization for the format "%s" is not supported.', $format));
         }
 
-        if ($this->encoder->needsNormalization($format, $context)) {
-            if (JsonEncoder::FORMAT === $format && !\is_scalar($data) && [] !== $data && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_serialize_json') && null !== $json = symfony_rust_serialize_json($this, $data, $format, $context)) {
+        if (null !== $json || $this->encoder->needsNormalization($format, $context)) {
+            if ($json && !\is_scalar($data) && $data && \function_exists('symfony_rust_serialize_json') && null !== $json = symfony_rust_serialize_json($this, $data, $format, $context)) {
                 // An array gives the value whose error is reported by json_encode()
                 return \is_string($json) ? $json : $this->encode($json[0], $format, $context);
             }
@@ -180,7 +182,7 @@ class Serializer implements SerializerInterface, NormalizerInterface, Denormaliz
             return $data;
         }
 
-        if (\is_array($data) && !$data && ($context[self::EMPTY_ARRAY_AS_OBJECT] ?? $this->defaultContext[self::EMPTY_ARRAY_AS_OBJECT] ?? false)) {
+        if ([] === $data && ($context[self::EMPTY_ARRAY_AS_OBJECT] ?? $this->defaultContext[self::EMPTY_ARRAY_AS_OBJECT] ?? false)) {
             return new \ArrayObject();
         }
 
@@ -189,7 +191,7 @@ class Serializer implements SerializerInterface, NormalizerInterface, Denormaliz
                 return new \ArrayObject();
             }
 
-            if (\is_array($data) && 1 < \count($data) && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_normalize_list') && null !== $normalized = symfony_rust_normalize_list($this, $data, $format, $context)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && \is_array($data) && 1 < \count($data) && \function_exists('symfony_rust_normalize_list') && null !== $normalized = symfony_rust_normalize_list($this, $data, $format, $context)) {
                 return $normalized;
             }
 
@@ -308,12 +310,14 @@ class Serializer implements SerializerInterface, NormalizerInterface, Denormaliz
         if (\is_object($data)) {
             $type = $data::class;
             $genericType = 'object';
-        } else {
+            $known = $this->normalizerCache[$format ?? ''][$type] ?? null;
+        } elseif (!\defined('SYMFONY_RUST_ABI_1') || !\function_exists('symfony_rust_known_normalizers') || null === $known = symfony_rust_known_normalizers($this->normalizerCache, $data, $format)) {
             $type = 'native-'.\gettype($data);
             $genericType = '*';
+            $known = $this->normalizerCache[$format ?? ''][$type] ?? null;
         }
 
-        if (!isset($this->normalizerCache[$format ?? ''][$type])) {
+        if (null === $known) {
             if (null !== $this->sharedCacheKey && isset(self::$sharedNormalizerCache[$this->sharedCacheKey][$format ?? ''][$type])) {
                 $this->normalizerCache[$format ?? ''][$type] = self::$sharedNormalizerCache[$this->sharedCacheKey][$format ?? ''][$type];
             } else {
@@ -355,9 +359,11 @@ class Serializer implements SerializerInterface, NormalizerInterface, Denormaliz
                     self::$sharedNormalizerCache[$this->sharedCacheKey][$format ?? ''][$type] = $this->normalizerCache[$format ?? ''][$type];
                 }
             }
+
+            $known = $this->normalizerCache[$format ?? ''][$type];
         }
 
-        foreach ($this->normalizerCache[$format ?? ''][$type] as $k => $cached) {
+        foreach ($known as $k => $cached) {
             $normalizer = $this->normalizers[$k];
             if ($cached || $normalizer->supportsNormalization($data, $format, $context)) {
                 return $normalizer;

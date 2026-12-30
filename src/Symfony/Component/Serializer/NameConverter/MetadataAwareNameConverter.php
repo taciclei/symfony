@@ -58,24 +58,33 @@ final class MetadataAwareNameConverter implements NameConverterInterface
     public function normalize(string $propertyName, ?string $class = null, ?string $format = null, array $context = []): string
     {
         // stdClass has no metadata and its properties can have any name
-        if (null === $class || \stdClass::class === $class) {
+        if (\stdClass::class === $class || null === $class) {
             return $this->normalizeFallback($propertyName, $class, $format, $context);
         }
 
-        $cacheKey = $this->getCacheKey($class, $context);
-
-        if (1000 < \count($this->normalizeCache[$cacheKey] ?? [])) {
-            // stop memory leak if there are many keys
-            $this->normalizeCache[$cacheKey] = \array_slice($this->normalizeCache[$cacheKey], 500, null, true);
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_name_or_key') && null !== $name = symfony_rust_name_or_key($this, $propertyName, $class, $context)) {
+            if (!\is_array($name)) {
+                return false !== $name ? $name : $this->normalizeFallback($propertyName, $class, $format, $context);
+            }
+            [$cacheKey] = $name;
+        } else {
+            $cacheKey = $this->getCacheKey($class, $context);
         }
 
-        if (null !== $this->sharedCacheKey && 1000 < \count(self::$sharedNormalizeCache[$this->sharedCacheKey][$cacheKey] ?? [])) {
-            self::$sharedNormalizeCache[$this->sharedCacheKey][$cacheKey] = \array_slice(self::$sharedNormalizeCache[$this->sharedCacheKey][$cacheKey], 500, null, true);
-        }
+        if (null === $name = $this->normalizeCache[$cacheKey][$propertyName] ?? null) {
+            if (1000 < \count($this->normalizeCache[$cacheKey] ?? [])) {
+                // stop memory leak if there are many keys
+                $this->normalizeCache[$cacheKey] = \array_slice($this->normalizeCache[$cacheKey], 500, null, true);
+            }
 
-        $name = $this->normalizeCache[$cacheKey][$propertyName] ??= null === $this->sharedCacheKey
-            ? $this->getCacheValueForNormalization($propertyName, $class, $context) ?? false
-            : self::$sharedNormalizeCache[$this->sharedCacheKey][$cacheKey][$propertyName] ??= $this->getCacheValueForNormalization($propertyName, $class, $context) ?? false;
+            if (null !== $this->sharedCacheKey && 1000 < \count(self::$sharedNormalizeCache[$this->sharedCacheKey][$cacheKey] ?? [])) {
+                self::$sharedNormalizeCache[$this->sharedCacheKey][$cacheKey] = \array_slice(self::$sharedNormalizeCache[$this->sharedCacheKey][$cacheKey], 500, null, true);
+            }
+
+            $name = $this->normalizeCache[$cacheKey][$propertyName] = null === $this->sharedCacheKey
+                ? $this->getCacheValueForNormalization($propertyName, $class, $context) ?? false
+                : self::$sharedNormalizeCache[$this->sharedCacheKey][$cacheKey][$propertyName] ??= $this->getCacheValueForNormalization($propertyName, $class, $context) ?? false;
+        }
 
         return false !== $name ? $name : $this->normalizeFallback($propertyName, $class, $format, $context);
     }
@@ -105,6 +114,7 @@ final class MetadataAwareNameConverter implements NameConverterInterface
             return null;
         }
 
+        $metadata = $attributesMetadata[$propertyName];
         $contextGroups = (array) ($context[AbstractNormalizer::GROUPS] ?? []);
 
         if ($context[AbstractNormalizer::ENABLE_DEFAULT_GROUPS] ?? false) {
@@ -114,11 +124,11 @@ final class MetadataAwareNameConverter implements NameConverterInterface
             }
         }
 
-        if (null !== $attributesMetadata[$propertyName]->getSerializedName($contextGroups) && null !== $attributesMetadata[$propertyName]->getSerializedPath($contextGroups)) {
+        if (null !== $metadata->getSerializedName($contextGroups) && null !== $metadata->getSerializedPath($contextGroups)) {
             throw new LogicException(\sprintf('Found SerializedName and SerializedPath attributes on property "%s" of class "%s".', $propertyName, $class));
         }
 
-        return $attributesMetadata[$propertyName]->getSerializedName($contextGroups) ?? null;
+        return $metadata->getSerializedName($contextGroups) ?? null;
     }
 
     private function normalizeFallback(string $propertyName, ?string $class = null, ?string $format = null, array $context = []): string
@@ -198,6 +208,6 @@ final class MetadataAwareNameConverter implements NameConverterInterface
     private function getCacheKey(string $class, array $context): string
     {
         // the cache_key of the context isn't used since it changes with each nesting path
-        return $class.hash('xxh128', serialize($context[AbstractNormalizer::GROUPS] ?? []).serialize($context[AbstractNormalizer::ENABLE_DEFAULT_GROUPS] ?? false));
+        return $class.hash('xxh128', serialize($context[AbstractNormalizer::GROUPS] ?? []).(isset($context[AbstractNormalizer::ENABLE_DEFAULT_GROUPS]) ? serialize($context[AbstractNormalizer::ENABLE_DEFAULT_GROUPS]) : 'b:0;'));
     }
 }

@@ -15,7 +15,7 @@ use crate::registry::{copy, insert};
 use crate::values::{Entry, Layout, packed, visit};
 use ext_php_rs::boxed::ZBox;
 use ext_php_rs::exception::{PhpException, PhpResult, throw_object};
-use ext_php_rs::ffi::{zend_fetch_function_str, zend_function};
+use ext_php_rs::ffi::{IS_FALSE, IS_NULL, IS_TRUE, zend_fetch_function_str, zend_function};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
@@ -41,13 +41,40 @@ const INFINITE: i64 = 7;
 /// The type of a class that PHP code declares.
 const USER_CLASS: c_char = 2;
 
+type Path = (
+    Cell<Layout<1>>,
+    Cell<Layout<2>>,
+    Cell<Layout<0>>,
+    Cell<*const ClassEntry>,
+    Cell<(*const ZendObject, u32, bool)>,
+);
+
 thread_local! {
     static ENCODERS: Cell<(Layout<1>, Layout<2>, Layout<2>, Layout<1>)> =
         const { Cell::new((Layout::EMPTY, Layout::EMPTY, Layout::EMPTY, Layout::EMPTY)) };
+    // The serializer, its chain of encoders and the encoder of JSON.
+    // Then the class of another encoder, which accepts normalized values, and
+    // the last serializer whose encoders PHP must ask, and whether it always must.
+    static PATH: Path = const {
+        (
+            Cell::new(Layout::EMPTY),
+            Cell::new(Layout::EMPTY),
+            Cell::new(Layout::EMPTY),
+            Cell::new(std::ptr::null()),
+            Cell::new((std::ptr::null(), 0, false)),
+        )
+    };
 }
 
 pub(super) fn reset() {
     ENCODERS.set((Layout::EMPTY, Layout::EMPTY, Layout::EMPTY, Layout::EMPTY));
+    PATH.with(|(serializer, chain, encoder, other, asked)| {
+        serializer.set(Layout::EMPTY);
+        chain.set(Layout::EMPTY);
+        encoder.set(Layout::EMPTY);
+        other.set(std::ptr::null());
+        asked.set((std::ptr::null(), 0, false));
+    });
 }
 
 unsafe extern "C" {
@@ -90,6 +117,128 @@ pub(super) fn names(names: &[Zval]) -> Zval {
     Zval::from(plain)
 }
 
+/// The encoder that a chain gives JSON to, like `getEncoder()`.
+#[inline]
+fn chosen<'a>(encoders: &'a Zval, formats: &Zval) -> Option<&'a Zval> {
+    let encoders = encoders.array()?;
+    let Some(index) = find_bytes(formats.array()?, b"json") else {
+        return choose(encoders);
+    };
+    encoders
+        .get_index(index.long()?)
+        .map(Zval::dereference)
+        .or_else(|| choose(encoders))
+}
+
+/// PHP asks the encoders in order, unless their classes tell the answer.
+#[inline(never)]
+fn choose(encoders: &ZendHashTable) -> Option<&Zval> {
+    let mut encoder = None;
+    visit(encoders, |entry| {
+        let value = entry.value.dereference();
+        // SAFETY: A live object keeps its class, and the class its name.
+        let name = value
+            .object()
+            .and_then(|object| unsafe { (*object.ce).name.as_ref() })
+            .map_or(&[][..], ZendStr::as_bytes);
+        if name == ENCODER.as_bytes() {
+            encoder = Some(value);
+        }
+        name.strip_prefix(br"Symfony\Component\Serializer\Encoder\")
+            .is_some_and(|name| matches!(name, b"XmlEncoder" | b"CsvEncoder" | b"YamlEncoder"))
+    });
+    encoder
+}
+
+/// Whether `needsNormalization()` only looks at the class of this encoder.
+fn plain(class: &ClassEntry) -> bool {
+    const AWARE: &[u8] = br"Symfony\Component\Serializer\Encoder\NormalizationAwareInterface";
+    const TRACEABLE: &[u8] = br"Symfony\Component\Serializer\Debug\TraceableEncoder";
+    let named = |class: &ClassEntry, name| {
+        // SAFETY: A class keeps its name.
+        unsafe { class.name.as_ref() }.is_some_and(|known| known.as_bytes() == name)
+    };
+    // SAFETY: The engine linked the parents and the interfaces of the class
+    // of a live object.
+    unsafe {
+        let interfaces: &[*mut ClassEntry] = match class.num_interfaces as usize {
+            0 => &[],
+            count => std::slice::from_raw_parts(class.__bindgen_anon_3.interfaces, count),
+        };
+        !interfaces
+            .iter()
+            .any(|interface| interface.as_ref().is_none_or(|known| named(known, AWARE)))
+            && !std::iter::successors(Some(class), |class| class.__bindgen_anon_1.parent.as_ref())
+                .any(|class| named(class, TRACEABLE))
+    }
+}
+
+/// What an exact serializer knows about its encoder of JSON: true for an exact
+/// JsonEncoder, false for another one that accepts normalized values. PHP asks
+/// the encoders whose answer depends on the context each time, or null.
+fn encodes(serializer: &Zval) -> Zval {
+    let read = || {
+        PATH.with(|(serializers, chains, exact, other, asked)| {
+            let object = serializer.object()?;
+            // Another serializer at the same place only loses time.
+            let identity = (std::ptr::from_ref(object), object.handle, true);
+            if asked.get() == identity {
+                return None;
+            }
+            let [chain] =
+                Layout::read(serializers, serializer, SERIALIZER.as_bytes(), ["encoder"])?;
+            let [encoders, formats] = Layout::read(
+                chains,
+                chain,
+                CHAIN.as_bytes(),
+                ["encoders", "encoderByFormat"],
+            )?;
+            // A lazy serializer has no encoders yet.
+            encoders.array()?;
+            let known = chosen(encoders, formats).and_then(|encoder| {
+                let class = encoder.object()?.ce.cast_const();
+                if std::ptr::eq(other.get(), class) {
+                    return Some(false);
+                }
+                if Layout::read(exact, encoder, ENCODER.as_bytes(), []).is_some() {
+                    return Some(true);
+                }
+                // SAFETY: A live object keeps its class.
+                plain(unsafe { class.as_ref()? }).then(|| {
+                    other.set(class);
+                    false
+                })
+            });
+            if known.is_none() {
+                // PHP can remember its choice after the first call only.
+                let (place, handle, _) = identity;
+                let (known_place, known_handle, _) = asked.get();
+                let again = std::ptr::eq(place, known_place) && handle == known_handle;
+                asked.set((place, handle, again));
+            }
+            known
+        })
+    };
+    let mut result = Zval::null();
+    if let Some(known) = read() {
+        result.set_bool(known);
+    }
+    result
+}
+
+crate::frameless::frameless!(
+    ENCODES,
+    c"symfony_rust_encodes_json",
+    1 << IS_TRUE | 1 << IS_FALSE | 1 << IS_NULL,
+    encodes,
+    serializer: c"serializer"
+);
+
+/// Declare the functions that opcache calls without a frame.
+pub(super) fn register_direct() -> i32 {
+    ENCODES.register()
+}
+
 /// The options of json_encode(), if only the classes of Symfony encode the
 /// value and Rust knows these options.
 fn flags(serializer: &Zval, context: &ZendHashTable) -> Option<i64> {
@@ -112,9 +261,7 @@ fn flags(serializer: &Zval, context: &ZendHashTable) -> Option<i64> {
         let [chain] = read(&mut known.0, serializer, SERIALIZER, ["encoder"])?;
         let [encoders, formats] =
             read(&mut known.1, chain, CHAIN, ["encoders", "encoderByFormat"])?;
-        // PHP asks the encoders whose answer depends on the context.
-        let index = find_bytes(formats.array()?, b"json")?.long()?;
-        let encoder = encoders.array()?.get_index(index)?.dereference();
+        let encoder = chosen(encoders, formats)?;
         let [defaults, encode] = read(
             &mut known.2,
             encoder,
@@ -403,7 +550,11 @@ impl Writer<'_> {
     /// Normalize a value that the caller holds, and tell whether it is null.
     fn value(&mut self, value: &Zval) -> PhpResult<bool> {
         let result = if let Some(kind) = kind(value) {
-            self.run.supported(kind, value)?
+            if self.run.deep(value) {
+                Some(self.run.php(copy(value))?)
+            } else {
+                self.run.supported(kind, value)?
+            }
         } else {
             if self.known(value)? {
                 return Ok(false);
@@ -443,9 +594,6 @@ impl Writer<'_> {
         };
         if array.is_empty() && self.run.empty_as_object() {
             self.text.extend_from_slice(b"{}");
-        } else if self.run.depth >= DEPTH && !array.is_empty() {
-            let result = self.run.php(copy(value))?;
-            self.result(result)?;
         } else {
             self.run.depth += 1;
             self.items(array, |writer, item| {

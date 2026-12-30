@@ -3,12 +3,13 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::{
     IS_ARRAY, IS_DOUBLE, IS_FALSE, IS_LONG, IS_NULL, IS_STRING, IS_TRUE, zend_hash_add,
     zend_hash_find, zend_hash_index_find, zend_hash_index_update, zend_hash_str_find,
+    zend_throw_exception,
 };
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
 use std::cell::{Cell, OnceCell};
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, CString, c_char};
 
 use crate::registry::{copy, insert, pending_exception};
 use crate::values::{Layout, declared_field, lookup_string, packed, slot, visit};
@@ -17,7 +18,9 @@ mod csv;
 mod date;
 mod denormalize;
 pub(crate) mod getter;
+mod inherited;
 mod json;
+mod names;
 mod xml;
 
 const OBJECT: &str = r"Symfony\Component\Serializer\Normalizer\ObjectNormalizer";
@@ -31,7 +34,7 @@ const COUNTERS: &str = "circular_reference_limit_counters";
 // Leave deeper graphs to PHP, which checks its own stack limit.
 const DEPTH: usize = 64;
 // The marks of a lazy object, in its extra flags.
-const LAZY: u32 = 3 << 30;
+pub(crate) const LAZY: u32 = 3 << 30;
 
 thread_local! {
     static DATES_LAYOUT: Cell<Layout<1>> = const { Cell::new(Layout::EMPTY) };
@@ -49,6 +52,8 @@ pub(crate) fn reset() {
     SERIALIZER_LAYOUT.set(Layout::EMPTY);
     OWN_SLOTS.set((std::ptr::null(), [0; 3]));
     json::reset();
+    inherited::reset();
+    names::reset();
 }
 
 unsafe extern "C" {
@@ -105,7 +110,11 @@ fn entry<'a>(context: &'a Zval, name: &str) -> Option<&'a Zval> {
     find_bytes(context.array()?, name.as_bytes())
 }
 
-fn call<const N: usize>(receiver: &Zval, name: &CStr, mut args: [Zval; N]) -> PhpResult<Zval> {
+pub(crate) fn call<const N: usize>(
+    receiver: &Zval,
+    name: &CStr,
+    mut args: [Zval; N],
+) -> PhpResult<Zval> {
     let mut result = Zval::null();
     // SAFETY: Owned arguments and the receiver stay rooted during the call.
     let called = unsafe {
@@ -134,14 +143,17 @@ fn convert(converter: &Zval, method: &CStr, arguments: [Zval; 4]) -> Option<Zval
     name
 }
 
-// The caller checks that the normalizer is an ObjectNormalizer.
-fn inherited<'a>(normalizer: &'a Zval, name: &'static str) -> Option<&'a Zval> {
+// The caller checks that the normalizer extends the class of the property.
+fn inherited_slot<'a>(normalizer: &'a Zval, name: &'static str) -> Option<&'a Zval> {
     // SAFETY: The object owns the slot. The borrow ends before PHP code runs.
     unsafe {
         symfony_zend_inherited_field(normalizer.dereference(), name.as_ptr().cast(), name.len())
             .as_ref()
     }
-    .map(Zval::dereference)
+}
+
+fn inherited_field<'a>(normalizer: &'a Zval, name: &'static str) -> Option<&'a Zval> {
+    inherited_slot(normalizer, name).map(Zval::dereference)
 }
 
 // The serializer, the property accessor and the plans of an ObjectNormalizer.
@@ -555,7 +567,7 @@ impl Run {
     }
 
     fn field(&self, name: &'static str) -> Option<&Zval> {
-        inherited(&self.normalizer, name)
+        inherited_field(&self.normalizer, name)
     }
 
     // The context that normalize() would hold for the current path.
@@ -855,6 +867,11 @@ impl Run {
         supported.then_some(Some(normalizer))
     }
 
+    fn has_normalizers(&self) -> bool {
+        self.services()
+            .is_some_and(|services| !empty(Some(services[0])))
+    }
+
     // The normalizers, their two caches and the default context.
     fn services(&self) -> Option<[&Zval; 4]> {
         SERIALIZER_LAYOUT.with(|layout| {
@@ -1007,10 +1024,19 @@ impl Run {
         }
     }
 
+    // PHP continues deeper arrays, because it does not use the native stack. It
+    // asks the normalizers about them, so Rust must not have done it.
+    fn deep(&self, value: &Zval) -> bool {
+        self.depth >= DEPTH && value.array().is_some_and(|array| !array.is_empty())
+    }
+
     fn value(&mut self, value: Zval) -> PhpResult<Zval> {
         let Some(kind) = kind(&value) else {
             return self.object(value);
         };
+        if self.deep(&value) {
+            return self.php(value);
+        }
         if let Some(result) = self.supported(kind, &value)? {
             return Ok(result);
         }
@@ -1019,14 +1045,15 @@ impl Run {
         };
         if array.is_empty() {
             return if self.empty_as_object() {
-                self.php(value)
-            } else {
+                let class = ClassEntry::try_find("ArrayObject")
+                    .ok_or_else(|| PhpException::from("Missing ArrayObject class."))?;
+                Ok(class.new().into_zval(false)?)
+            } else if array.nNextFreeElement == i64::MIN {
                 Ok(value)
+            } else {
+                // PHP makes a new array, without the next key of this one.
+                Ok(Zval::new_array())
             };
-        }
-        // Leave deeper arrays to PHP too, which does not use the native stack.
-        if self.depth >= DEPTH {
-            return self.php(copy(&value));
         }
         self.depth += 1;
         let result = self.items(array);
@@ -1121,6 +1148,8 @@ impl Run {
             None if traversable(value) => return self.php(copy(value)).map(Choice::Result),
             None => match self.ask(class_name(value).map_or(b"", ZendStr::as_bytes), value)? {
                 Answer::Normalizer(normalizer) => normalizer,
+                Answer::Nobody if self.has_normalizers() => return Err(unsupported(value)?),
+                // PHP has another error for a serializer without normalizers.
                 Answer::Unknown | Answer::Nobody => {
                     return self.php(copy(value)).map(Choice::Result);
                 }
@@ -1392,6 +1421,29 @@ fn date_defaults(normalizer: &Zval) -> Option<&Zval> {
     Some(defaults)
 }
 
+/// Throw the error for an object that no normalizer supports. Asking PHP to do
+/// it would ask all the normalizers again.
+fn unsupported(value: &Zval) -> PhpResult<PhpException> {
+    const ERROR: &str = r"Symfony\Component\Serializer\Exception\NotNormalizableValueException";
+    let class = ClassEntry::try_find(ERROR)
+        .ok_or_else(|| PhpException::from("Missing serializer exception."))?;
+    // Like get_debug_type(), without the path of an anonymous class.
+    let name = class_name(value)
+        .and_then(|name| name.as_bytes().split(|byte| *byte == 0).next())
+        .unwrap_or_default();
+    let mut message = b"Could not normalize object of type \"".to_vec();
+    message.extend(name);
+    message.extend(b"\", no supporting normalizer found.");
+    let message = CString::new(message).unwrap_or_default();
+    // SAFETY: The class and the message live during this call, which copies
+    // the text. A class name does not have to be valid UTF-8.
+    unsafe {
+        zend_throw_exception(std::ptr::from_ref(class).cast_mut(), message.as_ptr(), 0);
+    }
+    pending_exception()?;
+    Ok(PhpException::from("Missing serializer exception."))
+}
+
 fn same(left: &Zval, right: &Zval) -> bool {
     match (left.dereference().object(), right.dereference().object()) {
         (Some(left), Some(right)) => std::ptr::eq(left, right),
@@ -1472,6 +1524,15 @@ pub fn symfony_rust_normalize_list(
         return Ok(None);
     };
     run.items(array).map(Some)
+}
+
+/// Declare the functions that opcache calls without a frame.
+pub(crate) fn register_direct() -> i32 {
+    [inherited::register, names::register, json::register_direct]
+        .iter()
+        .map(|register| register())
+        .find(|&error| error != 0)
+        .unwrap_or(0)
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {

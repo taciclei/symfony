@@ -972,29 +972,37 @@ without that limit.
 
 ### PropertyAccess, Cache, Security and Validator
 
-`PropertyAccessor::getValue()` follows a path with several segments in one Rust
-call when it only crosses arrays and resolved public properties. Accessors,
-hooks, optional segments, wildcards and errors stay in PHP, and nothing has run
-when Rust hands them over. Medians on macOS arm64 with PHP 8.5.6, in ns:
+`PropertyAccessor::getValue()` reads arrays, resolved public properties,
+`stdClass` properties, missing keys, wildcards on arrays and getters that only
+return a property in one [Rust call](src/property_access.rs) without a frame.
+When only the last name of a path needs PHP, such as a getter that computes its
+value, a second call gives PHP the object and the name. Optional segments, other
+hooks and accessors in the middle of a path, and errors stay in PHP. Nothing has
+run when Rust hands a read over, except the `__toString()` of a path class that
+overrides it, whose text PHP then reuses. CPU instructions per call on macOS
+arm64 with PHP 8.5.6:
 
-| Read | PHP | Rust |
-| --- | ---: | ---: |
-| `sub.title` | 951 | 338 |
-| `tags[a][b]` on an object | 997 | 244 |
-| `[a][b]` on an array | 590 | 102 |
-| `title` | 221 | 217 (stays in PHP) |
+| Read | Original Symfony | Extension before | Extension now | Without extension |
+| --- | ---: | ---: | ---: | ---: |
+| Public property | 3,402 | 3,410 | 1,634 | 3,397 |
+| Getter that returns a property | 3,254 | 3,262 | 1,669 | 3,249 |
+| Getter that computes its value | 3,277 | 3,285 | 3,196 | 3,272 |
+| Hooked property | 4,209 | 4,217 | 4,128 | 4,204 |
+| `stdClass` property | 3,451 | 3,459 | 1,470 | 3,339 |
+| Public property of a public property | 13,489 | 4,288 | 2,208 | 13,115 |
+| Computed getter of a public property | 13,364 | 15,702 | 4,997 | 12,990 |
+| Path that leads back to its first object | 13,535 | 4,424 | 3,942 | 13,161 |
+| `[a][b]` with a missing key | 9,609 | 10,529 | 1,561 | 9,274 |
+| `[*]` on an array | 21,739 | 22,263 | 2,803 | 21,404 |
+| New accessor for each read | 23,805 | 23,804 | 23,730 | 23,670 |
 
-A single name stays in PHP: a Rust call would save 60 ns on a public property
-but add 70 ns to every getter. 2.7 million random reads gave the same values and
-errors with and without the extension. API Platform mostly reads single names,
-so its pages do not change.
-
-Cache, Security and Validator have no function worth a port in these profiles.
-The largest is `FilesystemAdapter::doFetch()`, 1.5 to 4.9%, which waits for the
-file system. Every other function takes less than 0.6%, spread over more than a
-hundred methods that call application code.
-
-### API Platform normalization (2026-12-26)
+No measured read that returns a value costs more than the original, with or
+without the extension. With the extension, a few errors do: 3.6% more for a
+missing key when the accessor must report it, and 0.6% for a name read from an
+array.
+Rust remembers the last names that it can never read, so it examines them once.
+This profile comes before the
+[steps that inherited normalizers now share](SERIALIZER.md#normalizers-that-extend-abstractobjectnormalizer).
 
 The same demo in one process that stays in memory, with PHP 8.5.6 and all
 components of this branch. Medians of five runs, in ms:

@@ -53,6 +53,50 @@ In the requests above, the list of 30 products now takes 87.7 µs, against 109.5
 
 A random comparison of 440,000 calls with inherited, shadowed, hooked, lazy and mistyped properties, several kinds of dates and custom normalizers found no difference with PHP. The [tests](tests/NormalizedListTest.php) run on both backends.
 
+## Normalizers that extend AbstractObjectNormalizer
+
+The plans above need an exact `ObjectNormalizer`. Other normalizers, such as those of API Platform, extend `AbstractObjectNormalizer` and override some of its methods. PHP keeps their two loops and calls these methods as before. [Rust](src/serializer/inherited.rs) replaces the steps between them:
+
+- `getAttributeNormalizationContext()` and `applyCallbacks()` are skipped when no attribute has a context, a callback or a path, and when the class does not override the methods that read them;
+- `createChildContext()` is computed in Rust when it is not overridden and the context has a cache key and no `attributes` option;
+- scalars and lists of scalars skip the serializer when it already knows that no normalizer supports them. A normalizer of `*` that is not cacheable is still asked about each value, with the same context. Lists whose internal pointer has moved still go through the serializer, which moves it back;
+- [names](src/serializer/names.rs) that `MetadataAwareNameConverter` already resolved are read without serializing and hashing the groups for each attribute.
+
+The maximum depth, callbacks, `#[Context]` and `#[SerializedPath]` keep the PHP code for the whole object. CPU instructions per object, with 5 attributes and OPcache:
+
+| `normalize()` | Original Symfony | Extension before | Extension now | Without extension |
+| --- | ---: | ---: | ---: | ---: |
+| Normalizer that extends the class | 104,567 | 103,549 | 40,454 | 98,504 |
+| The same, with a normalizer of `*` | 109,765 | 112,330 | 65,520 | 103,564 |
+| It overrides both context methods | 108,699 | 107,201 | 86,306 | 102,386 |
+| `#[Context]` on one attribute | 113,976 | 112,765 | 92,310 | 107,477 |
+| `#[SerializedPath]` on one attribute | 133,966 | 133,818 | 106,328 | 128,313 |
+| Callback on one attribute | 128,981 | 128,213 | 106,921 | 123,105 |
+| First object of a new process | 207,011 | 205,390 | 172,543 | 202,783 |
+| `ObjectNormalizer` | 119,544 | 11,461 | 11,404 | 113,636 |
+
+No measured case of this table costs more than the original, with or without the extension. Names of groups that are neither text nor integers are also read in Rust, except enumerations, nested arrays and references, which PHP serializes.
+
+Requests of the unmodified API Platform demo with SQLite and Redis, in one process that stays in memory (medians of 50 requests, mean of two runs, millions of CPU instructions per request). "Extension before" is the version of pull request 68, so the last column also has the forwarded headers of pull request 69:
+
+| Request | Original Symfony | Without extension | Extension before | Extension now |
+| --- | ---: | ---: | ---: | ---: |
+| 30 books, JSON-LD | 43.2 | 43.0 | 42.1 | 39.3 |
+| 30 books, JSON | 60.0 | 59.8 | 58.5 | 55.2 |
+| Search | 50.8 | 50.6 | 49.5 | 46.6 |
+| One book | 3.59 | 3.60 | 2.99 | 2.83 |
+| 30 reviews | 50.9 | 50.6 | 48.9 | 45.3 |
+| 30 books for an administrator | 32.4 | 32.2 | 31.4 | 29.7 |
+| New review | 17.1 | 17.1 | 16.1 | 15.6 |
+| Invalid review | 6.66 | 6.63 | 5.84 | 5.67 |
+| Unknown book | 2.54 | 2.54 | 1.88 | 1.75 |
+
+The responses are identical. The runs of one series differ by up to 2%, so the columns without the extension and of the original are equal. The rest of the time is spent in API Platform and Doctrine.
+
+A random comparison of 280,000 cases, with child classes that override each of these methods, several normalizers of scalars, factories and converters, found no difference with PHP in the values, the errors, or the order and arguments of the calls. The [tests](tests/InheritedNormalizerTest.php) run on both backends.
+
+`Serializer::serialize()` also asks its encoders fewer questions: when its encoder of JSON is a `JsonEncoder`, or a class that does not depend on the context, and nothing overrides the checks, Rust [knows the answers](src/serializer/json.rs). Values that stay in PHP, such as an object that implements `JsonSerializable`, used to cost up to 25% more than the original and now cost 5 to 17% less. The tests of [encoders](tests/KnownEncoderTest.php) and [known answers](tests/KnownAnswerTest.php) cover the encoders and serializers that must still be asked. The slowest of these cases, an encoder that depends on the context before the `JsonEncoder` and an object that a custom normalizer takes, costs 0.2% more than the original.
+
 ## JSON without intermediate arrays
 
 `Serializer::serialize()` builds PHP arrays from the objects, and `json_encode()` reads them again. For the `json` format, [Rust](src/serializer/json.rs) writes the text while it reads the objects. Lowest of three processes on a busy machine, µs:
