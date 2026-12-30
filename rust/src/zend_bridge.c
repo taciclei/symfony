@@ -4845,11 +4845,9 @@ uint16_t symfony_zend_accept_sites(void)
 
 static bool accept_ready(void)
 {
-    /* The first parse keeps Composer autoloading in PHP's original order. */
-    if (!zend_hash_str_exists(EG(class_table), ZEND_STRL("symfony\\component\\httpfoundation\\acceptheader"))
-        || !zend_hash_str_exists(EG(class_table), ZEND_STRL("symfony\\component\\httpfoundation\\acceptheaderitem"))
-        || !zend_hash_str_exists(EG(class_table), ZEND_STRL("symfony\\component\\httpfoundation\\headerutils"))
-        || !symfony_accept_builtins(0)) {
+    /* Rust needs no PHP class here, so a page can read these headers without
+     * loading AcceptHeader. */
+    if (!symfony_accept_builtins(0)) {
         return false;
     }
     http_slots.accept_functions = EG(function_table)->nNumUsed;

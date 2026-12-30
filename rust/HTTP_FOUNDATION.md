@@ -2160,7 +2160,7 @@ A local comparison against the pinned component checked the result and callback 
 
 The [native request format methods](#native-request-format-methods) read a cached preference directly from its validated slot. The PHP adapter handles the same case during preloading. On a miss, the bridge checks the typed slots, attribute bag and live registry. Rust resolves a plain route value or scans the prepared list of acceptable types in order. Only unaliased null cache slots receive the final strings. Virtual calls, falsey formats, typed references and invalid inputs retain the original incremental assignment path. A caller's default never becomes the cached format. The upstream `initialize()` clears the request format and acceptable types while retaining the preferred format.
 
-The [Accept list readers](#accept-lists) handle simple ranges, duplicate values and common media parameters after the original parser classes have loaded. Lazy or customized bags retain PHP dispatch.
+The [Accept list readers](#accept-lists) handle simple ranges, duplicate values and common media parameters even when PHP has not loaded the original parser classes. Lazy or customized bags retain PHP dispatch.
 
 [FormatReadTest.php](tests/FormatReadTest.php) adds 16 cases with 73 assertions. Reversing exact and canonical precedence in a separate build broke the live alias test. The complete Request suite passed with 535 tests and 1,239 assertions in each mode. Local comparisons of pinned PHP, the PHP adapter and the extension agreed on these checks.
 
