@@ -174,7 +174,14 @@ class Serializer implements SerializerInterface, NormalizerInterface, Denormaliz
     public function normalize(mixed $data, ?string $format = null, array $context = []): array|string|int|float|bool|\ArrayObject|null
     {
         // If a normalizer supports the given data, use it
-        if ($normalizer = $this->getNormalizer($data, $format, $context)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_known_normalizers') && null !== $known = symfony_rust_known_normalizers($this->normalizerCache, $data, $format)) {
+            foreach ($known as $k => $cached) {
+                $normalizer = $this->normalizers[$k];
+                if ($cached || $normalizer->supportsNormalization($data, $format, $context)) {
+                    return $normalizer->normalize($data, $format, $context);
+                }
+            }
+        } elseif ($normalizer = $this->getNormalizer($data, $format, $context)) {
             return $normalizer->normalize($data, $format, $context);
         }
 
