@@ -42,8 +42,15 @@ static MARK: Known = Known::new("MARK");
 const EXPRESSIONS: usize = 64;
 const EXPRESSION_BYTES: usize = 1 << 15;
 const TOTAL_BYTES: usize = 1 << 18;
+/// The flag that zend_string.h gives to interned strings.
+const IS_STR_INTERNED: u32 = 1 << 6;
 
-type Compiled = (Box<[u8]>, Option<Rc<Program>>);
+struct Compiled {
+    text: Box<[u8]>,
+    /// The interned string that had this text in the current request.
+    seen: *const ZendStr,
+    program: Option<Rc<Program>>,
+}
 
 thread_local! {
     static LAYOUT: Cell<Layout> = const { Cell::new(Layout::EMPTY) };
@@ -57,6 +64,14 @@ thread_local! {
 pub(super) fn reset() {
     LAYOUT.set(Layout::EMPTY);
     BOUND.set(false);
+    // OPcache can free its strings between two requests.
+    let _ = PROGRAMS.try_with(|programs| {
+        if let Ok(mut programs) = programs.try_borrow_mut() {
+            for compiled in programs.iter_mut() {
+                compiled.seen = std::ptr::null();
+            }
+        }
+    });
 }
 
 unsafe extern "C" {
@@ -306,28 +321,53 @@ fn same(left: &[u8], right: &[u8]) -> bool {
 }
 
 /// Find or compile an expression. Its program only depends on its text.
-fn program(regex: &[u8]) -> Option<Rc<Program>> {
+fn program(regex: &ZendStr) -> Option<Rc<Program>> {
     PROGRAMS.with(|programs| {
         let mut programs = programs.try_borrow_mut().ok()?;
-        if let Some((_, program)) = programs.iter().find(|(text, _)| same(text, regex)) {
-            return program.clone();
+        // A string that is not interned can be freed, and another one can then
+        // have its address.
+        // SAFETY: The flags of a string are always initialized.
+        let interned = unsafe { regex.gc.u.type_info } & IS_STR_INTERNED != 0;
+        if interned
+            && let Some(compiled) = programs
+                .iter()
+                .find(|compiled| std::ptr::eq(compiled.seen, regex))
+        {
+            return compiled.program.clone();
         }
-        let used = programs.iter().map(|(text, _)| text.len()).sum::<usize>();
+        let text = regex.as_bytes();
+        if let Some(compiled) = programs
+            .iter_mut()
+            .find(|compiled| same(&compiled.text, text))
+        {
+            if interned {
+                compiled.seen = regex;
+            }
+            return compiled.program.clone();
+        }
+        let used = programs
+            .iter()
+            .map(|compiled| compiled.text.len())
+            .sum::<usize>();
         if programs.len() == EXPRESSIONS
-            || regex.len() > EXPRESSION_BYTES
-            || used + regex.len() > TOTAL_BYTES
+            || text.len() > EXPRESSION_BYTES
+            || used + text.len() > TOTAL_BYTES
         {
             return None;
         }
-        let program = Program::new(regex).map(Rc::new);
-        programs.push((regex.into(), program.clone()));
+        let program = Program::new(text).map(Rc::new);
+        programs.push(Compiled {
+            text: text.into(),
+            seen: std::ptr::null(),
+            program: program.clone(),
+        });
         program
     })
 }
 
 impl<'a> Expression<'a> {
     fn new(regex: &'a Zval, offset: u32) -> Option<Self> {
-        let program = program(text(regex)?)
+        let program = program(regex.dereference().zend_str()?)
             .filter(|program| program.offset().is_none_or(|start| start == offset));
         Some(Self {
             regex,
@@ -469,7 +509,7 @@ impl<'a> Matcher<'a> {
         let expression = Expression {
             regex: pattern,
             offset: 0,
-            program: program(text(pattern)?),
+            program: program(pattern.dereference().zend_str()?),
             excluded: Vec::new(),
         };
         let Some(matches) = expression.find(&self.host, self)? else {

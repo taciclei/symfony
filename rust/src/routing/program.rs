@@ -6,9 +6,17 @@
 //! mark and the same captures. Everything else is refused, either when the
 //! expression is compiled or when the subject needs too many steps.
 
+use std::cell::Cell;
+
 /// Captures of one alternative, without the complete match.
 const CAPTURES: usize = 16;
 const LISTS: usize = 8;
+/// Most expressions have no more captures than this.
+const FEW: usize = 4;
+/// PCRE costs less than a search with more steps, such as one that tries the
+/// hosts of many routes. An expression with many such searches is left to it.
+const USUAL: u32 = 120;
+const TOO_SLOW: u32 = 32;
 /// Far below the limits of PCRE, so that it could not have failed.
 const STEPS: u32 = 20_000;
 const DEPTH: u32 = 200;
@@ -183,8 +191,23 @@ fn certain(item: &Item, next: Option<&Item>) -> bool {
     match item {
         Item::Byte(_) | Item::Folded(_) | Item::Words { .. } => true,
         Item::Repeat {
-            least, most, mode, ..
-        } => least == most || *mode == Mode::Possessive,
+            set,
+            least,
+            most,
+            mode,
+        } => {
+            least == most
+                || *mode == Mode::Possessive
+                || match next {
+                    Some(Item::Byte(byte)) => *byte >= 128 || set & 1 << byte == 0,
+                    Some(Item::Folded(byte)) => set & fold(1 << byte) == 0,
+                    _ => false,
+                }
+        }
+        Item::Group { branches, .. } if branches.len() == 1 => {
+            let branch = &branches[0];
+            (0..branch.len()).all(|index| certain(&branch[index], branch.get(index + 1).or(next)))
+        }
         Item::Group { branches, .. } => words(branches).is_some_and(|words| {
             words.iter().all(|short| {
                 words.iter().all(|long| {
@@ -331,7 +354,14 @@ impl Parser<'_> {
                 b'|' | b')' => break,
                 b'(' => {
                     let item = self.group(count, folded)?;
-                    items.push(self.repeated(item)?);
+                    match self.repeated(item)? {
+                        // Its elements can then be compared with those of other branches.
+                        Item::Group {
+                            capture: None,
+                            mut branches,
+                        } if branches.len() == 1 => items.append(&mut branches[0]),
+                        item => items.push(item),
+                    }
                     continue;
                 }
                 b'[' => {
@@ -717,6 +747,10 @@ pub(super) struct Program {
     start: Target,
     names: Vec<(u8, Vec<u8>)>,
     offset: Option<u32>,
+    /// No capture is higher than FEW.
+    few: bool,
+    /// How often a search took too many steps lately.
+    slow: Cell<u32>,
 }
 
 /// Words in their order, all in one text.
@@ -1043,6 +1077,8 @@ impl Program {
             start,
             names: parser.names,
             offset,
+            few: count <= FEW,
+            slow: Cell::new(0),
         })
     }
 
@@ -1060,7 +1096,7 @@ impl Program {
     /// Search from the start of an ASCII subject, without the excluded marks.
     /// The outer option leaves the search to PCRE.
     pub(super) fn find(&self, subject: &[u8], excluded: &[u32]) -> Option<Option<Found>> {
-        if subject.len() > SUBJECT || !subject.is_ascii() {
+        if subject.len() > SUBJECT || self.slow.get() >= TOO_SLOW || !subject.is_ascii() {
             return None;
         }
         let mut search = Search {
@@ -1068,6 +1104,7 @@ impl Program {
             lists: &self.lists,
             subject,
             excluded,
+            few: self.few,
             steps: 0,
             depth: 0,
             stopped: false,
@@ -1078,6 +1115,12 @@ impl Program {
             words: [(u32::MAX, 0); LISTS],
         };
         let found = search.run(self.start, 0, None);
+        let slow = self.slow.get();
+        self.slow.set(if search.steps > USUAL {
+            slow + 2
+        } else {
+            slow.saturating_sub(1)
+        });
         if search.stopped {
             return None;
         }
@@ -1104,6 +1147,7 @@ struct Search<'a> {
     lists: &'a [List],
     subject: &'a [u8],
     excluded: &'a [u32],
+    few: bool,
     steps: u32,
     depth: u32,
     stopped: bool,
@@ -1124,14 +1168,25 @@ impl Search<'_> {
             self.stopped = true;
             return false;
         }
-        let captures = self.captures;
-        let open = self.open;
         self.depth += 1;
-        let found = self.run(node, at, mark);
+        let found = if self.few {
+            self.restored::<{ FEW + 1 }>(node, at, mark)
+        } else {
+            self.restored::<{ CAPTURES + 1 }>(node, at, mark)
+        };
         self.depth -= 1;
+        found
+    }
+
+    /// Run with a copy of the first captures only, because most ways fail soon.
+    #[inline]
+    fn restored<const N: usize>(&mut self, node: Target, at: usize, mark: Option<u32>) -> bool {
+        let captures: [_; N] = std::array::from_fn(|index| self.captures[index]);
+        let open: [_; N] = std::array::from_fn(|index| self.open[index]);
+        let found = self.run(node, at, mark);
         if !found {
-            self.captures = captures;
-            self.open = open;
+            self.captures[..N].copy_from_slice(&captures);
+            self.open[..N].copy_from_slice(&open);
         }
         found
     }
@@ -1511,5 +1566,38 @@ mod tests {
         let program = Program::new(b"{^(?:(a+)+)+b$}sD").unwrap();
         assert!(program.find(&[b'a'; 60], &[]).is_none());
         assert!(program.find(&[b'a'; 3000], &[]).is_none());
+    }
+
+    #[test]
+    fn many_routes_share_their_first_variable() {
+        let routes = (0..100)
+            .map(|index| format!("|(?i:shop{index}\\.org)\\./([a-z]+)/(\\d+)/p{index}"))
+            .collect::<String>();
+        let program = Program::new(format!("{{^(?{routes})$}}sD").as_bytes()).unwrap();
+        for _ in 0..100 {
+            let found = program.find(b"Shop99.org./ab/12/p99", &[]).unwrap();
+            assert_eq!(found.unwrap().count, 3);
+            assert!(
+                program
+                    .find(b"shop99.org./ab/12/p98", &[])
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn an_expression_with_many_costly_searches_is_left_to_pcre() {
+        let routes = (0..100)
+            .map(|index| format!("|/([a-z]+)([a-z\\d]+)/p{index}"))
+            .collect::<String>();
+        let program = Program::new(format!("{{^(?{routes})$}}sD").as_bytes()).unwrap();
+        let costly = |_| program.find(b"/abc12/p99", &[]).is_some();
+        assert!(costly(0));
+        for _ in 0..100 {
+            assert!(program.find(b"/abc12/p0", &[]).unwrap().is_some());
+        }
+        assert_eq!((0..100).filter(|index| costly(*index)).count(), 16);
+        assert!(program.find(b"/abc12/p0", &[]).is_none());
     }
 }

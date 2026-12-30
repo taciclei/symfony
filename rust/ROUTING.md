@@ -2030,7 +2030,7 @@ Every link in these pages is the same with and without the extension. A comparis
 
 [CompiledUrlMatcher::match()](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrlMatcherTrait.php) first asks [Rust](src/routing/recognition.rs) for the whole result: the parameters of the route, the allowed methods, a redirection or the absence of a route. PHP still throws the exceptions, and it still calls `redirect()`.
 
-Symfony compiles the routes into a few long expressions. PCRE reads them well, but preparing its call and its array of captures costs more than the match itself. A [small matcher](src/routing/program.rs) in Rust runs the same expressions. It reads only the syntax that the dumper writes with common requirements: literals, classes, groups, alternatives, greedy, lazy and possessive repetitions, assertions and anchors. It answers for ASCII paths of at most 2,048 bytes. For any other expression or path, Rust calls `preg_match()` itself and goes on with its result. The expressions of a worker are compiled once from their text, up to 64 expressions, 32 KB each and 256 KB in total.
+Symfony compiles the routes into a few long expressions. PCRE reads them well, but preparing its call and its array of captures costs more than the match itself. A [small matcher](src/routing/program.rs) in Rust runs the same expressions. It reads only the syntax that the dumper writes with common requirements: literals, classes, groups, alternatives, greedy, lazy and possessive repetitions, assertions and anchors. It answers for ASCII paths of at most 2,048 bytes. For any other expression or path, Rust calls `preg_match()` itself and goes on with its result. The expressions of a worker are compiled once from their text, up to 64 expressions, 32 KB each and 256 KB in total. The routes of an expression share the elements that they start with, such as a host or a first variable, so the last of 120 routes costs about as much as the first one. When many searches of an expression still take a lot of steps, Rust leaves it to PCRE until the end of the worker.
 
 Rust returns null before any effect, and the original code runs, in these cases:
 
@@ -2048,12 +2048,12 @@ Median instructions of one call on macOS arm64 with PHP 8.5.6 and OPcache, with 
 
 | Path | Original Symfony | Before | Now |
 | --- | ---: | ---: | ---: |
-| `/en` | 9,071 | 7,981 | 5,426 |
-| `/en/blog/` | 11,553 | 11,409 | 6,336 |
-| One slug of 56 characters | 13,938 | 12,676 | 9,262 |
-| `/en/admin/post/1/edit` | 11,481 | 10,223 | 7,492 |
-| `/en/login` | 12,691 | 11,601 | 5,916 |
-| No route | 26,304 | 25,721 | 13,747 |
+| `/en` | 9,071 | 7,981 | 4,618 |
+| `/en/blog/` | 11,553 | 11,409 | 5,503 |
+| One slug of 56 characters | 13,938 | 12,676 | 8,440 |
+| `/en/admin/post/1/edit` | 11,481 | 10,223 | 6,643 |
+| `/en/login` | 12,691 | 11,601 | 5,096 |
+| No route | 26,304 | 25,721 | 12,092 |
 
 URLs are cheaper as well. The first one of each request is not in this table:
 
