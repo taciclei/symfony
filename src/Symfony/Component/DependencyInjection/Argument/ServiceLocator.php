@@ -34,7 +34,12 @@ class ServiceLocator extends BaseServiceLocator
     public function get(string $id): mixed
     {
         // The parent's generator may use an OPcache user-function call for this override.
-        return \defined('SYMFONY_RUST_ABI_1') ? locatorService() : $this->getLocatorScoped($id);
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return locatorService();
+        }
+
+        // Most services are described by the arguments of the factory.
+        return isset($this->serviceMap[$id][3]) ? ($this->factory)(...$this->serviceMap[$id]) : $this->getLocatorScoped($id);
     }
 
     private function getLocatorScoped(string $id): mixed

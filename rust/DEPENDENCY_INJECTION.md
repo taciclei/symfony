@@ -9162,6 +9162,10 @@ The table counts instructions. The first lines are the first reset after a page.
 | `__call()` | 91,400 | 55,200 | 47,100 | 89,300 |
 | Proxy written in PHP | 94,500 | 108,600 | 54,800 | 92,200 |
 
+### Lookups without the extension
+
+`Container::get()` read each map through a private method, even without the extension: 962 instructions for an existing service, against 516 in Symfony. It reads the services directly again. The generated locators also call their factory directly: 1,609 instructions, against 1,903 before and 1,608 in Symfony. With the extension, both keep the native reads. A missing service and `ServiceLocator::get()` still cost more than in Symfony without the extension: 3,102 instead of 2,477, and 1,841 instead of 1,803.
+
 ## Generated service locators
 
 [Argument\\ServiceLocator](../src/Symfony/Component/DependencyInjection/Argument/ServiceLocator.php) receives compact arrays from [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php). Its public methods stay in PHP. OPcache can compile the parent's iterator with a user-function call to `get()`. Replacing that override with an internal method returned the keys during iteration in an early prototype. The PHP entry point also retains the caller's scalar type checks and named arguments.
