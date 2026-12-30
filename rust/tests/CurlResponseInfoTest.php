@@ -85,6 +85,11 @@ final class CurlResponseInfoTest extends TestCase
         $keys = array_keys($second->getInfo());
         self::assertSame(array_keys($first->getInfo()), $keys);
         self::assertSame(['debug', 'trailers'], \array_slice($keys, -2));
+
+        $empty = $client->request('GET', self::$url.'/204');
+        self::assertSame(0, $empty->getInfo('http_code'));
+        self::assertSame(204, $empty->getStatusCode());
+        self::assertSame(['debug', 'trailers'], \array_slice(array_keys($empty->getInfo()), -2));
     }
 
     public function testACanceledResponseKeepsTheStateOfItsLastRead()

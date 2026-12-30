@@ -215,7 +215,7 @@ final class CurlResponse implements ResponseInterface, StreamableInterface
     public function getInfo(?string $type = null): mixed
     {
         if (('error' === $type || 'http_code' === $type) && $this->isPending()) {
-            return 'error' === $type ? $this->info['error'] : curl_getinfo($this->handle, \CURLINFO_RESPONSE_CODE);
+            return $this->info[$type];
         }
 
         if (!$info = $this->finalInfo) {
@@ -260,11 +260,18 @@ final class CurlResponse implements ResponseInterface, StreamableInterface
             return false;
         }
 
+        if (false !== curl_getinfo($this->handle, \CURLINFO_HEADER_OUT)) {
+            return false; // The sent headers are one more field, only for the responses that ask for it
+        }
+
         if (!\array_key_exists('total_time', $this->info)) {
             // Fields that are set later come after the ones of curl
             static $fields;
             $this->info += $fields ??= array_fill_keys(array_keys(curl_getinfo($this->handle)), null) + ['debug' => ''];
         }
+
+        // curl forgets the status of the previous attempt when it retries
+        $this->info['http_code'] = curl_getinfo($this->handle, \CURLINFO_RESPONSE_CODE);
 
         return true;
     }
@@ -279,7 +286,7 @@ final class CurlResponse implements ResponseInterface, StreamableInterface
 
         // Pushed responses need an adjustment of their time
         return $this->info['start_time'] / 1000 < $totalTime ? $this->getInfo() : [
-            'http_code' => curl_getinfo($this->handle, \CURLINFO_RESPONSE_CODE),
+            'http_code' => $this->info['http_code'],
             'url' => curl_getinfo($this->handle, \CURLINFO_EFFECTIVE_URL),
             'total_time' => $totalTime,
         ];
