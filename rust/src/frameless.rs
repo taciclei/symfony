@@ -83,6 +83,19 @@ impl<const INFO: usize> Function<INFO> {
         self
     }
 
+    /// A function that PHP always calls with a frame, because it can run PHP
+    /// code or throw.
+    pub(crate) const fn framed(
+        name: &'static CStr,
+        returns: u32,
+        parameters: [&'static CStr; INFO],
+        regular: Regular,
+    ) -> Self {
+        let mut function = Self::new(name, returns, parameters, regular, ptr::null_mut());
+        function.direct[0].num_args = 0;
+        function
+    }
+
     pub(crate) fn register(&'static self) -> i32 {
         let entries = [
             zend_function_entry {

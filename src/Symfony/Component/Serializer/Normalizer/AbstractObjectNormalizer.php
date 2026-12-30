@@ -205,6 +205,12 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
         $attributeContexts = [];
         $attributes = $this->getAttributes($data, $format, $context);
         $class = ($this->objectClassResolver)($data);
+
+        // Rust checks that the attributes have no context, callback, depth or path of their own before it reads them
+        if ($attributes && \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_normalize_attributes') && null !== $normalized = symfony_rust_normalize_attributes($this, $data, $class, $format, $context, $attributes)) {
+            return $normalized;
+        }
+
         $attributesMetadata = $this->classMetadataFactory?->getMetadataFor($class)->getAttributesMetadata();
         $maxDepthEnabled = null !== $attributesMetadata && ($context[self::ENABLE_MAX_DEPTH] ?? $this->defaultContext[self::ENABLE_MAX_DEPTH] ?? false);
         if (isset($context[self::MAX_DEPTH_HANDLER])) {
@@ -216,40 +222,6 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
             $maxDepthHandler = $maxDepthEnabled ? $this->defaultContext[self::MAX_DEPTH_HANDLER] ?? null : null;
         }
         $typeProperty = $this->classDiscriminatorResolver?->getMappingForMappedObject($data)?->getTypeProperty();
-
-        // Rust checks that the attributes have no context, callback or path of their own; 2 is set when the serializer returns some values as they are
-        if ($attributes && \defined('SYMFONY_RUST_ABI_1') && !$maxDepthEnabled && \function_exists('symfony_rust_attribute_steps') && \function_exists('symfony_rust_is_normalized') && \function_exists('symfony_rust_child_context') && $steps = symfony_rust_attribute_steps($this, $data, $class, $format, $context, $attributesMetadata, $attributes)) {
-            foreach ($attributes as $attribute) {
-                try {
-                    $attributeValue = $attribute === $typeProperty
-                        ? $this->classDiscriminatorResolver?->getTypeForMappedObject($data)
-                        : $this->getAttributeValue($data, $attribute, $format, $context);
-                } catch (UninitializedPropertyException $e) {
-                    if ($context[self::SKIP_UNINITIALIZED_VALUES] ?? $this->defaultContext[self::SKIP_UNINITIALIZED_VALUES] ?? true) {
-                        continue;
-                    }
-                    throw $e;
-                }
-
-                $stack[$attribute] = ($this->defaultContext[self::CALLBACKS] ?? false) ? $this->applyCallbacks($attributeValue, $data, $attribute, $format, $context) : $attributeValue;
-            }
-
-            foreach ($stack as $attribute => $attributeValue) {
-                if (!$this->serializer instanceof NormalizerInterface) {
-                    if (null !== $attributeValue && !\is_scalar($attributeValue)) {
-                        throw new LogicException(\sprintf('Cannot normalize attribute "%s" because the injected serializer is not a normalizer.', $attribute));
-                    }
-                } elseif (!($steps & 2) || !symfony_rust_is_normalized($attributeValue, $this->serializer, $format)) {
-                    $childContext = symfony_rust_child_context($this, $context, $attribute) ?? $this->createChildContext($context, $attribute, $format);
-                    $attributeValue = $this->serializer->normalize($attributeValue, $format, $childContext);
-                }
-                if (null !== $attributeValue || !($context[self::SKIP_NULL_VALUES] ?? $this->defaultContext[self::SKIP_NULL_VALUES] ?? false)) {
-                    $normalizedData[$this->nameConverter ? $this->nameConverter->normalize($attribute, $class, $format, $context) : $attribute] = $attributeValue;
-                }
-            }
-
-            $attributes = $stack = [];
-        }
 
         foreach ($attributes as $attribute) {
             $maxDepthReached = false;

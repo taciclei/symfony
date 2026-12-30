@@ -14,6 +14,7 @@ use std::ffi::{CStr, CString, c_char};
 use crate::registry::{copy, insert, pending_exception};
 use crate::values::{Layout, declared_field, lookup_string, packed, slot, visit};
 
+mod attributes;
 mod csv;
 mod date;
 mod denormalize;
@@ -52,6 +53,7 @@ pub(crate) fn reset() {
     SERIALIZER_LAYOUT.set(Layout::EMPTY);
     OWN_SLOTS.set((std::ptr::null(), [0; 3]));
     json::reset();
+    attributes::reset();
     inherited::reset();
     names::reset();
 }
@@ -1528,11 +1530,16 @@ pub fn symfony_rust_normalize_list(
 
 /// Declare the functions that opcache calls without a frame.
 pub(crate) fn register_direct() -> i32 {
-    [inherited::register, names::register, json::register_direct]
-        .iter()
-        .map(|register| register())
-        .find(|&error| error != 0)
-        .unwrap_or(0)
+    [
+        inherited::register,
+        attributes::register,
+        names::register,
+        json::register_direct,
+    ]
+    .iter()
+    .map(|register| register())
+    .find(|&error| error != 0)
+    .unwrap_or(0)
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {

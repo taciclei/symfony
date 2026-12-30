@@ -1,21 +1,26 @@
-//! Steps of `AbstractObjectNormalizer::normalize()` for the normalizers that
-//! extend it, such as those of API Platform. PHP keeps the loops, and calls
-//! the methods of the child class. Rust replaces the calls between them that
-//! have no effect, once it has checked that nothing overrides them.
-use super::{KINDS, METADATA, SERIALIZER, empty, factory, find, find_bytes, kind};
+//! What the normalizers that extend `AbstractObjectNormalizer`, such as those
+//! of API Platform, inherit from it. The methods that have no effect are
+//! skipped, once Rust has checked that nothing overrides them. The two loops
+//! over the attributes are in `attributes.rs`.
+use super::{KINDS, METADATA, SERIALIZER, class_name, empty, find, find_bytes, kind};
 use crate::registry::copy;
-use crate::values::{Layout, declared_field, lookup_string, slot, visit};
+use crate::values::{Layout, lookup_string, slot, visit};
 use ext_php_rs::boxed::ZBox;
 use ext_php_rs::ffi::{
     IS_ARRAY, IS_FALSE, IS_LONG, IS_NULL, IS_TRUE, zend_array_dup, zend_class_entry, zend_function,
-    zend_hash_str_find,
+    zend_hash_str_find, zend_read_static_property,
 };
-use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use std::cell::Cell;
 
 const NORMALIZER: &[u8] = b"Symfony\\Component\\Serializer\\Normalizer\\AbstractObjectNormalizer";
 const PARENT: &[u8] = b"Symfony\\Component\\Serializer\\Normalizer\\AbstractNormalizer";
 const CLASS: &str = r"Symfony\Component\Serializer\Mapping\ClassMetadata";
+const CACHED: &[u8] =
+    b"Symfony\\Component\\Serializer\\Mapping\\Factory\\CacheClassMetadataFactory";
+const LOADER: &[u8] = b"Symfony\\Component\\Serializer\\Mapping\\Factory\\ClassMetadataFactory";
+const SHARED: &[u8] =
+    b"Symfony\\Component\\Serializer\\Mapping\\Factory\\SharedClassMetadataFactory";
 /// The attributes have no context, callback or path of their own.
 const PLAIN: i64 = 1;
 /// No normalizer supports the values that are not objects.
@@ -25,33 +30,61 @@ const DEPTH: usize = 32;
 
 /// What a class of normalizers inherits, valid until the end of the request.
 #[derive(Clone, Copy)]
-struct Inherited {
+pub(super) struct Inherited {
     class: *const zend_class_entry,
     contexts: bool,
-    children: bool,
+    pub(super) children: bool,
     // The offsets of the properties in FIELDS.
-    offsets: [usize; 3],
+    offsets: [usize; FIELDS.len()],
 }
 
-const FIELDS: [&str; 3] = ["defaultContext", "classMetadataFactory", "serializer"];
+const FIELDS: [&str; 5] = [
+    "defaultContext",
+    "classMetadataFactory",
+    "serializer",
+    "nameConverter",
+    "classDiscriminatorResolver",
+];
+
+impl Inherited {
+    /// The properties of a normalizer of this class, in the order of FIELDS.
+    pub(super) fn fields<'a>(&self, normalizer: &'a ZendObject) -> [&'a Zval; FIELDS.len()] {
+        // SAFETY: The offsets belong to this exact class. A lazy object has
+        // undefined slots, which no reader accepts.
+        self.offsets
+            .map(|offset| unsafe { slot(normalizer, offset) })
+    }
+}
 
 thread_local! {
     static INHERITED: Cell<Inherited> = const { Cell::new(NONE) };
     static ATTRIBUTE: Cell<Layout<2>> = const { Cell::new(Layout::EMPTY) };
     static CACHE: Cell<Layout<1>> = const { Cell::new(Layout::EMPTY) };
+    static METADATA_LAYOUT: Cell<Layout<1>> = const { Cell::new(Layout::EMPTY) };
+    static CACHED_LAYOUT: Cell<Layout<1>> = const { Cell::new(Layout::EMPTY) };
+    static LOADER_LAYOUT: Cell<Layout<1>> = const { Cell::new(Layout::EMPTY) };
+    static SHARED_LAYOUT: Cell<Layout<1>> = const { Cell::new(Layout::EMPTY) };
 }
 
 const NONE: Inherited = Inherited {
     class: std::ptr::null(),
     contexts: false,
     children: false,
-    offsets: [0; 3],
+    offsets: [0; FIELDS.len()],
 };
 
 pub(super) fn reset() {
     INHERITED.set(NONE);
     ATTRIBUTE.set(Layout::EMPTY);
-    CACHE.set(Layout::EMPTY);
+    for layout in [
+        &CACHE,
+        &METADATA_LAYOUT,
+        &CACHED_LAYOUT,
+        &LOADER_LAYOUT,
+        &SHARED_LAYOUT,
+    ] {
+        layout.set(Layout::EMPTY);
+    }
 }
 
 /// Whether a class still has the method that this parent declares.
@@ -67,15 +100,14 @@ fn keeps(class: &zend_class_entry, method: &[u8], parent: &[u8]) -> bool {
     }
 }
 
-/// What the class of a normalizer inherits, with its default options, its
-/// metadata factory and its serializer.
-fn inherited(normalizer: &Zval) -> Option<(Inherited, [&Zval; 3])> {
+/// What the class of a normalizer inherits, with the properties in FIELDS.
+pub(super) fn inherited(normalizer: &Zval) -> Option<(Inherited, [&Zval; FIELDS.len()])> {
     let object = normalizer.object()?;
     let mut known = INHERITED.get();
     if !std::ptr::eq(known.class, object.ce) {
         // SAFETY: A live object keeps its class.
         let entry = unsafe { object.ce.as_ref()? };
-        let mut offsets = [0; 3];
+        let mut offsets = [0; FIELDS.len()];
         for (offset, name) in offsets.iter_mut().zip(FIELDS) {
             let slot = std::ptr::from_ref(super::inherited_slot(normalizer, name)?);
             *offset = slot.addr() - std::ptr::from_ref(object).addr();
@@ -90,32 +122,36 @@ fn inherited(normalizer: &Zval) -> Option<(Inherited, [&Zval; 3])> {
         };
         INHERITED.set(known);
     }
-    // SAFETY: The offsets belong to this exact class. A lazy object has
-    // undefined slots, which no reader accepts.
-    let fields = known.offsets.map(|offset| unsafe { slot(object, offset) });
-    Some((known, fields))
+    Some((known, known.fields(object)))
 }
 
-/// Whether the factory returns the metadata of this class from its memory,
-/// without calling its loader or the factory that it decorates.
-fn loaded(value: &Zval, class: &ZendStr) -> bool {
-    const FACTORIES: [&str; 2] = [
-        r"Symfony\Component\Serializer\Mapping\Factory\CacheClassMetadataFactory",
-        r"Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory",
-    ];
-    value.is_null()
-        || FACTORIES
-            .iter()
-            .find_map(|name| declared_field(value, name, "loadedClasses"))
-            .map_or_else(
-                || factory(value),
-                |classes| {
-                    classes
-                        .array()
-                        .and_then(|classes| find(classes, class))
-                        .is_some_and(|metadata| super::is(metadata, &[CLASS]))
-                },
-            )
+/// The metadata of a class in the memory of its factory, without a call to
+/// its loader or to the factory that it decorates. None if there are none yet.
+fn loaded<'a>(factory: &'a Zval, class: &ZendStr) -> Option<&'a Zval> {
+    let classes = if let Some([key]) =
+        SHARED_LAYOUT.with(|layout| Layout::read(layout, factory, SHARED, ["key"]))
+    {
+        // SAFETY: The factory keeps its class, which owns the array. This
+        // property has no constant, so its read runs no PHP code.
+        let loaded = unsafe {
+            zend_read_static_property(factory.object()?.ce, c"loaded".as_ptr(), 6, true).as_ref()?
+        };
+        lookup_string(loaded.dereference().array()?, key)?
+    } else {
+        [(&CACHED_LAYOUT, CACHED), (&LOADER_LAYOUT, LOADER)]
+            .into_iter()
+            .find_map(|(layout, class)| {
+                layout.with(|layout| Layout::read(layout, factory, class, ["loadedClasses"]))
+            })?[0]
+    };
+    find(classes.array()?, class).filter(|metadata| metadata.is_object())
+}
+
+/// The metadata of the attributes, from metadata without code of its own.
+fn attributes_metadata(metadata: &Zval) -> Option<&ZendHashTable> {
+    METADATA_LAYOUT
+        .with(|layout| Layout::read(layout, metadata, CLASS.as_bytes(), ["attributesMetadata"]))?[0]
+        .array()
 }
 
 fn without_callbacks(context: &ZendHashTable) -> bool {
@@ -128,51 +164,57 @@ fn valid_groups(context: &ZendHashTable) -> bool {
     find_bytes(context, b"groups").is_none_or(|groups| !groups.is_object() && !groups.is_resource())
 }
 
-fn plain(
+/// Check that the attributes of an object have no context, callback or path of
+/// their own.
+pub(super) fn plain(
     normalizer: &Zval,
     data: &Zval,
     class: &Zval,
     context: &Zval,
-    metadata: &Zval,
     attributes: &Zval,
 ) -> Option<()> {
-    let (inherited, [defaults, factory, _]) = inherited(normalizer)?;
+    let (inherited, [defaults, factory, ..]) = inherited(normalizer)?;
     let defaults = defaults.array()?;
     let context = context.array()?;
+    let name = class_name(data)?;
     // The metadata of the attributes belong to the class of the object.
-    // SAFETY: A live object keeps its class, and the class its name.
-    let name = unsafe { data.object()?.ce.as_ref()?.name.as_ref()? };
-    let metadata = metadata.array();
     let valid = inherited.contexts
         && name.as_bytes() == class.zend_str()?.as_bytes()
         && without_callbacks(context)
         && without_callbacks(defaults)
         && valid_groups(context)
-        && valid_groups(defaults)
-        && loaded(factory, name)
-        && visit(attributes.array()?, |attribute| {
-            let attribute = attribute.value.dereference();
-            attribute.is_string()
-                && metadata
-                    .and_then(|metadata| lookup_string(metadata, attribute))
-                    .is_none_or(|metadata| {
-                        ATTRIBUTE
-                            .with(|layout| {
-                                Layout::read(
-                                    layout,
-                                    metadata,
-                                    METADATA.as_bytes(),
-                                    ["normalizationContexts", "serializedPaths"],
-                                )
-                            })
-                            .is_some_and(|fields| fields.iter().all(|field| empty(Some(field))))
-                    })
-        });
-    valid.then_some(())
+        && valid_groups(defaults);
+    if !valid {
+        return None;
+    }
+    let metadata = if factory.is_null() {
+        None
+    } else {
+        Some(attributes_metadata(loaded(factory, name)?)?)
+    };
+    visit(attributes.array()?, |attribute| {
+        let attribute = attribute.value.dereference();
+        attribute.is_string()
+            && metadata
+                .and_then(|metadata| lookup_string(metadata, attribute))
+                .is_none_or(|metadata| {
+                    ATTRIBUTE
+                        .with(|layout| {
+                            Layout::read(
+                                layout,
+                                metadata,
+                                METADATA.as_bytes(),
+                                ["normalizationContexts", "serializedPaths"],
+                            )
+                        })
+                        .is_some_and(|fields| fields.iter().all(|field| empty(Some(field))))
+                })
+    })
+    .then_some(())
 }
 
 /// The normalizers that the serializer remembers for each type and format.
-fn remembered<'a>(cache: &'a Zval, format: &Zval) -> Option<&'a ZendHashTable> {
+pub(super) fn remembered<'a>(cache: &'a Zval, format: &Zval) -> Option<&'a ZendHashTable> {
     let format = match format.zend_str() {
         Some(format) => format.as_bytes(),
         None if format.is_null() => b"",
@@ -194,7 +236,7 @@ fn cache(serializer: &Zval) -> Option<&Zval> {
 }
 
 /// Whether the serializer returns such a value as it is.
-fn direct(value: &Zval, types: &ZendHashTable, depth: usize) -> bool {
+pub(super) fn direct(value: &Zval, types: &ZendHashTable, depth: usize) -> bool {
     let Some(kind) = kind(value) else {
         return false;
     };
@@ -222,7 +264,7 @@ fn direct(value: &Zval, types: &ZendHashTable, depth: usize) -> bool {
 
 /// Whether some values of this format can skip the serializer.
 fn simple(normalizer: &Zval, format: &Zval) -> Option<bool> {
-    let (inherited, [.., serializer]) = inherited(normalizer)?;
+    let (inherited, [_, _, serializer, ..]) = inherited(normalizer)?;
     let types = remembered(cache(serializer)?, format)?;
     let mut known = false;
     let simple = KINDS.iter().all(|kind| {
@@ -241,12 +283,12 @@ fn steps(
     class: &Zval,
     format: &Zval,
     context: &Zval,
-    metadata: &Zval,
+    _metadata: &Zval,
     attributes: &Zval,
 ) -> Zval {
     let mut result = Zval::new();
     result.set_long(
-        if plain(normalizer, data, class, context, metadata, attributes).is_none() {
+        if plain(normalizer, data, class, context, attributes).is_none() {
             0
         } else if simple(normalizer, format).unwrap_or(false) {
             PLAIN | DIRECT
@@ -284,6 +326,21 @@ fn normalizers(cache: &Zval, value: &Zval, format: &Zval) -> Zval {
     read().unwrap_or_else(Zval::null)
 }
 
+/// The cache key that starts the ones of the children, or `Some(None)` when
+/// there is no cache. `None` if PHP must compute it, or if a reference shares it.
+pub(super) fn parent_key(options: &ZendHashTable) -> Option<Option<&[u8]>> {
+    // SAFETY: The table owns the slot, and no PHP code runs.
+    let key = unsafe { zend_hash_str_find(options, c"cache_key".as_ptr(), 9).as_ref()? };
+    if key.is_reference() {
+        return None;
+    }
+    if key.is_false() {
+        return Some(None);
+    }
+    let key = key.zend_str()?.as_bytes();
+    (!matches!(key, b"" | b"0")).then_some(Some(key))
+}
+
 /// The context that `createChildContext()` gives to the value of an
 /// attribute. Null leaves the call to PHP.
 fn child(normalizer: &Zval, context: &Zval, attribute: &Zval) -> Zval {
@@ -298,15 +355,9 @@ fn child(normalizer: &Zval, context: &Zval, attribute: &Zval) -> Zval {
         {
             return None;
         }
-        // SAFETY: The table owns the slot, and no PHP code runs.
-        let key = unsafe { zend_hash_str_find(options, c"cache_key".as_ptr(), 9).as_ref()? };
-        if key.is_false() {
+        let Some(key) = parent_key(options)? else {
             return Some(copy(context));
-        }
-        let key = key.zend_str()?.as_bytes();
-        if matches!(key, b"" | b"0") {
-            return None;
-        }
+        };
         let mut path = Vec::with_capacity(key.len() + 1 + attribute.len());
         path.extend(key);
         path.push(b'-');
