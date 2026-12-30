@@ -190,6 +190,18 @@ fn text(value: &Zval) -> Option<&[u8]> {
 }
 
 fn lookup<'a>(table: &'a ZendHashTable, key: &[u8]) -> Option<&'a Zval> {
+    if !string_key(key)
+        && let Some(index) = std::str::from_utf8(key)
+            .ok()
+            .and_then(|key| key.parse().ok())
+        && i64::to_string(&index).as_bytes() == key
+        && index != i64::MIN
+    {
+        return table
+            .get_index(index)
+            .map(Zval::dereference)
+            .filter(|value| !value.is_null());
+    }
     // SAFETY: Zend reads the bytes of the key and borrows a value of the table.
     unsafe { zend_hash_str_find(table, key.as_ptr().cast(), key.len()).as_ref() }
         .map(Zval::dereference)
@@ -461,6 +473,10 @@ impl<'a> Expression<'a> {
                 return None;
             }
             return Some(found.map(|found| Matches::Native(found, subject)));
+        }
+        // This call can cause a warning, so a redirection must not refuse later.
+        if matcher.redirectable && matcher.reads && !matcher.sets_scheme() {
+            return None;
         }
         // The handler of a warning can change the matcher and its context.
         matcher
@@ -796,10 +812,14 @@ impl<'a> Matcher<'a> {
         Some(false)
     }
 
-    fn redirect(&self, path: &[u8], scheme: &[u8]) -> Option<Zval> {
-        // PHP changes the scheme of the context during this search.
+    /// PHP changes the scheme of the context when it looks for a redirection.
+    fn sets_scheme(&self) -> bool {
         static SETTER: Known = Known::new("setscheme");
-        if !inherits(self.context, &SETTER) {
+        inherits(self.context, &SETTER)
+    }
+
+    fn redirect(&self, path: &[u8], scheme: &[u8]) -> Option<Zval> {
+        if !self.sets_scheme() {
             return None;
         }
         let lower = scheme.to_ascii_lowercase();
@@ -823,11 +843,11 @@ impl<'a> Matcher<'a> {
         }
         if !first.allow.is_empty() {
             let mut names = ZendHashTable::new();
-            for name in keys(&first.allow)? {
-                if !(0..names.len()).any(|index| {
-                    names.get_index(index as i64).and_then(text) == Some(name.as_bytes())
-                }) {
-                    names.push(string(name.as_bytes())).ok()?;
+            for name in keys(&first.allow) {
+                if !(0..names.len())
+                    .any(|index| names.get_index(index as i64).and_then(text) == Some(&*name))
+                {
+                    names.push(string(&name)).ok()?;
                 }
             }
             let mut result = Zval::new();
@@ -837,8 +857,8 @@ impl<'a> Matcher<'a> {
         if !self.redirectable || !self.reads {
             return Some(string(path));
         }
-        if let Some(scheme) = first_scheme(&first.schemes)? {
-            return self.redirect(path, scheme);
+        if let Some(scheme) = first_scheme(&first.schemes) {
+            return self.redirect(path, &scheme);
         }
         let trimmed = trimmed(path);
         if trimmed.is_empty() {
@@ -861,31 +881,33 @@ impl<'a> Matcher<'a> {
         } else {
             &second.schemes
         };
-        if let Some(scheme) = first_scheme(next)? {
-            return self.redirect(&other, scheme);
+        if let Some(scheme) = first_scheme(next) {
+            return self.redirect(&other, &scheme);
         }
-        if let Some(scheme) = first_scheme(&first.trailing)? {
-            return self.redirect(path, scheme);
+        if let Some(scheme) = first_scheme(&first.trailing) {
+            return self.redirect(path, &scheme);
         }
         Some(string(&other))
     }
 }
 
-fn keys<'a>(tables: &[&'a ZendHashTable]) -> Option<Vec<&'a ZendStr>> {
+/// The names of the methods or of the schemes. PHP turns "5" into an integer.
+fn keys<'a>(tables: &[&'a ZendHashTable]) -> Vec<Cow<'a, [u8]>> {
     let mut keys = Vec::new();
     for table in tables {
-        if !visit(table, |entry| entry.key.map(|key| keys.push(key)).is_some()) {
-            return None;
-        }
+        visit(table, |entry| {
+            keys.push(match entry.key {
+                Some(key) => Cow::Borrowed(key.as_bytes()),
+                None => Cow::Owned((entry.index as i64).to_string().into_bytes()),
+            });
+            true
+        });
     }
-    Some(keys)
+    keys
 }
 
-fn first_scheme<'a>(tables: &[&'a ZendHashTable]) -> Option<Option<&'a [u8]>> {
-    let Some(table) = tables.first() else {
-        return Some(None);
-    };
-    keys(&[*table])?.first().map(|key| Some(key.as_bytes()))
+fn first_scheme<'a>(tables: &[&'a ZendHashTable]) -> Option<Cow<'a, [u8]>> {
+    keys(tables.get(..1)?).into_iter().next()
 }
 
 /// Copy the captures into the defaults, in the order of the variables.
