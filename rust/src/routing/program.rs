@@ -14,6 +14,8 @@ const STEPS: u32 = 20_000;
 const DEPTH: u32 = 200;
 const SUBJECT: usize = 2048;
 const NESTING: usize = 32;
+/// The highest number of a quantifier.
+const LARGEST: u32 = 65535;
 const ALL: u128 = u128::MAX;
 const UNSET: (u32, u32) = (u32::MAX, u32::MAX);
 
@@ -343,7 +345,8 @@ impl Parser<'_> {
                 b'\\' => match self.escape()? {
                     Escape::Set(set) => set,
                     Escape::Again(index) => {
-                        if usize::from(index) > *count || self.quantified() {
+                        // PCRE compares it without the case in such a part.
+                        if folded || usize::from(index) > *count || self.quantified() {
                             return None;
                         }
                         items.push(Item::Again(index));
@@ -414,7 +417,11 @@ impl Parser<'_> {
                 } else {
                     self.number()?
                 };
-                if self.peek() != Some(b'}') || most < least || least > 65535 {
+                if self.peek() != Some(b'}') || most < least {
+                    return None;
+                }
+                // PCRE refuses these numbers.
+                if least > LARGEST || most != u32::MAX && most > LARGEST {
                     return None;
                 }
                 (least, most)
@@ -987,6 +994,10 @@ impl Program {
         if !has(b'D') || flags.iter().any(|flag| !b"sDui".contains(flag)) {
             return None;
         }
+        // PHP reports such an expression.
+        if has(b'u') && std::str::from_utf8(body).is_err() {
+            return None;
+        }
         // A few characters outside of ASCII are variants of "k" and "s".
         if !body.is_ascii() && (has(b'i') || body.windows(3).any(|text| text == b"?i:")) {
             return None;
@@ -1000,15 +1011,10 @@ impl Program {
             depth: 0,
         };
         let mut count = 0;
-        let mut branches = parser.branches(
-            &mut count,
-            Scope {
-                reset: false,
-                fold: has(b'i'),
-            },
-        )?;
-        // "^" and "$" only belong to the first and the last branch.
-        if parser.at != body.len() || branches.len() != 1 {
+        let items = parser.sequence(&mut count, has(b'i'))?;
+        // "^" and "$" only belong to the first and the last branch, so another
+        // branch here is refused.
+        if parser.at != body.len() {
             return None;
         }
         // The name of a mark is its position in the list of expressions.
@@ -1027,7 +1033,7 @@ impl Program {
             set: 0,
             empty: true,
         };
-        let start = builder.sequence(&branches.remove(0), 0, end);
+        let start = builder.sequence(&items, 0, end);
         if builder.lists.len() > LISTS {
             return None;
         }
@@ -1466,6 +1472,11 @@ mod tests {
             "{a$}D",
             "#^a$#D",
             "{^a|b$}D",
+            "{^\\d{2}a|\\d{2}b$}D",
+            "{^(a)\\1$}Di",
+            "{^(?i:(a)\\1)$}D",
+            "{^\\d{1,65536}$}D",
+            "{^\\d{65536,}$}D",
             "{^a\\$}D",
             "{^\\bA$}D",
             "{^\\p{L}+$}Du",
@@ -1492,6 +1503,7 @@ mod tests {
         ] {
             assert!(Program::new(regex.as_bytes()).is_none(), "{regex}");
         }
+        assert!(Program::new(b"{^(?:a|\xff)$}Du").is_none());
     }
 
     #[test]

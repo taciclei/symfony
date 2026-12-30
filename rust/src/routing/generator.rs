@@ -705,7 +705,7 @@ fn each<'a>(
     .then_some(())
 }
 
-/// The values of a RequestContext that inherits all the standard getters.
+/// The values of a RequestContext that inherits all the standard getters and setScheme().
 pub(super) struct Context<'a> {
     base: &'a Zval,
     pub(super) host: &'a Zval,
@@ -741,6 +741,8 @@ pub(super) fn context(context: &Zval) -> Option<Context<'_>> {
                 "getparameter",
                 "getparameters",
                 "getmethod",
+                // A redirection changes the scheme for a while.
+                "setscheme",
             ],
         )
     })?;

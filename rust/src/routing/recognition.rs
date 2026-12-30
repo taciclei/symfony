@@ -14,7 +14,7 @@ use ext_php_rs::ffi::{
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use ext_php_rs::zend::{ExecutorGlobals, Function};
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::mem::MaybeUninit;
 use std::rc::Rc;
 
@@ -22,8 +22,10 @@ const MATCHER: &[u8] = br"Symfony\Component\Routing\Matcher\CompiledUrlMatcher";
 const PARENT: &[u8] = br"Symfony\Component\Routing\Matcher\UrlMatcher";
 const REDIRECTABLE: &[u8] = br"Symfony\Component\Routing\Matcher\RedirectableUrlMatcherInterface";
 
-static STANDARD: Functions<7> = functions!(
+static STANDARD: Functions<9> = functions!(
     r"symfony\component\routing\matcher\dumper\",
+    "array_keys",
+    "key",
     "preg_match",
     "rawurldecode",
     "rtrim",
@@ -357,8 +359,10 @@ impl<'a> Expression<'a> {
     }
 
     /// The outer option refuses the whole path.
-    fn find<'s>(&self, subject: &'s [u8]) -> Option<Option<Matches<'s>>> {
-        if let Some(program) = &self.program
+    fn find<'s>(&self, subject: &'s [u8], matcher: &Matcher) -> Option<Option<Matches<'s>>> {
+        // PHP counts on increasing names. Otherwise it damages the expression.
+        if self.excluded.is_sorted()
+            && let Some(program) = &self.program
             && let Some(found) = program.find(subject, &self.excluded)
         {
             // SAFETY: This reads the limits of PCRE and clears its last error,
@@ -368,6 +372,10 @@ impl<'a> Expression<'a> {
             }
             return Some(found.map(|found| Matches::Native(found, subject)));
         }
+        // The handler of a warning can change the matcher and its context.
+        matcher
+            .kept
+            .get_or_init(|| matcher.owned.map(Zval::shallow_clone));
         let matches = preg_match(self.text()?, subject)?;
         Some(matches.map(Matches::Php))
     }
@@ -411,7 +419,10 @@ struct Matcher<'a> {
     /// The method is GET or HEAD.
     reads: bool,
     redirectable: bool,
-    merges: bool,
+    /// The values that own everything above, and a copy of them for the time
+    /// when PHP code can run.
+    owned: [&'a Zval; 6],
+    kept: OnceCell<[Zval; 6]>,
 }
 
 impl<'a> Matcher<'a> {
@@ -433,7 +444,6 @@ impl<'a> Matcher<'a> {
                 && self.redirectable
                 && allowed.is_none_or(|methods| GET.value(methods).is_some()),
             match schemes {
-                Some(_) if !string_key(scheme) => return None,
                 Some(schemes) => lookup(schemes, scheme).is_some(),
                 None => true,
             },
@@ -453,7 +463,7 @@ impl<'a> Matcher<'a> {
 
     /// Merge the named captures of a host. None inside means no match.
     fn host(&self, pattern: &Zval, defaults: &Zval) -> Option<Option<Zval>> {
-        if !self.merges || !defaults.is_array() {
+        if !defaults.is_array() {
             return None;
         }
         let expression = Expression {
@@ -462,7 +472,7 @@ impl<'a> Matcher<'a> {
             program: program(text(pattern)?),
             excluded: Vec::new(),
         };
-        let Some(matches) = expression.find(&self.host)? else {
+        let Some(matches) = expression.find(&self.host, self)? else {
             return Some(None);
         };
         let mut output = MaybeUninit::new(undefined());
@@ -607,7 +617,7 @@ impl<'a> Matcher<'a> {
         pass: &mut Pass<'a>,
     ) -> Option<bool> {
         let exact = trimmed.len() == path.len();
-        while let Some(mut matches) = expression.find(subject)? {
+        while let Some(mut matches) = expression.find(subject, self)? {
             let mark = matches.mark()?;
             for row in packed(
                 self.routes
@@ -643,8 +653,10 @@ impl<'a> Matcher<'a> {
                 if variable
                     && !path.ends_with(b"//")
                     && (slash || !matches.ends_with_slash(names.len()))
-                    && let Some(shorter) =
-                        expression.find(&subject[..subject.len() - (path.len() - trimmed.len())])?
+                    && let Some(shorter) = expression.find(
+                        &subject[..subject.len() - (path.len() - trimmed.len())],
+                        self,
+                    )?
                     && shorter.mark()? == mark
                 {
                     if slash {
@@ -851,6 +863,11 @@ fn recognize(matcher: &Zval, path: &Zval) -> Option<Zval> {
     let context = generator::context(context)?;
     let hosts = hosts.bool()?;
     let method = context.method.zend_str()?;
+    let scheme = text(context.scheme)?;
+    // Refuse these before any expression, because it can cause a warning.
+    if hosts && !layout.merges || !string_key(method.as_bytes()) || !string_key(scheme) {
+        return None;
+    }
     let host = if hosts {
         let host = text(context.host)?;
         if host.iter().any(u8::is_ascii_uppercase) {
@@ -870,9 +887,17 @@ fn recognize(matcher: &Zval, path: &Zval) -> Option<Zval> {
         method,
         reads: matches!(method.as_bytes(), b"GET" | b"HEAD"),
         redirectable: layout.redirectable,
-        merges: layout.merges,
+        owned: [
+            fixed,
+            expressions,
+            routes,
+            context.host,
+            context.method,
+            context.scheme,
+        ],
+        kept: OnceCell::new(),
     }
-    .recognize(text(path)?, text(context.scheme)?)
+    .recognize(text(path)?, scheme)
 }
 
 static MATCH: Entry<3> = Entry::new(

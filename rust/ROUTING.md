@@ -2035,12 +2035,14 @@ Symfony compiles the routes into a few long expressions. PCRE reads them well, b
 Rust returns null before any effect, and the original code runs, in these cases:
 
 - a route of the table has a condition;
-- the context overrides one of its standard getters;
+- the context overrides one of its standard getters or `setScheme()`, which a redirection calls;
 - the matcher uses the trait again with its own properties;
 - a function of the namespace replaces the one that PHP calls;
 - a row of the table is not what the dumper writes.
 
-PHP also matches a static route with a host pattern when the matcher overrides `mergeDefaults()`.
+PHP also matches the paths of a table with hosts when the matcher overrides `mergeDefaults()`, and the requests whose method starts with a digit.
+
+`preg_match()` can report a warning, and the handler of the application can then change the matcher or its context. Rust keeps its own references to the tables and to the values of the context during that call. A [test](tests/RouteRecognitionLimitsTest.php) covers this, and the expressions that only PCRE may read.
 
 Median instructions of one call on macOS arm64 with PHP 8.5.6 and OPcache, with the routes of Symfony Demo. "Before" is the extension without this change. The router and the exceptions are included:
 
