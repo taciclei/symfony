@@ -16,7 +16,7 @@ use crate::values::packed;
 const LONGEST_NAME: usize = 64;
 
 /// These proxies have their own answer to "are you initialized?".
-fn custom_proxy(class: &ClassEntry) -> bool {
+pub(super) fn custom_proxy(class: &ClassEntry) -> bool {
     const LAZY: &[u8] = br"Symfony\Component\VarExporter\LazyObjectInterface";
     const PROXY: &[u8] = br"ProxyManager\Proxy\LazyLoadingInterface";
     if class.num_interfaces == 0 {

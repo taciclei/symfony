@@ -2,7 +2,7 @@
 //! The bridge does the same with C macros for the functions declared there.
 
 use ext_php_rs::ffi::{
-    MAY_BE_ANY, MODULE_PERSISTENT, zend_class_entry, zend_execute_data,
+    _ZEND_SEND_MODE_SHIFT, MAY_BE_ANY, MODULE_PERSISTENT, zend_class_entry, zend_execute_data,
     zend_frameless_function_info, zend_function_entry, zend_internal_arg_info, zend_type,
     zend_wrong_parameters_count_error,
 };
@@ -77,6 +77,12 @@ impl<const INFO: usize> Function<INFO> {
         }
     }
 
+    /// Receive the parameter at this position by reference, from 1.
+    pub(crate) const fn by_reference(mut self, position: usize) -> Self {
+        self.info[position].type_.type_mask |= 1 << _ZEND_SEND_MODE_SHIFT;
+        self
+    }
+
     pub(crate) fn register(&'static self) -> i32 {
         let entries = [
             zend_function_entry {
@@ -111,6 +117,22 @@ impl<const INFO: usize> Function<INFO> {
     }
 }
 
+const SLOTS: usize = size_of::<zend_execute_data>().div_ceil(size_of::<Zval>());
+
+/// The variable of the caller behind a parameter received by reference.
+///
+/// # Safety
+///
+/// Zend must be calling an internal function with this frame, which declares
+/// this parameter by reference and received it. The position starts from 1.
+pub(crate) unsafe fn variable(call: *mut zend_execute_data, position: usize) -> *mut Zval {
+    // SAFETY: Zend stores the reference in the frame. It lives as long as it.
+    unsafe {
+        let slot = call.cast::<Zval>().add(SLOTS + position - 1);
+        &raw mut (*(*slot).value.ref_).val
+    }
+}
+
 /// Borrow the arguments of an ordinary call, or report a wrong count.
 ///
 /// # Safety
@@ -119,7 +141,6 @@ impl<const INFO: usize> Function<INFO> {
 pub(crate) unsafe fn arguments<'a, const N: usize>(
     call: *mut zend_execute_data,
 ) -> Option<[&'a Zval; N]> {
-    const SLOTS: usize = size_of::<zend_execute_data>().div_ceil(size_of::<Zval>());
     // SAFETY: The arguments follow the frame. It owns them during the call.
     unsafe {
         if (*call).This.u2.num_args as usize != N {

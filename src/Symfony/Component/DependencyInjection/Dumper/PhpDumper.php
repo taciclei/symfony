@@ -43,6 +43,7 @@ use Symfony\Component\DependencyInjection\Parameter;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\DependencyInjection\ServiceLocator as BaseServiceLocator;
+use Symfony\Component\DependencyInjection\ServicesResetter;
 use Symfony\Component\DependencyInjection\TypedReference;
 use Symfony\Component\DependencyInjection\Variable;
 use Symfony\Component\ErrorHandler\DebugClassLoader;
@@ -835,6 +836,12 @@ class PhpDumper extends Dumper
             }
         }
 
+        if ('services_resetter' === $id && ServicesResetter::class === $definition->getClass() && !$asGhostObject && $sources = $this->getResetSources($definition)) {
+            $definition = (clone $definition)
+                ->setArgument('container', new Reference('service_container'))
+                ->setArgument('sources', $sources);
+        }
+
         $code = $this->addNewInstance($definition, $prefix, $id, $asGhostObject);
 
         if ($shouldShareInline && isset($this->circularReferences[$id])) {
@@ -1526,6 +1533,40 @@ class PhpDumper extends Dumper
         }
 
         return $arguments;
+    }
+
+    /**
+     * Lists where the generated iterator of the resetter finds its services, for readers that do not run it.
+     *
+     * @return list<array{bool, string, string}>|null
+     */
+    private function getResetSources(Definition $definition): ?array
+    {
+        $arguments = $definition->getArguments();
+        if ($definition->getFactory() || !($arguments[0] ?? null) instanceof IteratorArgument || array_diff_key($arguments, [1, 1, 1])) {
+            return null;
+        }
+
+        $sources = [];
+        foreach ($arguments[0]->getValues() as $key => $reference) {
+            if (!$reference instanceof Reference) {
+                return null;
+            }
+            if ('false' === $condition = $this->getServiceConditionals($reference)) {
+                continue;
+            }
+
+            $id = (string) $reference;
+            $public = $this->container->hasDefinition($id) && $this->container->getDefinition($id)->isPublic();
+            $entry = \sprintf('$container->%s[%s]', $public ? 'services' : 'privates', $this->doExport($id));
+            if (str_contains($id.$key, '%') || "isset($entry)" !== $condition || "($entry ?? null)" !== $this->dumpValue($reference)) {
+                return null;
+            }
+
+            $sources[] = [$public, $id, (string) $key];
+        }
+
+        return $sources;
     }
 
     private function addNewInstance(Definition $definition, string $return = '', ?string $id = null, bool $asGhostObject = false): string

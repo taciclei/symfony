@@ -15,6 +15,7 @@ use ProxyManager\Proxy\LazyLoadingInterface;
 use Symfony\Component\VarExporter\LazyObjectInterface;
 
 use function symfony_rust_reset_call as resetCall;
+use function symfony_rust_reset_services as resetServices;
 use function symfony_rust_tagged_reset as resetCalls;
 
 /**
@@ -35,11 +36,14 @@ class ServicesResetter implements ServicesResetterInterface
     /**
      * @param \Traversable<string, object>                                               $resettableServices
      * @param array<string, string|list<string|array{string, bool, 'flag'|'only'|null}>> $resetMethods
+     * @param list<array{bool, string, string}>                                          $sources            Where $resettableServices finds its services in $container: whether the service is public, its id, and its key in $resetMethods
      */
     public function __construct(
         private \Traversable $resettableServices,
         private array $resetMethods,
         private ?\WeakMap $resetMap = null,
+        private ?Container $container = null,
+        private array $sources = [],
     ) {
     }
 
@@ -55,7 +59,41 @@ class ServicesResetter implements ServicesResetterInterface
         $single = $native && \function_exists('symfony_rust_reset_call');
 
         try {
-            foreach ($this->resettableServices as $id => $service) {
+            $services = $this->resettableServices;
+
+            if ($native && !$shutdown && ($sources = $this->sources) && ($container = $this->container) && \function_exists('symfony_rust_reset_services')) {
+                // between two requests, a compiled container is read without running its generator
+                $current = null;
+                $position = 0;
+                while (!\is_bool($step = resetServices($this, $container, $sources, $position, $current))) {
+                    if (\is_array($step)) {
+                        [$step, $e] = $step;
+                        $throwable ??= $e;
+                        unset($e);
+                        if (!isset($sources[$step])) {
+                            $step = true;
+                            break;
+                        }
+                    }
+
+                    // the native loop stops on each service that needs PHP, before calling any of its methods
+                    $id = $sources[$step][2];
+                    $position = $step + 1;
+                    if (!$single || null === $calls = resetCall($current, $this->resetMethods[$id] ?? null, false)) {
+                        $this->resetInstance($current, (array) $this->resetMethods[$id], $throwable, false, true);
+                    } elseif ($calls) {
+                        $this->callMethods($current, (array) $calls, $throwable);
+                    }
+                }
+                if ($step) {
+                    // as after a loop, but the arguments of an exception can hold the other variable
+                    $service = $current;
+                    $services = [];
+                }
+                $current = null;
+            }
+
+            foreach ($services as $id => $service) {
                 if (!$single || null === $calls = resetCall($service, $this->resetMethods[$id] ?? null, $shutdown)) {
                     $this->resetInstance($service, (array) $this->resetMethods[$id], $throwable, $shutdown, $native);
 
@@ -84,7 +122,8 @@ class ServicesResetter implements ServicesResetterInterface
             if ($shutdown) {
                 $this->resettableServices = new \EmptyIterator();
                 $this->resetMethods = [];
-                $this->resetMap = null;
+                $this->resetMap = $this->container = null;
+                $this->sources = [];
             }
         }
 

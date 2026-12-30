@@ -26,6 +26,7 @@ mod loading;
 mod maker;
 mod reference;
 mod scoped;
+pub(super) use direct::registry_offsets;
 pub(super) use reference::read as locator_reference;
 
 const CONTAINER: &str = r"Symfony\Component\DependencyInjection\Container";
@@ -56,6 +57,7 @@ struct Bindings {
     direct: Option<direct::Layout>,
     checks: Option<checks::Layout>,
     maker: Option<maker::Layout>,
+    resetter: Option<(NonNull<zend_class_entry>, usize)>,
     has: *mut zend_function,
     initialized: *mut zend_function,
 }
@@ -73,6 +75,7 @@ const EMPTY: Bindings = Bindings {
     direct: None,
     checks: None,
     maker: None,
+    resetter: None,
     has: ptr::null_mut(),
     initialized: ptr::null_mut(),
 };
@@ -106,6 +109,36 @@ unsafe fn store(bindings: Bindings) {
 pub(crate) unsafe fn reset() {
     // SAFETY: Both callers are request hooks on the current executor.
     unsafe { store(EMPTY) };
+}
+
+/// The offset of the reset methods in a ServicesResetter.
+///
+/// # Safety
+///
+/// The object must belong to the current executor.
+pub(super) unsafe fn reset_methods_offset(object: &ZendObject) -> Option<usize> {
+    const RESETTER: &str = r"Symfony\Component\DependencyInjection\ServicesResetter";
+    // SAFETY: The metadata belongs to this executor.
+    if let Some((owner, offset)) = unsafe { bindings().resetter }
+        && owner.as_ptr() == object.ce
+    {
+        return Some(offset);
+    }
+    let class = object.get_class_entry();
+    let mut scope = class;
+    while scope.name() != Some(RESETTER) {
+        scope = scope.parent()?;
+    }
+    let offset = crate::values::private_array_offset(class, scope, "resetMethods")?;
+    let resetter = Some((NonNull::new(object.ce)?, offset));
+    // SAFETY: Only the executor owning this class can see the metadata.
+    unsafe {
+        store(Bindings {
+            resetter,
+            ..bindings()
+        });
+    }
+    Some(offset)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

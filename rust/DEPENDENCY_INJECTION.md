@@ -9132,6 +9132,36 @@ The first line below is the resetter of a small FrameworkBundle application betw
 
 Two methods cost 3% more than before, and the older metadata 12% more. Both stay below PHP.
 
+### Reset without the iterator
+
+`ServicesResetter` runs only in a server that keeps the kernel between two requests, such as a FrankenPHP worker, or in a long command. PHP-FPM builds a new kernel for each request and never resets it, so nothing here changes its times.
+
+The iterator of the resetter is a generator with one condition per resettable service, 57 in the Symfony demo. [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) now also writes where these conditions look: `[true, 'cache.app', 'cache.app']` stands for a public service, its id, and its key in the list of methods. It compares the generated text of each entry, and writes nothing if one of them does more than read a shared service. The generator stays in the file. PHP uses it without the extension, at shutdown, and for a resetter that the application creates itself. A container compiled before this change works as before.
+
+[symfony_rust_reset_services()](src/dependency_injection/reset_services.rs) reads the two maps of the container and calls the methods. It reads the maps and the methods again for each service, since a reset can create or remove another one, or shut the container down. The variable that holds the current service belongs to the PHP caller, so a removed service is destroyed at the same moment as in the original loop. The first exception is thrown at the end. The order of the visits is in [reset_loop.rs](src/dependency_injection/reset_loop.rs), which knows nothing about PHP.
+
+Before it calls any method of a service, the function resolves all of them. It stops and gives the service to PHP if one is private, protected, deprecated or missing, needs an argument, or belongs to an object with its own handlers: PHP owns these messages. PHP then resets this service and continues after it. No method is called twice. `__call()`, static methods and the proxies written in PHP (`LazyObjectInterface`, `LazyLoadingInterface`) stay in the native loop.
+
+A stack trace taken in a reset method now shows a call from an internal function. When `zend.exception_ignore_args` is off, an exception can also keep a service alive for longer through the arguments of the trace, as before this change.
+
+The [added tests](tests/ServiceResetSourcesTest.php) run on both backends. A comparison of 340,000 random resetters with the original class found no difference with the production setting of `zend.exception_ignore_args`, and none without the extension. They mix nested resets and shutdowns, subclasses, exceptions, proxies, lazy objects, weak maps and destructors that throw.
+
+The table counts instructions. The first lines are the first reset after a page. They include the bodies of the methods, mostly those of Doctrine and Monolog, which this change does not touch. The other lines reset 26 services out of 57 with empty methods. "Before" is the extension without this change.
+
+| Resetter | PHP | Before | Now | Now, without the extension |
+| --- | ---: | ---: | ---: | ---: |
+| Symfony demo, not found | 124,000 | 86,600 | 62,000 | 122,400 to 128,800 |
+| Symfony demo, list of posts | 134,400 | 94,700 | 69,100 | 132,700 to 139,200 |
+| Symfony demo, edit form | 149,500 | 104,100 | 75,100 | 147,500 |
+| API Platform demo, not found | 149,900 | 99,900 | 65,800 | 147,500 |
+| API Platform demo, one book | 165,100 | 110,900 | 74,400 | 162,300 |
+| One call | 87,300 | 51,100 | 26,100 | 85,200 |
+| Only at shutdown | 73,900 | 38,600 | 15,700 | 71,800 |
+| Two calls | 112,500 | 96,100 | 38,000 | 110,400 |
+| Nine calls | 277,200 | 239,100 | 150,700 | 275,100 |
+| `__call()` | 91,400 | 55,200 | 47,100 | 89,300 |
+| Proxy written in PHP | 94,500 | 108,600 | 54,800 | 92,200 |
+
 ## Generated service locators
 
 [Argument\\ServiceLocator](../src/Symfony/Component/DependencyInjection/Argument/ServiceLocator.php) receives compact arrays from [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php). Its public methods stay in PHP. OPcache can compile the parent's iterator with a user-function call to `get()`. Replacing that override with an internal method returned the keys during iteration in an early prototype. The PHP entry point also retains the caller's scalar type checks and named arguments.
