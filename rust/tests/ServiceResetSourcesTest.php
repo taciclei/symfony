@@ -172,6 +172,81 @@ final class ServiceResetSourcesTest extends TestCase
         self::assertSame([['a', 'reset', []], ['a', 'destroyed', []]], ResetSourceService::$log);
     }
 
+    public function testLaterExceptionsLiveUntilTheNextOne()
+    {
+        $container = new ResetSourceContainer();
+        $container->fill('services', ['a' => new ResetSourceService('a'), 'b' => new ResetSourceService('b')]);
+        $calls = [['fail', false, null], ['reset', false, null], ['fail', false, null], ['close', false, null], ['fail', false, null], ['reset', false, null]];
+        $resetter = $this->createResetter($container, [[true, 'a', 'a'], [true, 'b', 'b']], ['a' => $calls, 'b' => $calls]);
+        ResetSourceService::$failure = static fn (string $name) => new ResetSourceException($name);
+
+        try {
+            $resetter->reset();
+            self::fail('An exception is expected.');
+        } catch (ResetSourceException $e) {
+            self::assertSame('a', $e->getMessage());
+            unset($e);
+        } finally {
+            ResetSourceService::$failure = null;
+        }
+
+        self::assertSame([
+            ['a', 'reset', []], ['a', 'close', []], ['a', 'released', []], ['a', 'reset', []], ['a', 'released', []],
+            ['b', 'reset', []], ['b', 'released', []], ['b', 'close', []], ['b', 'released', []], ['b', 'reset', []], ['b', 'released', []],
+            ['a', 'released', []],
+        ], ResetSourceService::$log);
+    }
+
+    public function testInternalAndDeprecatedMethods()
+    {
+        $container = new ResetSourceContainer();
+        $iterator = new ArrayIterator([1, 2]);
+        $iterator->next();
+        $container->fill('services', ['a' => $iterator, 'b' => new ResetSourceDeprecated('b'), 'c' => new ResetSourceService('c')]);
+        $resetter = $this->createResetter($container, [[true, 'a', 'a'], [true, 'b', 'b'], [true, 'c', 'c']], ['a' => [['rewind', false, null]], 'b' => [['old', false, null], ['reset', false, null]], 'c' => [['reset', false, null]]]);
+
+        set_error_handler(static function (int $type, string $message, string $file) {
+            ResetSourceService::$log[] = [$type, $message, basename($file)];
+            if (1 < count(ResetSourceService::$log)) {
+                throw new ErrorException($message, 0, $type);
+            }
+
+            return true;
+        });
+        try {
+            $resetter->reset();
+            self::assertSame(1, $iterator->current());
+            self::assertSame([[E_USER_DEPRECATED, 'Method ResetSourceDeprecated::old() is deprecated, use reset()', 'ServicesResetter.php'], ['b', 'old', []], ['b', 'reset', []], ['c', 'reset', []]], ResetSourceService::$log);
+
+            ResetSourceService::$log = [['started']];
+            $resetter->reset();
+            self::fail('An exception is expected.');
+        } catch (ErrorException $e) {
+            self::assertSame('Method ResetSourceDeprecated::old() is deprecated, use reset()', $e->getMessage());
+        } finally {
+            restore_error_handler();
+        }
+        self::assertSame([['b', 'reset', []], ['c', 'reset', []]], array_slice(ResetSourceService::$log, 2));
+    }
+
+    public function testAMethodCanReplaceTheServiceOfTheTrace()
+    {
+        $container = new ResetSourceContainer();
+        $container->fill('services', ['a' => new ResetSourceService('a'), 'b' => new ResetSourceService('b')]);
+        $resetter = $this->createResetter($container, [[true, 'a', 'a'], [true, 'b', 'b']], array_fill_keys(['a', 'b'], [['reset', false, null], ['close', false, null]]));
+        ResetSourceService::$onReset = static function (string $name) use ($container) {
+            $container->remove($name);
+            foreach (debug_backtrace() as $frame) {
+                if ('symfony_rust_reset_services' === $frame['function']) {
+                    $frame['args'][4] = null;
+                }
+            }
+        };
+        $resetter->reset();
+
+        self::assertSame([['a', 'reset', []], ['a', 'close', []], ['b', 'reset', []], ['b', 'close', []]], ResetSourceService::$log);
+    }
+
     public function testANestedShutdown()
     {
         $container = new ResetSourceContainer();
@@ -305,6 +380,7 @@ class ResetSourceService
 {
     public static array $log = [];
     public static ?Closure $onReset = null;
+    public static ?Closure $failure = null;
 
     public function __construct(
         protected string $name,
@@ -325,7 +401,7 @@ class ResetSourceService
 
     public function fail(): never
     {
-        throw new LogicException($this->name.' failed');
+        throw self::$failure ? (self::$failure)($this->name) : new LogicException($this->name.' failed');
     }
 
     public function resetWith(mixed $value): void
@@ -359,6 +435,23 @@ final class ResetSourceDestructible extends ResetSourceService
         if ($this->throw) {
             throw new RuntimeException($this->name.' was destroyed');
         }
+    }
+}
+
+final class ResetSourceException extends Exception
+{
+    public function __destruct()
+    {
+        ResetSourceService::$log[] = [$this->message, 'released', []];
+    }
+}
+
+final class ResetSourceDeprecated extends ResetSourceService
+{
+    #[Deprecated('use reset()')]
+    public function old(): void
+    {
+        self::$log[] = [$this->name, 'old', []];
     }
 }
 

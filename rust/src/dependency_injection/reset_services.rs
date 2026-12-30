@@ -2,10 +2,9 @@
 //! PHP handles a service itself if a call needs its scope or its messages.
 
 use ext_php_rs::ffi::{
-    IS_ARRAY, IS_FALSE, IS_LONG, IS_PTR, IS_TRUE, ZEND_ACC_DEPRECATED, ZEND_ACC_PUBLIC,
-    ZEND_ACC_STATIC, ZEND_USER_FUNCTION, std_object_handlers, zend_call_known_function,
-    zend_execute_data, zend_function, zend_hash_str_find, zend_is_true, zend_object,
-    zend_throw_error,
+    IS_FALSE, IS_LONG, IS_PTR, IS_TRUE, ZEND_ACC_DEPRECATED, ZEND_ACC_PUBLIC, ZEND_ACC_STATIC,
+    ZEND_USER_FUNCTION, std_object_handlers, zend_call_known_function, zend_execute_data,
+    zend_function, zend_hash_str_find, zend_is_true, zend_object, zend_throw_error,
 };
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use ext_php_rs::zend::{ExecutorGlobals, ce};
@@ -49,16 +48,19 @@ struct Container<'a> {
     privates: usize,
     sources: &'a [Zval],
     current: *mut Zval,
-    failure: Option<Zval>,
+    /// The variable of the caller that keeps the first exception.
+    failure: *mut Zval,
+    /// The last exception of the selected service. PHP keeps it in $e until
+    /// the next one, or until the end of this service.
+    last: Option<Zval>,
 }
 
-/// Whether PHP would call a method of this name without looking at the
-/// caller, and with no warning about the call itself.
+/// Whether PHP would call a method of this name without looking at the caller.
+/// Zend reports the use of a deprecated method itself.
 unsafe fn callable(function: *mut zend_function) -> bool {
     // SAFETY: The caller supplies a function of a linked class.
     let common = unsafe { (*function).common };
-    u32::from(common.type_) == ZEND_USER_FUNCTION
-        && common.fn_flags & (ZEND_ACC_PUBLIC | ZEND_ACC_DEPRECATED | NO_DISCARD) == ZEND_ACC_PUBLIC
+    common.fn_flags & (ZEND_ACC_PUBLIC | NO_DISCARD) == ZEND_ACC_PUBLIC
         && common.required_num_args == 0
 }
 
@@ -286,7 +288,12 @@ impl Services for Container<'_> {
 
     fn call(&mut self, calls: Calls) -> Result<(), Stopped> {
         // SAFETY: The variable of the caller keeps the object of this plan.
-        let object = unsafe { (*self.current).value.obj };
+        let service = unsafe { &*self.current };
+        // SAFETY: The plan checked that it is an object.
+        let object = unsafe { service.value.obj };
+        // A stack trace taken by a method holds a reference to the variable,
+        // which can replace the object before the next call.
+        let _kept = (calls.count > 1 || calls.probes != [None; 2]).then(|| service.shallow_clone());
         if calls.probes != [None; 2] && !self.initialized(&calls.probes)? {
             return Ok(());
         }
@@ -296,7 +303,7 @@ impl Services for Container<'_> {
                 unsafe { invoke(object, function, &mut []) };
                 self.check()?;
             }
-            return Ok(());
+            return self.finish();
         }
         let mut missing = calls.missing.into_iter().peekable();
         let functions = calls.functions.into_iter().take(calls.count);
@@ -312,7 +319,7 @@ impl Services for Container<'_> {
             }
             self.check()?;
         }
-        Ok(())
+        self.finish()
     }
 }
 
@@ -351,7 +358,29 @@ impl Container<'_> {
     #[inline]
     fn check(&mut self) -> Result<(), Stopped> {
         // SAFETY: Read the flag of the current executor.
-        if unsafe { symfony_zend_has_exception() } && !self.catch() {
+        if unsafe { symfony_zend_has_exception() } {
+            self.catch()
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Forget the exceptions of the selected service, except the first of all.
+    #[inline]
+    fn finish(&mut self) -> Result<(), Stopped> {
+        if self.last.is_none() {
+            return Ok(());
+        }
+        self.release(None)
+    }
+
+    /// Replace the last exception. The destructor of the previous one, or of
+    /// an object that it holds, can throw.
+    #[cold]
+    fn release(&mut self, next: Option<Zval>) -> Result<(), Stopped> {
+        drop(std::mem::replace(&mut self.last, next));
+        // SAFETY: Read the flag of the current executor.
+        if unsafe { symfony_zend_has_exception() } {
             Err(Stopped)
         } else {
             Ok(())
@@ -360,7 +389,7 @@ impl Container<'_> {
 
     /// Keep the first exception. The one of exit() goes through.
     #[cold]
-    fn catch(&mut self) -> bool {
+    fn catch(&mut self) -> Result<(), Stopped> {
         // SAFETY: The executor keeps the pending exception and its class.
         let catchable = unsafe {
             ExecutorGlobals::get()
@@ -369,25 +398,35 @@ impl Container<'_> {
                 .is_some_and(|e| (*e.ce).instance_of(ce::throwable()))
         };
         if !catchable {
-            return false;
+            return Err(Stopped);
         }
-        if let Some(mut exception) = ExecutorGlobals::take_exception()
-            && self.failure.is_none()
-        {
-            let mut failure = Zval::new();
-            failure.set_object(&mut exception);
-            self.failure = Some(failure);
+        let Some(mut exception) = ExecutorGlobals::take_exception() else {
+            return Ok(());
+        };
+        let mut caught = Zval::new();
+        caught.set_object(&mut exception);
+        self.release(Some(caught))?;
+        // SAFETY: The frame keeps this reference to the variable.
+        unsafe {
+            if (*self.failure).is_null()
+                && let Some(caught) = &self.last
+            {
+                self.failure.write(caught.shallow_clone());
+            }
         }
-        // Releasing a later exception can run a destructor that throws.
-        // SAFETY: Read the flag of the current executor.
-        unsafe { !symfony_zend_has_exception() }
+        Ok(())
     }
 }
 
 /// # Safety
 ///
-/// Current must be the variable of the caller that holds the last service.
-unsafe fn reset([resetter, container, sources, position]: [&Zval; 4], current: *mut Zval) -> Zval {
+/// Current and failure must be the variables of the caller that hold the last
+/// service and the first exception.
+unsafe fn reset(
+    [resetter, container, sources, position]: [&Zval; 4],
+    current: *mut Zval,
+    failure: *mut Zval,
+) -> Zval {
     let mut result = Zval::new();
     result.set_bool(false);
     let (Some(object), Some(sources), Some(position)) = (
@@ -420,27 +459,16 @@ unsafe fn reset([resetter, container, sources, position]: [&Zval; 4], current: *
         privates,
         sources,
         current,
-        failure: None,
+        failure,
+        last: None,
     };
-    let position = match run(&mut container, position..sources.len()) {
+    match run(&mut container, position..sources.len()) {
         // Zend releases the result of a call that throws. The variable itself
         // can live longer, in the arguments of the exception.
         // SAFETY: Only this loop writes the variable of its caller.
         Err(Stopped) => return unsafe { ptr::replace(current, Zval::null()) },
-        Ok(None) if container.failure.is_none() => {
-            result.set_bool(true);
-            return result;
-        }
-        Ok(position) => position.unwrap_or(sources.len()),
-    };
-    result.set_long(position as i64);
-    if let Some(failure) = container.failure.take() {
-        let mut step = ZendHashTable::with_capacity(8);
-        if step.push(result).is_err() || step.push(failure).is_err() {
-            return Zval::new();
-        }
-        result = Zval::new();
-        result.set_hashtable(step);
+        Ok(None) => result.set_bool(true),
+        Ok(Some(position)) => result.set_long(position as i64),
     }
     result
 }
@@ -448,21 +476,22 @@ unsafe fn reset([resetter, container, sources, position]: [&Zval; 4], current: *
 unsafe extern "C" fn regular(call: *mut zend_execute_data, result: *mut Zval) {
     // SAFETY: Zend supplies the frame and an empty result. The frame owns the
     // arguments, even if a method replaces the properties they come from. The
-    // signature makes the last one a reference.
+    // signature makes the last two references.
     unsafe {
-        if let Some([resetter, container, sources, position, _]) = arguments(call) {
+        if let Some([resetter, container, sources, position, _, _]) = arguments(call) {
             result.write(reset(
                 [resetter, container, sources, position],
                 variable(call, 5),
+                variable(call, 6),
             ));
         }
     }
 }
 
 // An exception needs the frame of this function: there is no direct handler.
-static RESET_SERVICES: Function<6> = Function::new(
+static RESET_SERVICES: Function<7> = Function::new(
     c"symfony_rust_reset_services",
-    1 << IS_ARRAY | 1 << IS_FALSE | 1 << IS_LONG | 1 << IS_TRUE,
+    1 << IS_FALSE | 1 << IS_LONG | 1 << IS_TRUE,
     [
         c"",
         c"resetter",
@@ -470,11 +499,13 @@ static RESET_SERVICES: Function<6> = Function::new(
         c"sources",
         c"position",
         c"service",
+        c"throwable",
     ],
     regular,
     ptr::null_mut(),
 )
-.by_reference(5);
+.by_reference(5)
+.by_reference(6);
 
 pub(crate) fn register() -> i32 {
     RESET_SERVICES.register()

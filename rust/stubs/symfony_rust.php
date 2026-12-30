@@ -3353,15 +3353,12 @@ function symfony_rust_reset_call(mixed $service, mixed $methods, mixed $shutdown
  * from the given position. True means that all the services are reset, and
  * false that PHP must run the iterator: no method was called. Otherwise, PHP
  * must reset the service at the returned position, and call again with the
- * next one. After an exception, the first one comes with this position, or
- * with the number of sources when all the services are reset. The variable
- * $service always holds the current service, as in a loop.
+ * next one. The variable $service always holds the current service, as in a
+ * loop. The variable $throwable receives the first exception if it is null.
  *
  * @param list<array{bool, string, string}> $sources
- *
- * @return array{int, \Throwable}|int|bool
  */
-function symfony_rust_reset_services(mixed $resetter, mixed $container, mixed $sources, mixed $position, mixed &$service): array|int|bool
+function symfony_rust_reset_services(mixed $resetter, mixed $container, mixed $sources, mixed $position, mixed &$service, mixed &$throwable): int|bool
 {
 }
 

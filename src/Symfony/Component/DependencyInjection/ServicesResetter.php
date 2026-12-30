@@ -65,24 +65,21 @@ class ServicesResetter implements ServicesResetterInterface
                 // between two requests, a compiled container is read without running its generator
                 $current = null;
                 $position = 0;
-                while (!\is_bool($step = resetServices($this, $container, $sources, $position, $current))) {
-                    if (\is_array($step)) {
-                        [$step, $e] = $step;
-                        $throwable ??= $e;
-                        unset($e);
-                        if (!isset($sources[$step])) {
-                            $step = true;
-                            break;
-                        }
-                    }
-
+                while (!\is_bool($step = resetServices($this, $container, $sources, $position, $current, $throwable))) {
                     // the native loop stops on each service that needs PHP, before calling any of its methods
                     $id = $sources[$step][2];
                     $position = $step + 1;
-                    if (!$single || null === $calls = resetCall($current, $this->resetMethods[$id] ?? null, false)) {
+                    if (\is_string($calls = $single ? resetCall($current, $this->resetMethods[$id] ?? null, false) : null)) {
+                        try {
+                            $current->$calls();
+                        } catch (\Throwable $e) {
+                            $throwable ??= $e;
+                            unset($e);
+                        }
+                    } elseif (null === $calls) {
                         $this->resetInstance($current, (array) $this->resetMethods[$id], $throwable, false, true);
                     } elseif ($calls) {
-                        $this->callMethods($current, (array) $calls, $throwable);
+                        $this->callMethods($current, $calls, $throwable);
                     }
                 }
                 if ($step) {
