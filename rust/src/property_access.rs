@@ -26,12 +26,18 @@ thread_local! {
     // The same for the paths written in PHP files, which live until the end of
     // the request.
     static LITERALS: [Cell<Literal>; 64] = const { [const { Cell::new(Literal::EMPTY) }; 64] };
+    // Whether this request wrote in the three tables above.
+    static WRITTEN: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(crate) fn reset() {
     PATH_LAYOUT.set(Layout::EMPTY);
     ACCESS_LAYOUT.set(Layout::EMPTY);
     ACCESSOR_FIELDS.set((std::ptr::null(), [0; 3]));
+    // Most requests never read a property path.
+    if !WRITTEN.replace(false) {
+        return;
+    }
     for table in [&METHODS, &REFUSED] {
         table.with(|names| {
             for name in names {
@@ -99,6 +105,7 @@ impl Name {
     fn set(place: &Cell<Self>, class: *const ClassEntry, text: &[u8], found: i64) {
         let mut name = [0; Self::LONGEST];
         name[..text.len()].copy_from_slice(text);
+        WRITTEN.set(true);
         place.set(Self {
             class,
             length: text.len(),
@@ -140,6 +147,7 @@ impl Literal {
         if unsafe { text.gc.u.type_info } & INTERNED == 0 {
             return;
         }
+        WRITTEN.set(true);
         LITERALS.with(|literals| {
             literals[Self::place(class, text)].set(Self {
                 class,
