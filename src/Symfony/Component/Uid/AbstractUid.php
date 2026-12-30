@@ -107,7 +107,7 @@ abstract class AbstractUid implements \JsonSerializable, \Stringable, HashableIn
     {
         $uid = $this->toBinary();
 
-        if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uid, 22)) {
+        if (16 === \strlen($uid) && (BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uid, 22)) {
             return $converted;
         }
 
@@ -127,7 +127,7 @@ abstract class AbstractUid implements \JsonSerializable, \Stringable, HashableIn
     {
         $uid = $this->toBinary();
 
-        if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uid, 26)) {
+        if (16 === \strlen($uid) && (BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uid, 26)) {
             return $converted;
         }
 
@@ -166,7 +166,7 @@ abstract class AbstractUid implements \JsonSerializable, \Stringable, HashableIn
     {
         $uuid = $this->toBinary();
 
-        if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uuid, 36)) {
+        if (16 === \strlen($uuid) && (BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uuid, 36)) {
             return $converted;
         }
 

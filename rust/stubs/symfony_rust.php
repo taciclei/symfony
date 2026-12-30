@@ -3652,6 +3652,44 @@ function symfony_rust_uid_convert(string $uid, int $length): ?string
 {
 }
 
+/**
+ * Create the object that Uuid::fromString() returns. Null means that PHP must
+ * do it: the identifier is not valid, or its class is not loaded yet.
+ */
+function symfony_rust_uuid_create(#[SensitiveParameter] mixed $uuid): mixed
+{
+}
+
+/**
+ * Create the object that Ulid::fromString() returns, under the same conditions.
+ */
+function symfony_rust_ulid_create(#[SensitiveParameter] mixed $ulid): mixed
+{
+}
+
+/**
+ * Write a UUID of the RFC 9562 format in lower case. False means that it does
+ * not have this format.
+ */
+function symfony_rust_uuid_normalize(#[SensitiveParameter] mixed $uuid): string|false
+{
+}
+
+/**
+ * Read the 16 bytes of a UUID of the RFC 9562 format. Null means that it does
+ * not have this format.
+ */
+function symfony_rust_uuid_to_binary(#[SensitiveParameter] mixed $uuid): ?string
+{
+}
+
+/**
+ * Read the 16 bytes of a ULID in upper case. Null means that it is not valid.
+ */
+function symfony_rust_ulid_to_binary(#[SensitiveParameter] mixed $ulid): ?string
+{
+}
+
 function symfony_rust_json_stream_plan(string $path): ?int
 {
 }

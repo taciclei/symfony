@@ -17,6 +17,6 @@ class MaxUuid extends Uuid
 
     public function __construct()
     {
-        $this->uid = parent::MAX;
+        $this->uid = Uuid::MAX;
     }
 }

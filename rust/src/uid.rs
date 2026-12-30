@@ -1,11 +1,14 @@
-//! The conversions between the formats of the UUIDs and ULIDs. PHP keeps their
-//! generation, and the identifiers that are not valid.
+//! The conversions between the formats of the UUIDs and ULIDs, and the objects
+//! that hold them. PHP keeps their generation, and the identifiers that are not
+//! valid.
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendStr, Zval};
 
+pub(crate) mod create;
+mod text;
+
 const BASE58: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const BASE32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const HEX: &[u8; 16] = b"0123456789abcdef";
 const INVALID: u8 = 255;
 
 /// The most digits that always fit in 64 bits.
@@ -26,10 +29,6 @@ const fn digits(alphabet: &[u8]) -> [u8; 256] {
         index += 1;
     }
     digits
-}
-
-const fn is_dash(index: usize) -> bool {
-    matches!(index, 8 | 13 | 18 | 23)
 }
 
 fn from_base58(text: &[u8]) -> Option<u128> {
@@ -54,31 +53,27 @@ fn from_base32(text: &[u8]) -> Option<u128> {
         return None;
     }
     let mut value = 0_u128;
-    for &byte in text {
-        let digit = DIGITS32[usize::from(byte)];
-        if digit == INVALID {
-            return None;
+    let mut digits = 0;
+    // The first chunk has two digits, and the next ones have twelve.
+    for chunk in [&text[..2], &text[2..14], &text[14..26]] {
+        let mut part = 0_u64;
+        for &byte in chunk {
+            let digit = DIGITS32[usize::from(byte)];
+            digits |= digit;
+            part = part << 5 | u64::from(digit);
         }
-        value = value << 5 | u128::from(digit);
+        value = value << 60 | u128::from(part);
     }
-    Some(value)
+    // A wrong digit has bits that the others do not have.
+    (digits < 32).then_some(value)
 }
 
 fn from_rfc(text: &[u8]) -> Option<u128> {
-    let mut value = 0_u128;
-    for (index, &byte) in text.iter().enumerate() {
-        if is_dash(index) {
-            if byte != b'-' {
-                return None;
-            }
-        } else {
-            value = value << 4 | u128::from(char::from(byte).to_digit(16)?);
-        }
-    }
-    Some(value)
+    text::decode(text.try_into().ok()?).map(u128::from_be_bytes)
 }
 
 /// Read an identifier, whose length gives the format.
+#[inline(always)]
 fn read(text: &[u8]) -> Option<u128> {
     match text.len() {
         16 => Some(u128::from_be_bytes(text.try_into().ok()?)),
@@ -90,6 +85,7 @@ fn read(text: &[u8]) -> Option<u128> {
 }
 
 /// Write an identifier in the format that has this length.
+#[inline(always)]
 fn write(mut value: u128, length: i64, output: &mut [u8; 36]) -> Option<&[u8]> {
     match length {
         16 => output[..16].copy_from_slice(&value.to_be_bytes()),
@@ -105,22 +101,18 @@ fn write(mut value: u128, length: i64, output: &mut [u8; 36]) -> Option<&[u8]> {
             }
         }
         26 => {
-            for byte in output[..26].iter_mut().rev() {
-                *byte = BASE32[(value & 31) as usize];
-                value >>= 5;
+            // As above: two digits, then twelve and twelve.
+            for (start, end) in [(14, 26), (2, 14), (0, 2)] {
+                #[allow(clippy::cast_possible_truncation)]
+                let mut part = value as u64;
+                value >>= 60;
+                for byte in output[start..end].iter_mut().rev() {
+                    *byte = BASE32[(part & 31) as usize];
+                    part >>= 5;
+                }
             }
         }
-        36 => {
-            for (index, byte) in output.iter_mut().enumerate().rev() {
-                *byte = if is_dash(index) {
-                    b'-'
-                } else {
-                    let digit = HEX[(value & 15) as usize];
-                    value >>= 4;
-                    digit
-                };
-            }
-        }
+        36 => *output = text::encode(value.to_be_bytes()),
         _ => return None,
     }
     output.get(..usize::try_from(length).ok()?)
