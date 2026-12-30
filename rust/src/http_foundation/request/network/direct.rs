@@ -18,6 +18,7 @@ extern "C" fn symfony_network_builtins() -> bool {
         && standard!("strrpos")
         && standard!("substr")
         && standard!("trim")
+        && standard!("rtrim")
         && standard!("explode")
         && standard!("strrchr")
         && standard!("str_ends_with")
