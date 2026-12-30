@@ -77,18 +77,19 @@ The maximum depth, callbacks, `#[Context]` and `#[SerializedPath]` keep the PHP 
 
 No measured case of this table costs more than the original, with or without the extension. Names of groups that are neither text nor integers are also read in Rust, except enumerations, nested arrays and references, which PHP serializes.
 
-Requests of the unmodified API Platform demo with SQLite and Redis, in one process that stays in memory (median of three runs, millions of CPU instructions per request):
+Requests of the unmodified API Platform demo with SQLite and Redis, in one process that stays in memory (medians of 50 requests, mean of two runs, millions of CPU instructions per request). "Extension before" is the version of pull request 68, so the last column also has the forwarded headers of pull request 69:
 
-| Request | Original Symfony | Extension before | Extension now | Without extension |
+| Request | Original Symfony | Without extension | Extension before | Extension now |
 | --- | ---: | ---: | ---: | ---: |
-| 30 books, JSON-LD | 43.62 | 42.28 | 39.37 | 43.26 |
-| 30 books, JSON | 61.05 | 59.32 | 56.55 | 60.97 |
-| Search | 51.11 | 49.86 | 47.13 | 50.83 |
-| One book | 3.65 | 3.03 | 2.93 | 3.63 |
-| 30 reviews | 50.99 | 48.95 | 45.41 | 50.70 |
-| 30 books for an administrator | 32.79 | 31.79 | 30.20 | 32.61 |
-| New review | 17.19 | 16.13 | 15.84 | 17.23 |
-| Unknown book | 2.53 | 1.85 | 1.79 | 2.53 |
+| 30 books, JSON-LD | 43.2 | 43.0 | 42.1 | 39.3 |
+| 30 books, JSON | 60.0 | 59.8 | 58.5 | 55.2 |
+| Search | 50.8 | 50.6 | 49.5 | 46.6 |
+| One book | 3.59 | 3.60 | 2.99 | 2.83 |
+| 30 reviews | 50.9 | 50.6 | 48.9 | 45.3 |
+| 30 books for an administrator | 32.4 | 32.2 | 31.4 | 29.7 |
+| New review | 17.1 | 17.1 | 16.1 | 15.6 |
+| Invalid review | 6.66 | 6.63 | 5.84 | 5.67 |
+| Unknown book | 2.54 | 2.54 | 1.88 | 1.75 |
 
 The responses are identical. The runs of one series differ by up to 2%, so the columns without the extension and of the original are equal. The rest of the time is spent in API Platform and Doctrine.
 
