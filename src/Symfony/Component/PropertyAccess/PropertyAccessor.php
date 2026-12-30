@@ -98,16 +98,21 @@ class PropertyAccessor implements PropertyAccessorInterface
 
     public function getValue(object|array $objectOrArray, string|PropertyPathInterface $propertyPath): mixed
     {
-        // the extension returns the accessor when PHP must read the path, and the object itself for a name that needs readProperty()
-        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_read_value') && $this !== $value = symfony_rust_read_value($this, $objectOrArray, $propertyPath)) {
-            return !\is_object($value) || $value !== $objectOrArray ? $value : $this->readProperty($value, (string) $propertyPath, $this->ignoreInvalidProperty, false, false, true);
-        }
-
-        if (\is_object($objectOrArray) && (\is_string($propertyPath) || $propertyPath instanceof PropertyPath) && (false === strpbrk($path = (string) $propertyPath, '.[?') || $objectOrArray instanceof \stdClass && property_exists($objectOrArray, $path))) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_read_value') && \function_exists('symfony_rust_read_last')) {
+            // the object means that readProperty() must read this name, and the accessor that another call tells what to do
+            if ($this !== $value = symfony_rust_read_value($this, $objectOrArray, $propertyPath)) {
+                return !\is_object($value) || $value !== $objectOrArray ? $value : $this->readProperty($value, (string) $propertyPath, $this->ignoreInvalidProperty, false, false, true);
+            }
+            if (null !== $value = symfony_rust_read_last($this, $objectOrArray, $propertyPath)) {
+                return isset($value[1]) ? $this->readProperty($value[0], $value[1], $this->ignoreInvalidProperty, false, false, true) : $value[0];
+            }
+        } elseif (\is_object($objectOrArray) && (\is_string($propertyPath) || $propertyPath instanceof PropertyPath) && (!strpbrk($path = (string) $propertyPath, '.[?') || $objectOrArray instanceof \stdClass && property_exists($objectOrArray, $path))) {
             return $this->readProperty($objectOrArray, $path, $this->ignoreInvalidProperty, false, false, true);
         }
 
-        $propertyPath = $this->getPropertyPath($propertyPath);
+        if (\is_string($propertyPath)) {
+            $propertyPath = $this->propertyPathCache[$propertyPath] ?? $this->getPropertyPath($propertyPath);
+        }
 
         $propertyValues = $this->readPropertiesUntil([self::VALUE => $objectOrArray], $propertyPath, $propertyPath->getLength(), $this->ignoreInvalidIndices, true);
 
@@ -461,7 +466,6 @@ class PropertyAccessor implements PropertyAccessorInterface
         }
 
         $result = self::RESULT_PROTO;
-        $value = null;
         $class = $object::class;
         $access = $this->readPropertyCache[$class][$property] ?? $this->getReadInfo($class, $property);
 
@@ -515,6 +519,8 @@ class PropertyAccessor implements PropertyAccessorInterface
                     if ($byRef && $access->canBeReference()) {
                         $result[self::REF] = &$object->$name;
                     }
+                } else {
+                    $value = null;
                 }
             } catch (\Error $e) {
                 // handle uninitialized properties in PHP >= 7.4
@@ -544,6 +550,8 @@ class PropertyAccessor implements PropertyAccessorInterface
             $value = null;
         } elseif (!$ignoreInvalidProperty) {
             throw new NoSuchPropertyException(\sprintf('Can\'t get a way to read the property "%s" in class "%s".', $property, $class));
+        } else {
+            $value = null;
         }
 
         if ($valueOnly) {
@@ -565,15 +573,18 @@ class PropertyAccessor implements PropertyAccessorInterface
      */
     private function getReadInfo(string $class, string $property): ?PropertyReadInfo
     {
+        $known = $this->readPropertyCache[$class] ?? [];
+
         // don't use isset() here, the cached value can be null
-        if (\array_key_exists($property, $this->readPropertyCache[$class] ?? [])) {
-            return $this->readPropertyCache[$class][$property];
+        if (\array_key_exists($property, $known)) {
+            return $known[$property];
         }
 
-        if (1000 < \count($this->readPropertyCache[$class] ?? [])) {
+        if (1000 < \count($known)) {
             // stop memory leak if there are many keys
-            $this->readPropertyCache[$class] = \array_slice($this->readPropertyCache[$class], 500, null, true);
+            $this->readPropertyCache[$class] = \array_slice($known, 500, null, true);
         }
+        unset($known);
 
         if ($this->cacheItemPool) {
             $item = $this->cacheItemPool->getItem(self::CACHE_PREFIX_READ.rawurlencode(str_replace('\\', '.', $class).'..'.$property));

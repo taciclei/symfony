@@ -3710,9 +3710,18 @@ function symfony_rust_json_stream_error(int $plan): string
 }
 
 /**
- * Returns the accessor when getValue() must do the whole call, and the object when only readProperty() can read the name.
+ * Returns the object when only readProperty() can read the name, and the accessor when symfony_rust_read_last() tells what to do.
  */
 function symfony_rust_read_value(object $accessor, #[SensitiveParameter] object|array $root, #[SensitiveParameter] mixed $path): mixed
+{
+}
+
+/**
+ * Returns the value, or an object and the name that readProperty() must read, or null when PHP must follow the path.
+ *
+ * @return array{0: mixed, 1?: string}|null
+ */
+function symfony_rust_read_last(object $accessor, #[SensitiveParameter] object|array $root, #[SensitiveParameter] mixed $path): ?array
 {
 }
 
