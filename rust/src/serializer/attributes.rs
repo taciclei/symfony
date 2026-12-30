@@ -2,7 +2,7 @@
 //! that extend it. Rust reads the attributes, then gives their values to the
 //! serializer. It calls the same methods in the same order as PHP, without the
 //! PHP code between them.
-use super::inherited::{Inherited, direct, inherited, parent_key, plain, remembered};
+use super::inherited::{FIELDS, Inherited, direct, inherited, parent_key, plain, remembered};
 use super::names::converted;
 use super::{
     DISCRIMINATOR, KINDS, Nested, SERIALIZER, SERIALIZER_LAYOUT, add, array_of, class_name, empty,
@@ -13,10 +13,10 @@ use crate::registry::{copy, insert, pending_exception};
 use crate::values::{Layout, declared_field, visit};
 use ext_php_rs::boxed::ZBox;
 use ext_php_rs::convert::IntoZval;
-use ext_php_rs::exception::{PhpException, PhpResult};
+use ext_php_rs::exception::{PhpException, PhpResult, throw_object};
 use ext_php_rs::ffi::{
-    IS_ARRAY, IS_NULL, IS_OBJECT, zend_array_dup, zend_call_known_function, zend_class_entry,
-    zend_execute_data, zend_function, zend_hash_index_find, zend_hash_str_find,
+    IS_ARRAY, IS_NULL, IS_OBJECT, IS_UNDEF, zend_array_dup, zend_call_known_function,
+    zend_class_entry, zend_execute_data, zend_function, zend_hash_index_find, zend_hash_str_find,
 };
 use ext_php_rs::types::{ArrayKey, ZendHashTable, ZendStr, Zval};
 use ext_php_rs::zend::{ClassEntry, ExecutorGlobals, ce};
@@ -114,6 +114,27 @@ fn uninitialized() -> bool {
     })
 }
 
+fn undefined(value: &Zval) -> bool {
+    // SAFETY: Every slot has its type.
+    u32::from(unsafe { value.u1.v.type_ }) == IS_UNDEF
+}
+
+#[cold]
+fn unset(index: usize) -> PhpException {
+    let class = match FIELDS[index] {
+        "classDiscriminatorResolver" => "AbstractObjectNormalizer",
+        _ => "AbstractNormalizer",
+    };
+    let name = FIELDS[index];
+    PhpException::new(
+        format!(
+            r"Typed property Symfony\Component\Serializer\Normalizer\{class}::${name} must not be accessed before initialization"
+        ),
+        0,
+        ce::error(),
+    )
+}
+
 /// The value of an option, in the context or in the default one.
 fn option<'a>(context: &'a Zval, defaults: &'a Zval, name: &[u8]) -> Option<&'a Zval> {
     [context, defaults]
@@ -132,7 +153,7 @@ fn numeric(name: &[u8]) -> bool {
 }
 
 /// The key that an array has for a name.
-fn key(name: &Zval) -> Zval {
+fn key(name: Zval) -> Zval {
     let index = name
         .zend_str()
         .filter(|name| numeric(name.as_bytes()))
@@ -143,8 +164,16 @@ fn key(name: &Zval) -> Zval {
             key.set_long(index);
             key
         }
-        _ => copy(name),
+        _ => name,
     }
+}
+
+/// The name that a parameter of type string receives for an integer key.
+fn text(key: &Zval) -> Option<Zval> {
+    let index = key.long()?;
+    let mut name = Zval::new();
+    name.set_zend_string(ZendStr::new(itoa::Buffer::new().format(index), false));
+    Some(name)
 }
 
 /// Add a value to the result, under a name that PHP can convert to an integer.
@@ -207,6 +236,8 @@ struct Contexts {
     /// Whether an option selects the attributes of the values.
     nested: bool,
     current: Zval,
+    /// Whether Rust created the current one, from the context of the object.
+    shared: bool,
     // The methods that ask whether a value is supported, and that name it.
     supports: Memory,
     names: Memory,
@@ -221,6 +252,7 @@ impl Contexts {
                 .map(|parent| parent.map(Keys::new)),
             nested: options.is_none_or(|options| find_bytes(options, b"attributes").is_some()),
             current: Zval::null(),
+            shared: false,
             supports: Memory::EMPTY,
             names: Memory::EMPTY,
         }
@@ -248,10 +280,12 @@ impl Contexts {
         let mut value = Zval::new();
         value.set_zend_string(ZendStr::new(key, false));
         // Nobody else can observe an array with one owner.
-        let owned = self
-            .current
-            .array()
-            .is_some_and(|array| array.gc.refcount == 1);
+        let owned = self.shared
+            && self
+                .current
+                .array()
+                .is_some_and(|array| array.gc.refcount == 1);
+        self.shared = true;
         if !owned && let Some(options) = context.array() {
             // SAFETY: The copy has one owner.
             let table =
@@ -283,16 +317,24 @@ struct Object<'a> {
 }
 
 impl<'a> Object<'a> {
-    // They can change each time that PHP code runs.
-    fn fields(&self) -> [&'a Zval; 5] {
-        let undefined = [self.normalizer; 5];
-        self.normalizer
-            .object()
-            .map_or(undefined, |object| self.inherited.fields(object))
+    /// A property, which can change each time that PHP code runs.
+    fn slot(&self, index: usize) -> &'a Zval {
+        self.normalizer.object().map_or(self.normalizer, |object| {
+            self.inherited.field(object, index)
+        })
     }
 
     fn defaults(&self) -> &'a Zval {
-        self.fields()[0]
+        self.slot(0)
+    }
+
+    /// A property that PHP cannot read once it is unset.
+    fn field(&self, index: usize) -> PhpResult<&'a Zval> {
+        let value = self.slot(index);
+        if undefined(value) {
+            return Err(unset(index));
+        }
+        Ok(value)
     }
 
     /// The first loop: read the attributes.
@@ -306,12 +348,12 @@ impl<'a> Object<'a> {
         let read = method(self.normalizer, b"getattributevalue")?;
         let mut values: Vec<(Zval, Zval)> = Vec::with_capacity(names.len());
         for name in names {
-            let name = key(name);
+            let name = copy(name);
             let value = if self.type_property.zend_str().is_some_and(|property| {
                 name.zend_str()
                     .is_some_and(|name| name.as_bytes() == property.as_bytes())
             }) {
-                let resolver = copy(self.fields()[4]);
+                let resolver = copy(self.field(4)?);
                 if resolver.is_null() {
                     Ok(resolver)
                 } else {
@@ -360,6 +402,8 @@ impl<'a> Object<'a> {
             } else {
                 value
             };
+            // Only the array converts the names that are integers.
+            let name = key(name);
             let same = |(other, _): &&mut (Zval, Zval)| match (name.zend_str(), other.zend_str()) {
                 (Some(name), Some(other)) => name.as_bytes() == other.as_bytes(),
                 _ => name.long() == other.long(),
@@ -378,14 +422,17 @@ impl<'a> Object<'a> {
         let mut contexts = Contexts::new(&self.inherited, self.context);
         for (name, value) in stack {
             let value = self.normalize(name, value, &mut contexts)?;
-            let [defaults, _, _, converter, _] = self.fields();
-            if value.is_null() && enabled(self.context, defaults, b"skip_null_values", false) {
+            if value.is_null() && enabled(self.context, self.defaults(), b"skip_null_values", false)
+            {
                 continue;
             }
+            let converter = self.field(3)?;
             if converter.is_null() {
                 put(&mut result, name, value)?;
                 continue;
             }
+            let text = text(name);
+            let name = text.as_ref().unwrap_or(name);
             let known = converted(converter, name, self.class, self.context);
             if known.is_string() {
                 put(&mut result, &known, value)?;
@@ -403,7 +450,7 @@ impl<'a> Object<'a> {
     }
 
     fn normalize(&self, name: &Zval, value: &Zval, contexts: &mut Contexts) -> PhpResult<Zval> {
-        let [defaults, _, serializer, ..] = self.fields();
+        let serializer = self.field(2)?;
         let exact = services(serializer).is_some();
         if !exact && !normalizes(serializer) {
             if value.is_null() || value.is_scalar() {
@@ -417,17 +464,18 @@ impl<'a> Object<'a> {
         if let Some(Step::Value) = next {
             return Ok(copy(value));
         }
-        let serializer = if contexts.known(defaults) {
+        let serializer = if contexts.known(self.defaults()) {
             contexts.prepare(self.context, name);
             copy(serializer)
         } else {
+            contexts.shared = false;
             contexts.current = call(
                 method(self.normalizer, b"createchildcontext")?,
                 self.normalizer,
                 [self.context, name, self.format],
             )?;
             // PHP code may have changed the serializer and its normalizers.
-            let serializer = copy(self.fields()[2]);
+            let serializer = copy(self.field(2)?);
             next = services(&serializer).map(|_| step(&serializer, value, self.format));
             serializer
         };
@@ -489,7 +537,9 @@ fn no_method(serializer: &Zval) -> PhpException {
     let message = class_name(serializer).map_or_else(
         || "Call to a member function normalize() on null".to_owned(),
         |class| {
-            let class = String::from_utf8_lossy(class.as_bytes());
+            // PHP stops at the first null byte, which an anonymous class has.
+            let class = class.as_bytes().split(|&byte| byte == 0).next();
+            let class = String::from_utf8_lossy(class.unwrap_or_default());
             format!("Call to undefined method {class}::normalize()")
         },
     );
@@ -502,18 +552,28 @@ fn normalizes(serializer: &Zval) -> bool {
     })
 }
 
+/// Throw the error of PHP for a value that needs a normalizer. A name can
+/// contain any byte.
 fn not_normalizer(name: &Zval) -> PhpException {
-    let name = match name.zend_str() {
-        Some(name) => String::from_utf8_lossy(name.as_bytes()).into_owned(),
-        None => name.long().unwrap_or_default().to_string(),
+    let throw = || {
+        let message = [
+            b"Cannot normalize attribute \"".as_slice(),
+            bytes(text(name).as_ref().unwrap_or(name)),
+            b"\" because the injected serializer is not a normalizer.",
+        ]
+        .concat();
+        let mut value = Zval::new();
+        value.set_zend_string(ZendStr::new(message, false));
+        let class = ClassEntry::try_find(LOGIC)
+            .ok_or_else(|| PhpException::from("Missing LogicException class."))?;
+        let error = class.new().into_zval(false)?;
+        call(method(&error, b"__construct")?, &error, [&value])?;
+        throw_object(error)?;
+        pending_exception()
     };
-    let message = format!(
-        "Cannot normalize attribute \"{name}\" because the injected serializer is not a normalizer."
-    );
-    match ClassEntry::try_find(LOGIC) {
-        Some(class) => PhpException::new(message, 0, class),
-        None => PhpException::from(message),
-    }
+    throw()
+        .err()
+        .unwrap_or_else(|| PhpException::from("Missing exception."))
 }
 
 /// The properties of an exact serializer.
@@ -620,7 +680,11 @@ fn normalize(
     [normalizer, data, class, format, context, attributes]: [&Zval; 6],
 ) -> PhpResult<Option<Zval>> {
     let ready = || {
-        let (inherited, [defaults, factory, _, _, resolver]) = inherited(normalizer)?;
+        let (inherited, fields) = inherited(normalizer)?;
+        let [defaults, factory, _, _, resolver] = fields;
+        if fields.into_iter().any(undefined) {
+            return None;
+        }
         // PHP counts the levels, and reports a handler that is not callable.
         let deep = !factory.is_null() && enabled(context, defaults, b"enable_max_depth", false)
             || find_bytes(context.array()?, b"max_depth_handler")

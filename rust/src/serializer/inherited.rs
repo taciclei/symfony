@@ -38,7 +38,7 @@ pub(super) struct Inherited {
     offsets: [usize; FIELDS.len()],
 }
 
-const FIELDS: [&str; 5] = [
+pub(super) const FIELDS: [&str; 5] = [
     "defaultContext",
     "classMetadataFactory",
     "serializer",
@@ -53,6 +53,12 @@ impl Inherited {
         // undefined slots, which no reader accepts.
         self.offsets
             .map(|offset| unsafe { slot(normalizer, offset) })
+    }
+
+    /// One of these properties.
+    pub(super) fn field<'a>(&self, normalizer: &'a ZendObject, index: usize) -> &'a Zval {
+        // SAFETY: As above.
+        unsafe { slot(normalizer, self.offsets[index]) }
     }
 }
 
