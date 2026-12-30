@@ -8,20 +8,20 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [EventDispatcher](#event-dispatcher) | 28/29 | 1 | +27.76% | -7.90% | +51.03% |
 | [HttpFoundation](#http-foundation) | 783/787 | 4 | +35.48% | -15.01% | +95.50% |
-| [Routing](#routing) | 1101/1102 | 1 | +27.87% | -1.36% | +98.35% |
+| [Routing](#routing) | 1102/1102 | 0 | +43.26% | +0.69% | +98.28% |
 | [HttpKernel](#kernel-events) | 119/121 | 2 | +29.08% | -4.78% | +75.39% |
 | [Config](#config-resources) | 80/81 | 1 | +51.41% | -0.69% | +94.59% |
 | [DependencyInjection](#compile-finalization) | 495/497 | 2 | +39.50% | -0.75% | +91.62% |
 | [Serializer](#serializer-calls) | 20/20 | 0 | +85.68% | +35.14% | +96.40% |
 | [Validator](#validator-calls) | 10/11 | 1 | +94.16% | -1.36% | +96.82% |
-| [PropertyAccess](#property-calls) | 4/4 | 0 | +31.72% | +0.01% | +81.35% |
+| [PropertyAccess](#property-calls) | 3/4 | 1 | +68.95% | -0.22% | +85.06% |
 | [Yaml](#yaml-calls) | 3/4 | 1 | +47.37% | -0.45% | +96.05% |
 | [JsonPath](#json-path-calls) | 8/8 | 0 | +68.62% | +1.51% | +86.69% |
 | [JsonStreamer](#json-streamer-calls) | 9/9 | 0 | +51.40% | +2.29% | +68.28% |
 | [Mime](#mime-calls) | 5/5 | 0 | +39.00% | +22.93% | +91.47% |
 | [ErrorHandler](#error-calls) | 3/3 | 0 | +38.28% | +26.62% | +62.58% |
 | [ObjectMapper](#object-mapper-calls) | 7/7 | 0 | +86.04% | +53.20% | +91.31% |
-| [Uid](#uid-calls) | 8/8 | 0 | +69.65% | +20.48% | +86.40% |
+| [Uid](#uid-calls) | 8/8 | 0 | +79.81% | +73.75% | +91.45% |
 
 ## Application workloads
 
@@ -57,7 +57,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | --- | --- | --- | ---: | ---: |
 | [event-dispatcher](#event-dispatcher) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 23/23 | +37.61% |
 | [http-foundation](#http-foundation) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 765/766 | +35.82% |
-| [routing](#routing) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 1101/1102 | +27.87% |
+| [routing](#routing) | 2026-12-30 | [`491a1df040`](https://github.com/taciclei/symfony/commit/491a1df04019d826f316daf73a69ef647f295c43) | 1102/1102 | +43.26% |
 | [kernel-events](#kernel-events) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 8/8 | +31.69% |
 | [kernel-controllers](#kernel-controllers) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 11/11 | +7.22% |
 | [kernel-arguments](#kernel-arguments) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 21/21 | +34.20% |
@@ -77,7 +77,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [tracked-definitions-preload](#tracked-definitions-preload) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 40/40 | +27.69% |
 | [container-availability](#container-availability) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 26/26 | +50.07% |
 | [container-availability-preload](#container-availability-preload) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 26/26 | +38.28% |
-| [container-service](#container-service) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 20/20 | +34.44% |
+| [container-service](#container-service) | 2026-12-30 | [`b98046594b`](https://github.com/taciclei/symfony/commit/b98046594b1c9d99cc0fb624c99162ee69a22e83) | 20/20 | +33.45% |
 | [container-service-preload](#container-service-preload) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 20/20 | +22.25% |
 | [container-recovery](#container-recovery) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 10/10 | +11.91% |
 | [container-recovery-preload](#container-recovery-preload) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 10/10 | +7.32% |
@@ -93,17 +93,17 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [container-locator-dumps-preload](#container-locator-dumps-preload) | 2026-12-25 | [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) | 42/42 | +80.17% |
 | [dispatcher-calls](#dispatcher-calls) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 5/6 | +2.96% |
 | [foundation-calls](#foundation-calls) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 18/21 | +12.05% |
-| [container-calls](#container-calls) | 2026-12-27 | [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) | 1/1 | +21.44% |
+| [container-calls](#container-calls) | 2026-12-30 | [`b98046594b`](https://github.com/taciclei/symfony/commit/b98046594b1c9d99cc0fb624c99162ee69a22e83) | 1/1 | +21.71% |
 | [serializer-calls](#serializer-calls) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 20/20 | +85.68% |
 | [validator-calls](#validator-calls) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 10/11 | +94.16% |
-| [property-calls](#property-calls) | 2026-12-27 | [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) | 4/4 | +31.72% |
+| [property-calls](#property-calls) | 2026-12-30 | [`b98046594b`](https://github.com/taciclei/symfony/commit/b98046594b1c9d99cc0fb624c99162ee69a22e83) | 3/4 | +68.95% |
 | [yaml-calls](#yaml-calls) | 2026-12-27 | [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) | 3/4 | +47.37% |
 | [json-path-calls](#json-path-calls) | 2026-12-27 | [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) | 8/8 | +68.62% |
 | [json-streamer-calls](#json-streamer-calls) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 9/9 | +51.40% |
 | [mime-calls](#mime-calls) | 2026-12-27 | [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) | 5/5 | +39.00% |
 | [error-calls](#error-calls) | 2026-12-27 | [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) | 3/3 | +38.28% |
 | [object-mapper-calls](#object-mapper-calls) | 2026-12-27 | [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) | 7/7 | +86.04% |
-| [uid-calls](#uid-calls) | 2026-12-27 | [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) | 8/8 | +69.65% |
+| [uid-calls](#uid-calls) | 2026-12-30 | [`b98046594b`](https://github.com/taciclei/symfony/commit/b98046594b1c9d99cc0fb624c99162ee69a22e83) | 8/8 | +79.81% |
 | [json-controller](#json-controller) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 4/4 | +40.57% |
 | [bundle](#bundle) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 2/6 | -0.67% |
 
@@ -924,1115 +924,1115 @@ HttpFoundation · 2026-12-28 · [`fbddfe7693`](https://github.com/taciclei/symfo
 
 ### routing
 
-Routing · 2026-12-28 · [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/routing.json)
+Routing · 2026-12-30 · [`491a1df040`](https://github.com/taciclei/symfony/commit/491a1df04019d826f316daf73a69ef647f295c43) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/routing.json)
 
 <details>
 <summary>All 1102 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| static prefix binary | 1,910.650 | 1,936.700 | -1.36% | 5/11 |
-| route chain 0 | 52.150 | 52.117 | +0.06% | 7/11 |
-| authority regular blog | 888.866 | 883.800 | +0.57% | 6/11 |
-| optional path regular important | 1,042.050 | 1,030.134 | +1.14% | 7/11 |
-| capture empty | 42.733 | 41.850 | +2.07% | 8/11 |
-| text quote boundary | 975.184 | 953.883 | +2.18% | 8/11 |
-| absent chain 0 | 42.316 | 41.350 | +2.28% | 11/11 |
-| optional path regular provided | 1,096.167 | 1,065.366 | +2.81% | 8/11 |
-| optional context regular important | 1,106.867 | 1,069.917 | +3.34% | 9/11 |
-| static prefix variable | 1,675.867 | 1,616.817 | +3.52% | 8/11 |
-| authority regular no host | 716.184 | 689.483 | +3.73% | 10/11 |
-| static prefix important | 1,670.817 | 1,606.517 | +3.85% | 7/11 |
-| scheme check http | 36.765 | 35.345 | +3.86% | 10/11 |
-| emitted path regular letters | 1,045.434 | 1,000.200 | +4.33% | 9/11 |
-| host inline | 746.400 | 713.800 | +4.37% | 10/11 |
-| scheme check hit | 36.812 | 35.193 | +4.40% | 10/11 |
-| query defaults regular loose | 1,223.584 | 1,169.100 | +4.45% | 11/11 |
-| query defaults regular empty | 1,054.767 | 1,007.500 | +4.48% | 10/11 |
-| parameters regular override | 1,038.534 | 991.484 | +4.53% | 9/11 |
-| query defaults regular same | 1,212.983 | 1,153.850 | +4.88% | 10/11 |
-| parameters regular partial | 1,177.817 | 1,113.433 | +5.47% | 10/11 |
-| optional path regular context | 1,090.666 | 1,029.950 | +5.57% | 8/11 |
-| emitted path compiled utf8 | 1,123.333 | 1,060.483 | +5.59% | 10/11 |
-| compiled pattern symbols | 893.700 | 842.416 | +5.74% | 6/11 |
-| add defaults empty | 35.434 | 33.350 | +5.88% | 11/11 |
-| compile aliases 2 | 874.534 | 822.800 | +5.92% | 10/11 |
-| optional path regular partial | 1,244.267 | 1,170.417 | +5.94% | 10/11 |
-| path inline | 775.533 | 728.666 | +6.04% | 10/11 |
-| parameters regular default | 1,191.167 | 1,118.900 | +6.07% | 10/11 |
-| optional path regular empty | 790.367 | 742.166 | +6.10% | 11/11 |
-| scheme check empty | 33.455 | 31.387 | +6.18% | 9/11 |
-| compiled pattern required | 1,727.717 | 1,616.666 | +6.43% | 8/11 |
-| optional context regular explicit | 1,159.950 | 1,085.350 | +6.43% | 8/11 |
-| host trace host static 0 | 1,296.817 | 1,210.383 | +6.67% | 11/11 |
-| match page | 1,026.666 | 957.683 | +6.72% | 8/11 |
-| static prefix optional | 1,692.900 | 1,578.167 | +6.78% | 11/11 |
-| capture null | 57.733 | 53.800 | +6.81% | 9/11 |
-| capture replace | 84.300 | 78.550 | +6.82% | 9/11 |
-| add options empty | 32.967 | 30.717 | +6.83% | 10/11 |
-| emitted path regular optional | 1,170.166 | 1,090.150 | +6.84% | 8/11 |
-| emitted path regular number | 1,053.884 | 978.850 | +7.12% | 11/11 |
-| static prefix slash | 1,855.250 | 1,720.350 | +7.27% | 10/11 |
-| optional path regular mixed | 1,479.483 | 1,370.783 | +7.35% | 9/11 |
-| emitted path regular slash | 1,144.984 | 1,060.633 | +7.37% | 9/11 |
-| generated path compiled bytes | 1,143.734 | 1,059.017 | +7.41% | 10/11 |
-| optional path regular changed | 1,857.000 | 1,719.367 | +7.41% | 9/11 |
-| emitted path regular slug | 1,046.800 | 967.833 | +7.54% | 9/11 |
-| static prefix literal | 878.866 | 812.200 | +7.59% | 8/11 |
-| optional context regular changed | 1,149.267 | 1,061.034 | +7.68% | 10/11 |
-| parameters regular fixed | 704.267 | 650.134 | +7.69% | 11/11 |
-| authority regular plain | 715.550 | 660.384 | +7.71% | 10/11 |
-| authority regular no scheme | 755.350 | 696.283 | +7.82% | 9/11 |
-| emitted path regular dot | 1,163.617 | 1,072.467 | +7.83% | 10/11 |
-| parameters regular one | 1,077.250 | 991.550 | +7.96% | 11/11 |
-| text quote short | 1,092.667 | 1,004.083 | +8.11% | 7/11 |
-| generated path compiled escaped | 1,313.800 | 1,205.900 | +8.21% | 10/11 |
-| prefix trace 1024 | 279,864.500 | 256,708.500 | +8.27% | 11/11 |
-| match requirements trace host | 1,327.567 | 1,217.100 | +8.32% | 7/11 |
-| compiled pattern optional | 1,649.750 | 1,512.150 | +8.34% | 9/11 |
-| compiled pattern important | 1,628.817 | 1,490.983 | +8.46% | 10/11 |
-| scheme check wide | 53.583 | 49.023 | +8.51% | 10/11 |
-| localized regular base 16 | 726.584 | 664.683 | +8.52% | 10/11 |
-| compiled pattern nested | 3,061.833 | 2,798.483 | +8.60% | 9/11 |
-| optional path regular inner | 1,391.050 | 1,270.616 | +8.66% | 9/11 |
-| authority regular network | 782.450 | 713.867 | +8.77% | 10/11 |
-| emitted path regular string | 1,040.584 | 949.233 | +8.78% | 11/11 |
-| prefix trace 256 | 66,813.632 | 60,932.000 | +8.80% | 10/11 |
-| cycle 2 | 654.933 | 596.200 | +8.97% | 11/11 |
-| host trace vars static 0 | 1,453.883 | 1,323.133 | +8.99% | 7/11 |
-| optional path regular index | 716.833 | 652.283 | +9.00% | 10/11 |
-| static prefix space | 1,888.616 | 1,718.250 | +9.02% | 7/11 |
-| emitted path regular suffix | 1,426.700 | 1,296.566 | +9.12% | 8/11 |
-| authority regular custom | 775.917 | 704.700 | +9.18% | 11/11 |
-| localized regular base 1 | 725.400 | 658.783 | +9.18% | 11/11 |
-| host trace mixed static 0 | 1,442.600 | 1,309.883 | +9.20% | 9/11 |
-| localized regular base 512 | 724.950 | 658.217 | +9.21% | 10/11 |
-| compiled method static PROPFIND 0 | 266.750 | 242.184 | +9.21% | 11/11 |
-| require caret | 154.466 | 140.134 | +9.28% | 10/11 |
-| require dollar | 153.800 | 139.500 | +9.30% | 10/11 |
-| prefix trace 64 | 17,594.013 | 15,949.256 | +9.35% | 9/11 |
-| optional path regular required | 1,246.967 | 1,130.084 | +9.37% | 9/11 |
-| expression trace wide | 3,019.466 | 2,734.967 | +9.42% | 10/11 |
-| replace default integer | 66.934 | 60.567 | +9.51% | 11/11 |
-| optional path regular root | 746.784 | 675.217 | +9.58% | 9/11 |
-| optional context regular important override | 1,095.017 | 989.883 | +9.60% | 10/11 |
-| default pattern host last | 2,167.300 | 1,958.966 | +9.61% | 8/11 |
-| optional path regular prefix | 1,291.367 | 1,167.183 | +9.62% | 8/11 |
-| capture groups host number | 2,432.666 | 2,197.450 | +9.67% | 8/11 |
-| parameters regular host | 1,440.834 | 1,301.050 | +9.70% | 10/11 |
-| scheme trace https 0 | 1,404.567 | 1,268.100 | +9.72% | 11/11 |
-| capture numbers | 57.100 | 51.550 | +9.72% | 8/11 |
-| host match host static 0 | 1,161.750 | 1,048.016 | +9.79% | 11/11 |
-| new inline | 1,252.250 | 1,128.783 | +9.86% | 11/11 |
-| query defaults regular explicit | 1,573.983 | 1,418.117 | +9.90% | 11/11 |
-| capture groups path escaped | 1,943.400 | 1,748.217 | +10.04% | 10/11 |
-| host trace vars static 8 | 6,148.917 | 5,523.617 | +10.17% | 10/11 |
-| generated path regular plain | 1,066.416 | 956.767 | +10.28% | 11/11 |
-| emitted path compiled escaped | 1,220.116 | 1,094.200 | +10.32% | 10/11 |
-| emitted path regular lookaround | 1,083.234 | 971.333 | +10.33% | 10/11 |
-| replace option string | 63.083 | 56.550 | +10.36% | 10/11 |
-| schemes keys | 170.467 | 152.766 | +10.38% | 11/11 |
-| replace option flag | 63.116 | 56.516 | +10.46% | 10/11 |
-| schemes list | 142.350 | 127.450 | +10.47% | 11/11 |
-| host trace mixed dynamic 0 | 1,549.683 | 1,387.216 | +10.48% | 9/11 |
-| authority regular http | 790.400 | 706.967 | +10.56% | 11/11 |
-| parameters regular context | 1,043.400 | 933.000 | +10.58% | 11/11 |
-| authority regular https | 784.500 | 701.484 | +10.58% | 11/11 |
-| emitted path regular host | 1,412.500 | 1,263.000 | +10.58% | 9/11 |
-| replace option mixed | 63.000 | 56.316 | +10.61% | 11/11 |
-| host trace host static 8 | 6,001.653 | 5,364.924 | +10.61% | 10/11 |
-| parameters regular nine | 3,023.450 | 2,702.067 | +10.63% | 9/11 |
-| scheme trace wss 0 | 1,405.633 | 1,255.484 | +10.68% | 11/11 |
-| compiled method static GET 0 | 279.683 | 249.733 | +10.71% | 11/11 |
-| static prefix dot | 1,947.950 | 1,738.383 | +10.76% | 11/11 |
-| replace default mixed | 66.750 | 59.550 | +10.79% | 10/11 |
-| replace default flag | 66.750 | 59.534 | +10.81% | 10/11 |
-| generated path regular static | 708.050 | 630.966 | +10.89% | 11/11 |
-| emitted path regular several | 1,946.633 | 1,734.333 | +10.91% | 8/11 |
-| static prefix unicode | 1,919.984 | 1,710.000 | +10.94% | 8/11 |
-| replace default string | 66.934 | 59.550 | +11.03% | 11/11 |
-| parameters regular four | 1,755.017 | 1,561.200 | +11.04% | 10/11 |
-| parameters regular eight | 2,850.800 | 2,532.317 | +11.17% | 10/11 |
-| capture groups host plain | 2,562.966 | 2,274.783 | +11.24% | 8/11 |
-| default pattern host dash | 3,377.917 | 2,997.717 | +11.26% | 7/11 |
-| compiled pattern unicode | 1,971.400 | 1,749.400 | +11.26% | 9/11 |
-| parameters regular locale | 1,478.833 | 1,310.766 | +11.36% | 11/11 |
-| parameters regular two | 1,326.834 | 1,176.000 | +11.37% | 9/11 |
-| compiled method dynamic PROPFIND 0 | 517.233 | 458.383 | +11.38% | 11/11 |
-| compiled method static POST 0 | 271.617 | 240.683 | +11.39% | 11/11 |
-| capture groups host escaped | 2,426.233 | 2,149.133 | +11.42% | 11/11 |
-| static prefix dash | 1,907.550 | 1,689.433 | +11.43% | 10/11 |
-| expression match wide | 2,845.683 | 2,520.216 | +11.44% | 9/11 |
-| host compiled host dynamic 32 | 661.950 | 585.733 | +11.51% | 10/11 |
-| optional path regular string | 837.450 | 740.434 | +11.58% | 9/11 |
-| default pattern path last | 1,851.250 | 1,636.667 | +11.59% | 10/11 |
-| authority regular ipv6 | 1,191.216 | 1,052.100 | +11.68% | 9/11 |
-| host trace mixed dynamic 32 | 21,721.667 | 19,182.787 | +11.69% | 8/11 |
-| capture groups path number | 1,913.300 | 1,688.433 | +11.75% | 9/11 |
-| localized regular missing 16 | 814.266 | 718.050 | +11.82% | 8/11 |
-| replace default list | 66.783 | 58.883 | +11.83% | 10/11 |
-| match requirements regular host | 1,211.800 | 1,068.067 | +11.86% | 9/11 |
-| static prefix adjacent | 1,867.217 | 1,645.000 | +11.90% | 9/11 |
-| compiled pattern literal | 915.100 | 805.583 | +11.97% | 10/11 |
-| query defaults regular mixed | 1,540.350 | 1,355.350 | +12.01% | 10/11 |
-| methods lower | 142.933 | 125.766 | +12.01% | 10/11 |
-| host trace host dynamic 8 | 6,480.144 | 5,697.502 | +12.08% | 9/11 |
-| schemes bytes 33 | 121.133 | 106.467 | +12.11% | 11/11 |
-| compiled scheme static http 0 | 299.650 | 263.316 | +12.13% | 10/11 |
-| replace option list | 63.167 | 55.484 | +12.16% | 10/11 |
-| host trace vars dynamic 32 | 21,512.213 | 18,895.547 | +12.16% | 10/11 |
-| host trace mixed static 32 | 20,224.453 | 17,747.227 | +12.25% | 9/11 |
-| parameters regular reverse | 1,377.967 | 1,209.183 | +12.25% | 11/11 |
-| match requirements trace tenant | 1,566.133 | 1,373.750 | +12.28% | 10/11 |
-| authority regular tenant | 1,176.984 | 1,032.350 | +12.29% | 11/11 |
-| host trace mixed static 8 | 6,157.794 | 5,401.022 | +12.29% | 11/11 |
-| scheme trace http 0 | 1,425.633 | 1,250.350 | +12.30% | 9/11 |
-| host compiled host dynamic 8 | 599.950 | 525.650 | +12.38% | 9/11 |
-| host trace vars dynamic 8 | 6,574.159 | 5,759.477 | +12.39% | 10/11 |
-| optional path regular equal | 840.734 | 736.266 | +12.43% | 10/11 |
-| compiled pattern bytes | 802.117 | 702.266 | +12.45% | 10/11 |
-| host trace host dynamic 32 | 21,388.893 | 18,723.333 | +12.46% | 10/11 |
-| compiled pattern domain | 1,526.800 | 1,335.967 | +12.50% | 10/11 |
-| host trace vars dynamic 0 | 1,558.900 | 1,363.783 | +12.52% | 9/11 |
-| localized regular missing 512 | 816.100 | 713.750 | +12.54% | 11/11 |
-| schemes mixed | 185.716 | 162.400 | +12.55% | 11/11 |
-| prefix trace 8 | 3,410.400 | 2,981.600 | +12.57% | 11/11 |
-| host trace mixed dynamic 8 | 6,589.502 | 5,760.227 | +12.58% | 11/11 |
-| static prefix long | 3,958.866 | 3,456.550 | +12.69% | 9/11 |
-| methods bytes 33 | 122.667 | 106.917 | +12.84% | 11/11 |
-| localized regular missing 1 | 823.550 | 717.650 | +12.86% | 10/11 |
-| compiled pattern format | 2,959.117 | 2,576.184 | +12.94% | 10/11 |
-| compiled method static HEAD 0 | 278.566 | 242.450 | +12.97% | 9/11 |
-| schemes bytes 64 | 121.583 | 105.717 | +13.05% | 11/11 |
-| compiled method dynamic POST 0 | 523.934 | 455.517 | +13.06% | 9/11 |
-| schemes bytes 63 | 126.684 | 110.067 | +13.12% | 11/11 |
-| host trace host static 32 | 20,290.000 | 17,623.893 | +13.14% | 9/11 |
-| methods keys | 165.483 | 143.683 | +13.17% | 11/11 |
-| capture groups path plain | 2,079.250 | 1,804.650 | +13.21% | 10/11 |
-| import aliases overlap 1 | 404.417 | 350.917 | +13.23% | 9/11 |
-| host compiled plain static 0 | 273.117 | 236.884 | +13.27% | 10/11 |
-| optional path regular two | 924.984 | 802.166 | +13.28% | 9/11 |
-| authority regular network port | 848.400 | 735.683 | +13.29% | 9/11 |
-| compiled pattern trailing | 1,881.766 | 1,630.900 | +13.33% | 9/11 |
-| capture groups path angle | 2,093.250 | 1,814.167 | +13.33% | 9/11 |
-| add options single | 50.467 | 43.733 | +13.34% | 10/11 |
-| localized regular fallback 16 | 920.300 | 797.217 | +13.37% | 11/11 |
-| schemes bytes 257 | 126.800 | 109.834 | +13.38% | 10/11 |
-| schemes bytes 256 | 126.366 | 109.433 | +13.40% | 11/11 |
-| import aliases hide 1 | 540.684 | 468.200 | +13.41% | 11/11 |
-| host trace vars static 32 | 20,526.667 | 17,761.667 | +13.47% | 11/11 |
-| capture groups host angle | 2,591.334 | 2,242.200 | +13.47% | 10/11 |
-| cycle 4 | 886.200 | 766.667 | +13.49% | 11/11 |
-| host compiled host dynamic 0 | 585.234 | 506.233 | +13.50% | 11/11 |
-| capture groups path quote | 2,156.883 | 1,865.350 | +13.52% | 11/11 |
-| schemes bytes 255 | 131.450 | 113.650 | +13.54% | 11/11 |
-| import aliases disjoint 1 | 400.066 | 345.884 | +13.54% | 8/11 |
-| import overlap 1 | 414.450 | 357.817 | +13.66% | 11/11 |
-| text quote pattern | 2,814.325 | 2,429.522 | +13.67% | 8/11 |
-| host match vars static 0 | 1,321.500 | 1,140.584 | +13.69% | 9/11 |
-| methods bytes 63 | 127.500 | 109.916 | +13.79% | 11/11 |
-| require wide | 162.083 | 139.667 | +13.83% | 10/11 |
-| methods bytes 257 | 127.733 | 110.067 | +13.83% | 11/11 |
-| host trace host dynamic 0 | 1,492.600 | 1,285.700 | +13.86% | 11/11 |
-| methods bytes 256 | 127.350 | 109.667 | +13.89% | 10/11 |
-| methods mixed | 179.583 | 154.633 | +13.89% | 11/11 |
-| scheme trace wss 1 | 2,507.066 | 2,157.834 | +13.93% | 10/11 |
-| schemes binary | 134.850 | 116.050 | +13.94% | 11/11 |
-| add requirements empty | 35.733 | 30.734 | +13.99% | 11/11 |
-| methods bytes 64 | 123.050 | 105.817 | +14.01% | 11/11 |
-| localized regular fallback 512 | 919.750 | 790.867 | +14.01% | 11/11 |
-| static prefix default | 1,969.583 | 1,693.567 | +14.01% | 11/11 |
-| emitted path regular utf8 | 1,223.317 | 1,051.484 | +14.05% | 10/11 |
-| methods bytes 255 | 132.517 | 113.650 | +14.24% | 11/11 |
-| scheme match https 0 | 1,279.017 | 1,096.867 | +14.24% | 10/11 |
-| encoding regular binary query | 1,189.800 | 1,019.567 | +14.31% | 10/11 |
-| scheme trace https 1 | 2,505.766 | 2,147.234 | +14.31% | 10/11 |
-| host match mixed dynamic 0 | 1,408.500 | 1,205.650 | +14.40% | 7/11 |
-| host match mixed static 0 | 1,323.883 | 1,132.833 | +14.43% | 9/11 |
-| authority regular port | 847.484 | 724.516 | +14.51% | 10/11 |
-| optional context regular root | 818.583 | 699.167 | +14.59% | 10/11 |
-| host match vars static 8 | 4,596.870 | 3,922.534 | +14.67% | 10/11 |
-| scheme match wss 0 | 1,287.083 | 1,098.267 | +14.67% | 10/11 |
-| match item | 1,448.883 | 1,235.383 | +14.74% | 9/11 |
-| query defaults regular nested | 1,576.817 | 1,344.250 | +14.75% | 9/11 |
-| methods empty | 86.100 | 73.384 | +14.77% | 11/11 |
-| localized regular regional 1 | 824.550 | 702.433 | +14.81% | 11/11 |
-| authority regular secure | 850.066 | 724.000 | +14.83% | 9/11 |
-| compiled scheme static https 0 | 299.483 | 255.050 | +14.84% | 10/11 |
-| compiled scheme static custom 0 | 299.000 | 254.550 | +14.87% | 11/11 |
-| schemes bytes 200 | 127.617 | 108.634 | +14.88% | 11/11 |
-| optional path regular extra keys | 1,442.500 | 1,227.733 | +14.89% | 11/11 |
-| localized regular regional 512 | 824.067 | 700.716 | +14.97% | 11/11 |
-| scheme trace http 1 | 2,545.334 | 2,164.334 | +14.97% | 11/11 |
-| host match vars dynamic 0 | 1,407.083 | 1,195.516 | +15.04% | 8/11 |
-| require both | 162.633 | 138.150 | +15.05% | 10/11 |
-| host match host dynamic 0 | 1,324.200 | 1,124.800 | +15.06% | 11/11 |
-| localized regular fallback 1 | 928.500 | 788.400 | +15.09% | 11/11 |
-| localized regular exact 512 | 829.617 | 704.017 | +15.14% | 11/11 |
-| default pattern path long | 4,277.583 | 3,629.200 | +15.16% | 7/11 |
-| host compiled plain dynamic 0 | 516.650 | 438.017 | +15.22% | 10/11 |
-| compiled method dynamic HEAD 0 | 535.383 | 453.883 | +15.22% | 10/11 |
-| require binary | 161.050 | 136.383 | +15.32% | 10/11 |
-| host match host static 8 | 4,493.982 | 3,804.152 | +15.35% | 11/11 |
-| import disjoint 1 | 414.500 | 350.850 | +15.36% | 11/11 |
-| static prefix multi | 3,068.484 | 2,596.967 | +15.37% | 9/11 |
-| scheme match http 0 | 1,270.783 | 1,075.467 | +15.37% | 10/11 |
-| methods bytes 200 | 128.417 | 108.667 | +15.38% | 11/11 |
-| optional path regular several | 1,410.417 | 1,193.400 | +15.39% | 9/11 |
-| compiled method dynamic GET 0 | 537.300 | 454.067 | +15.49% | 11/11 |
-| compiled scheme dynamic custom 0 | 555.784 | 469.683 | +15.49% | 11/11 |
-| match requirements regular tenant | 1,419.467 | 1,199.066 | +15.53% | 10/11 |
-| host match vars dynamic 32 | 15,613.893 | 13,188.893 | +15.53% | 8/11 |
-| compiled pattern alternate | 3,069.450 | 2,591.517 | +15.57% | 11/11 |
-| optional path regular one | 840.784 | 709.866 | +15.57% | 11/11 |
-| localized regular exact 1 | 834.967 | 704.500 | +15.63% | 10/11 |
-| localized regular exact 16 | 839.233 | 707.983 | +15.64% | 11/11 |
-| default pattern host adjacent | 3,119.750 | 2,629.900 | +15.70% | 9/11 |
-| add defaults single | 53.767 | 45.283 | +15.78% | 11/11 |
-| host match vars dynamic 8 | 5,014.289 | 4,222.625 | +15.79% | 9/11 |
-| compiled scheme dynamic https 0 | 555.100 | 467.434 | +15.79% | 8/11 |
-| schemes wide | 126.900 | 106.750 | +15.88% | 9/11 |
-| host compiled vars dynamic 32 | 785.217 | 659.867 | +15.96% | 10/11 |
-| generated path regular reserved | 1,322.634 | 1,111.417 | +15.97% | 11/11 |
-| host match host dynamic 8 | 4,898.466 | 4,115.072 | +15.99% | 11/11 |
-| compiled scheme dynamic http 0 | 556.483 | 467.284 | +16.03% | 11/11 |
-| cache export flag | 71.217 | 59.716 | +16.15% | 9/11 |
-| schemes bytes 1024 | 148.010 | 124.100 | +16.15% | 11/11 |
-| host match mixed static 32 | 14,263.893 | 11,956.667 | +16.18% | 10/11 |
-| emitted path regular spaces | 1,222.117 | 1,024.350 | +16.18% | 9/11 |
-| schemes empty | 85.617 | 71.750 | +16.20% | 11/11 |
-| capture groups path named | 2,156.433 | 1,806.967 | +16.21% | 10/11 |
-| optional context regular null | 866.734 | 725.400 | +16.31% | 9/11 |
-| host match vars static 32 | 14,238.880 | 11,912.787 | +16.34% | 10/11 |
-| iterate 1 | 264.717 | 221.467 | +16.34% | 10/11 |
-| localized regular parent 1 | 950.667 | 794.967 | +16.38% | 10/11 |
-| localized regular regional 16 | 845.283 | 706.650 | +16.40% | 11/11 |
-| match requirements trace host rejections | 5,549.216 | 4,636.367 | +16.45% | 10/11 |
-| compiled pattern both | 3,743.467 | 3,126.850 | +16.47% | 9/11 |
-| methods wide | 127.534 | 106.516 | +16.48% | 11/11 |
-| capture groups host quote | 2,656.050 | 2,217.833 | +16.50% | 11/11 |
-| default pattern path literal | 2,061.516 | 1,721.167 | +16.51% | 10/11 |
-| optional context regular cast | 903.000 | 753.433 | +16.56% | 11/11 |
-| methods bytes 1024 | 149.060 | 124.349 | +16.58% | 11/11 |
-| emitted path regular escaped | 1,313.850 | 1,095.433 | +16.62% | 10/11 |
-| import aliases restore 1 | 538.417 | 448.884 | +16.63% | 10/11 |
-| default pattern path adjacent | 2,754.583 | 2,295.717 | +16.66% | 9/11 |
-| host match host dynamic 32 | 15,516.107 | 12,928.333 | +16.68% | 10/11 |
-| trace root | 1,124.700 | 936.900 | +16.70% | 10/11 |
-| scheme match wss 1 | 2,148.700 | 1,789.567 | +16.71% | 9/11 |
-| authority regular required | 879.866 | 732.217 | +16.78% | 9/11 |
-| default pattern path dash | 3,005.617 | 2,501.216 | +16.78% | 8/11 |
-| default pattern host optional | 3,348.633 | 2,786.483 | +16.79% | 9/11 |
-| matcher entry nested | 255.933 | 212.933 | +16.80% | 11/11 |
-| encoding regular unicode fragment | 1,186.733 | 987.266 | +16.81% | 9/11 |
-| localized regular parent 16 | 938.600 | 780.717 | +16.82% | 10/11 |
-| localized regular multi 16 | 938.967 | 780.883 | +16.84% | 11/11 |
-| optional context regular overridden | 903.467 | 751.083 | +16.87% | 11/11 |
-| capture binary | 106.967 | 88.867 | +16.92% | 10/11 |
-| host compiled vars dynamic 8 | 725.217 | 602.266 | +16.95% | 10/11 |
-| host trace plain static 0 | 1,182.033 | 981.500 | +16.97% | 11/11 |
-| host compiled mixed dynamic 32 | 793.516 | 658.650 | +17.00% | 9/11 |
-| capture groups host named | 2,696.400 | 2,237.867 | +17.01% | 10/11 |
-| host match mixed dynamic 32 | 15,720.000 | 13,034.440 | +17.08% | 11/11 |
-| generated path regular escaped | 1,405.584 | 1,165.317 | +17.09% | 11/11 |
-| optional path regular custom | 878.200 | 727.800 | +17.13% | 9/11 |
-| trace directory | 1,235.500 | 1,023.700 | +17.14% | 10/11 |
-| localized regular multi 512 | 942.150 | 780.567 | +17.15% | 11/11 |
-| host match mixed dynamic 8 | 5,028.430 | 4,165.917 | +17.15% | 11/11 |
-| host match mixed static 8 | 4,659.144 | 3,859.809 | +17.16% | 11/11 |
-| static prefix lang | 3,015.533 | 2,496.800 | +17.20% | 9/11 |
-| scheme trace wss 32 | 38,863.880 | 32,172.773 | +17.22% | 10/11 |
-| cache export integer | 81.700 | 67.584 | +17.28% | 10/11 |
-| attributes trace static mapping | 1,230.866 | 1,017.067 | +17.37% | 8/11 |
-| text quote punctuation | 2,222.389 | 1,836.335 | +17.37% | 10/11 |
-| scheme trace wss 8 | 10,327.917 | 8,531.437 | +17.39% | 11/11 |
-| scheme trace http 32 | 38,942.227 | 32,153.333 | +17.43% | 10/11 |
-| schemes eight | 277.734 | 229.250 | +17.46% | 11/11 |
-| generated path regular bytes | 1,221.533 | 1,007.666 | +17.51% | 11/11 |
-| replace 1 | 345.217 | 284.716 | +17.53% | 10/11 |
-| static prefix followed | 3,173.634 | 2,616.667 | +17.55% | 9/11 |
-| default pattern host literal | 2,497.817 | 2,058.817 | +17.58% | 10/11 |
-| schemes upper | 130.983 | 107.933 | +17.60% | 10/11 |
-| query defaults regular fragment | 1,738.167 | 1,431.733 | +17.63% | 9/11 |
-| encoding regular binary fragment | 1,186.300 | 977.017 | +17.64% | 10/11 |
-| static conflict first batch | 8,236.378 | 6,783.122 | +17.64% | 11/11 |
-| scheme trace https 8 | 10,364.921 | 8,531.888 | +17.68% | 11/11 |
-| methods binary | 135.150 | 111.200 | +17.72% | 11/11 |
-| scheme match https 1 | 2,140.100 | 1,760.567 | +17.73% | 10/11 |
-| encoding regular binary both | 1,450.066 | 1,192.034 | +17.79% | 11/11 |
-| localized regular multi 1 | 955.783 | 785.617 | +17.80% | 10/11 |
-| require plain | 153.200 | 125.866 | +17.84% | 10/11 |
-| compiled pattern leading | 2,975.566 | 2,444.616 | +17.84% | 10/11 |
-| host compiled vars dynamic 0 | 710.816 | 583.967 | +17.85% | 10/11 |
-| attributes trace static replace | 1,194.067 | 980.800 | +17.86% | 9/11 |
-| require inner | 155.733 | 127.883 | +17.88% | 11/11 |
-| host compiled host static 0 | 327.417 | 268.483 | +18.00% | 11/11 |
-| query defaults regular one | 1,177.933 | 965.467 | +18.04% | 11/11 |
-| host compiled mixed dynamic 0 | 716.400 | 587.150 | +18.04% | 11/11 |
-| match requirements regular host rejections | 4,620.284 | 3,786.050 | +18.06% | 10/11 |
-| scheme check case | 45.123 | 36.967 | +18.08% | 10/11 |
-| methods eight | 278.133 | 227.850 | +18.08% | 10/11 |
-| default pattern path unicode | 3,050.633 | 2,498.350 | +18.10% | 10/11 |
-| match requirements trace root | 1,151.517 | 942.133 | +18.18% | 9/11 |
-| default pattern host tilde | 3,414.967 | 2,793.783 | +18.19% | 8/11 |
-| localized regular other 16 | 900.134 | 736.266 | +18.20% | 10/11 |
-| scheme trace https 32 | 39,107.227 | 31,971.667 | +18.25% | 9/11 |
-| host compiled mixed dynamic 8 | 733.800 | 599.800 | +18.26% | 11/11 |
-| match requirements trace slash | 1,253.684 | 1,024.433 | +18.29% | 8/11 |
-| import resource 1 | 359.033 | 292.967 | +18.40% | 10/11 |
-| scheme match http 1 | 2,160.233 | 1,761.433 | +18.46% | 11/11 |
-| matcher entry both | 239.284 | 195.084 | +18.47% | 10/11 |
-| localized regular parent 512 | 952.634 | 776.566 | +18.48% | 11/11 |
-| match requirements trace custom | 1,205.400 | 982.600 | +18.48% | 10/11 |
-| optional context regular default | 888.900 | 724.550 | +18.49% | 10/11 |
-| optional path regular extra | 1,351.150 | 1,101.267 | +18.49% | 10/11 |
-| parameters regular fixed query | 1,177.784 | 958.817 | +18.59% | 11/11 |
-| replace option integer | 67.734 | 55.133 | +18.60% | 11/11 |
-| default pattern path tilde | 3,007.717 | 2,447.100 | +18.64% | 11/11 |
-| encoding regular plain query | 1,190.433 | 968.167 | +18.67% | 10/11 |
-| optional path regular encoded | 1,456.033 | 1,184.000 | +18.68% | 9/11 |
-| default pattern host dot | 2,528.484 | 2,055.450 | +18.71% | 9/11 |
-| match news | 1,793.050 | 1,456.600 | +18.76% | 9/11 |
-| query defaults regular disjoint | 1,573.400 | 1,277.983 | +18.78% | 11/11 |
-| optional context regular identical | 894.750 | 725.800 | +18.88% | 10/11 |
-| attributes trace static canonical | 1,231.583 | 998.966 | +18.89% | 10/11 |
-| encoding regular mixed query | 1,230.450 | 996.983 | +18.97% | 10/11 |
-| parameters regular extra | 1,580.166 | 1,280.317 | +18.98% | 11/11 |
-| expression trace 8 | 1,561.717 | 1,265.067 | +19.00% | 10/11 |
-| trace end | 1,542.300 | 1,249.034 | +19.01% | 11/11 |
-| trace file | 1,187.900 | 961.466 | +19.06% | 10/11 |
-| match requirements trace fixed | 1,210.283 | 979.467 | +19.07% | 10/11 |
-| default pattern host slash | 2,541.883 | 2,057.050 | +19.07% | 11/11 |
-| methods bytes 4096 | 271.661 | 219.765 | +19.10% | 11/11 |
-| expression trace 64 | 1,635.283 | 1,322.167 | +19.15% | 9/11 |
-| new root | 537.466 | 433.983 | +19.25% | 11/11 |
-| trace many | 108,702.055 | 87,598.178 | +19.41% | 11/11 |
-| prefix match 256 | 31,017.103 | 24,982.923 | +19.45% | 11/11 |
-| default pattern host unicode | 3,502.934 | 2,821.300 | +19.46% | 11/11 |
-| localized regular other 1 | 909.150 | 731.800 | +19.51% | 11/11 |
-| prefix trace 1 | 1,606.700 | 1,293.100 | +19.52% | 9/11 |
-| attributes trace static plain | 1,191.583 | 958.717 | +19.54% | 10/11 |
-| methods single | 131.500 | 105.783 | +19.56% | 11/11 |
-| encoding regular unicode query | 1,228.067 | 987.817 | +19.56% | 11/11 |
-| host match host static 32 | 14,711.667 | 11,818.333 | +19.67% | 11/11 |
-| default pattern host long | 4,754.633 | 3,817.833 | +19.70% | 10/11 |
-| encoding regular mixed both | 1,496.367 | 1,200.417 | +19.78% | 11/11 |
-| authority regular fragment | 1,273.784 | 1,019.650 | +19.95% | 10/11 |
-| attributes trace many canonical | 1,710.233 | 1,367.734 | +20.03% | 10/11 |
-| matcher entry methods | 253.600 | 202.784 | +20.04% | 10/11 |
-| schemes bytes 4096 | 266.245 | 212.848 | +20.06% | 11/11 |
-| compiled pattern host | 2,683.216 | 2,144.983 | +20.06% | 11/11 |
-| schemes lower | 128.817 | 102.933 | +20.09% | 11/11 |
-| prefix match 64 | 8,641.295 | 6,900.378 | +20.15% | 10/11 |
-| expression trace 1 | 1,412.550 | 1,127.200 | +20.20% | 9/11 |
-| matcher entry numeric | 256.633 | 204.700 | +20.24% | 10/11 |
-| generated path regular hidden | 1,439.716 | 1,148.283 | +20.24% | 10/11 |
-| default pattern path optional | 3,146.217 | 2,509.200 | +20.25% | 11/11 |
-| parameters regular query | 1,529.767 | 1,220.034 | +20.25% | 11/11 |
-| prefix match 1024 | 124,305.556 | 99,032.444 | +20.33% | 11/11 |
-| new relative | 552.483 | 439.716 | +20.41% | 11/11 |
-| trace prefix | 28,702.164 | 22,838.332 | +20.43% | 11/11 |
-| expression trace 32 | 1,615.150 | 1,284.700 | +20.46% | 9/11 |
-| optional path regular four | 1,024.866 | 814.750 | +20.50% | 9/11 |
-| new empty | 541.483 | 429.916 | +20.60% | 10/11 |
-| attributes match static mapping | 1,084.433 | 860.850 | +20.62% | 11/11 |
-| method trace PROPFIND 8 | 9,921.029 | 7,869.134 | +20.68% | 9/11 |
-| authority regular query | 1,281.900 | 1,016.567 | +20.70% | 11/11 |
-| default pattern host important | 4,339.267 | 3,439.100 | +20.74% | 11/11 |
-| match requirements trace explicit head | 1,222.283 | 968.600 | +20.75% | 10/11 |
-| attributes trace pair replace | 1,430.117 | 1,132.350 | +20.82% | 10/11 |
-| methods list | 128.650 | 101.783 | +20.88% | 10/11 |
-| new slashes | 563.200 | 444.500 | +21.08% | 11/11 |
-| attributes trace single replace | 1,351.067 | 1,065.883 | +21.11% | 10/11 |
-| expression match 64 | 1,422.917 | 1,121.450 | +21.19% | 9/11 |
-| default pattern path important | 3,972.700 | 3,123.200 | +21.38% | 10/11 |
-| host absent | 98.717 | 77.500 | +21.49% | 11/11 |
-| matcher entry duplicates | 275.666 | 216.167 | +21.58% | 9/11 |
-| match requirements trace one rejection | 2,142.583 | 1,679.717 | +21.60% | 10/11 |
-| require mixed | 177.416 | 139.067 | +21.62% | 10/11 |
-| scheme trace http 8 | 10,919.076 | 8,558.065 | +21.62% | 10/11 |
-| trace wide | 1,597.634 | 1,249.766 | +21.77% | 9/11 |
-| attributes match single mapping | 1,233.817 | 964.550 | +21.82% | 9/11 |
-| construct empty | 538.966 | 421.233 | +21.84% | 10/11 |
-| methods many | 1,481.217 | 1,157.434 | +21.86% | 11/11 |
-| schemes many | 1,483.550 | 1,159.066 | +21.87% | 11/11 |
-| cached host fallback 1 | 407.550 | 318.400 | +21.87% | 9/11 |
-| capture host | 115.584 | 90.250 | +21.92% | 9/11 |
-| default pattern path dot | 2,163.233 | 1,688.667 | +21.94% | 10/11 |
-| host empty | 97.384 | 75.966 | +21.99% | 11/11 |
-| new absolute | 560.650 | 436.700 | +22.11% | 10/11 |
-| scheme check custom | 49.837 | 38.805 | +22.14% | 10/11 |
-| matcher entry localized | 287.433 | 223.800 | +22.14% | 10/11 |
-| matcher entry post | 236.334 | 183.933 | +22.17% | 10/11 |
-| new requirements empty | 536.734 | 417.400 | +22.23% | 11/11 |
-| new spaces | 571.950 | 444.700 | +22.25% | 11/11 |
-| attributes trace pair mapping | 1,476.084 | 1,147.284 | +22.28% | 10/11 |
-| default pattern host following | 4,382.650 | 3,405.966 | +22.29% | 11/11 |
-| attributes trace single mapping | 1,372.184 | 1,066.133 | +22.30% | 9/11 |
-| attributes trace single plain | 1,341.867 | 1,042.366 | +22.32% | 9/11 |
-| matcher entry binary | 236.400 | 183.617 | +22.33% | 11/11 |
-| static conflict few static | 17,722.826 | 13,765.101 | +22.33% | 11/11 |
-| default pattern path slash | 2,189.300 | 1,698.367 | +22.42% | 10/11 |
-| match requirements trace head | 1,389.133 | 1,075.683 | +22.56% | 9/11 |
-| matcher entry get | 228.666 | 176.850 | +22.66% | 10/11 |
-| match requirements trace several rejections | 4,957.633 | 3,833.800 | +22.67% | 10/11 |
-| capture groups host letters | 2,841.500 | 2,196.733 | +22.69% | 10/11 |
-| match requirements regular root | 1,002.316 | 774.383 | +22.74% | 10/11 |
-| method trace PROPFIND 0 | 1,334.550 | 1,030.700 | +22.77% | 10/11 |
-| schemes single | 124.133 | 95.867 | +22.77% | 11/11 |
-| methods upper | 123.617 | 95.400 | +22.83% | 11/11 |
-| matcher entry scheme | 229.400 | 177.000 | +22.84% | 10/11 |
-| slash root | 991.866 | 765.284 | +22.84% | 11/11 |
-| match requirements trace variable | 1,375.850 | 1,061.383 | +22.86% | 8/11 |
-| capture groups host lookaround | 2,912.450 | 2,246.167 | +22.88% | 9/11 |
-| scheme match https 32 | 31,519.453 | 24,304.453 | +22.89% | 11/11 |
-| host trace plain dynamic 0 | 1,347.683 | 1,039.134 | +22.89% | 10/11 |
-| schemes bytes 65536 | 2,068.000 | 1,594.316 | +22.91% | 11/11 |
-| expression match 32 | 1,410.316 | 1,086.633 | +22.95% | 9/11 |
-| attributes trace single canonical | 1,391.017 | 1,071.583 | +22.96% | 11/11 |
-| default pattern path several | 5,145.000 | 3,962.867 | +22.98% | 8/11 |
-| method trace PATCH 0 | 1,333.283 | 1,026.783 | +22.99% | 11/11 |
-| trace item | 1,344.534 | 1,035.133 | +23.01% | 11/11 |
-| methods bytes 65536 | 2,085.526 | 1,605.263 | +23.03% | 11/11 |
-| attributes trace many replace | 1,675.850 | 1,289.617 | +23.05% | 10/11 |
-| scheme match wss 32 | 31,690.560 | 24,378.333 | +23.07% | 10/11 |
-| match requirements regular slash | 1,104.166 | 849.050 | +23.10% | 9/11 |
-| attributes match static replace | 1,054.000 | 806.984 | +23.44% | 11/11 |
-| default pattern path multiple | 5,354.584 | 4,099.433 | +23.44% | 11/11 |
-| scheme match wss 8 | 8,419.072 | 6,443.292 | +23.47% | 10/11 |
-| scheme match http 32 | 31,751.667 | 24,294.453 | +23.49% | 10/11 |
-| scheme match https 8 | 8,414.560 | 6,438.025 | +23.49% | 10/11 |
-| expression match 8 | 1,392.300 | 1,063.367 | +23.63% | 10/11 |
-| encoding regular plain fragment | 1,210.217 | 924.150 | +23.64% | 11/11 |
-| method trace HEAD 0 | 1,376.017 | 1,050.017 | +23.69% | 11/11 |
-| capture groups path atomic | 2,349.966 | 1,792.250 | +23.73% | 9/11 |
-| match requirements regular fixed | 1,068.017 | 814.500 | +23.74% | 10/11 |
-| slash end | 1,409.834 | 1,075.100 | +23.74% | 11/11 |
-| attributes trace pair plain | 1,423.700 | 1,085.183 | +23.78% | 9/11 |
-| host match plain static 0 | 1,048.284 | 798.166 | +23.86% | 9/11 |
-| method trace GET 0 | 1,377.384 | 1,048.233 | +23.90% | 11/11 |
-| prefix match 8 | 2,170.300 | 1,651.300 | +23.91% | 10/11 |
-| optional context regular unicode | 1,010.917 | 768.816 | +23.95% | 11/11 |
-| encoding regular plain both | 1,430.734 | 1,087.250 | +24.01% | 11/11 |
-| capture groups host atomic | 2,829.267 | 2,148.517 | +24.06% | 11/11 |
-| method trace PROPFIND 32 | 37,776.120 | 28,666.107 | +24.12% | 8/11 |
-| attributes trace pair canonical | 1,484.850 | 1,125.550 | +24.20% | 8/11 |
-| matcher entry defaults | 242.884 | 184.017 | +24.24% | 11/11 |
-| attributes match static plain | 1,057.983 | 799.883 | +24.40% | 11/11 |
-| method trace PATCH 1 | 2,376.866 | 1,795.900 | +24.44% | 11/11 |
-| capture groups path nested | 2,523.234 | 1,905.400 | +24.49% | 11/11 |
-| default pattern path following | 4,063.267 | 3,064.050 | +24.59% | 10/11 |
-| generate item | 1,443.683 | 1,088.183 | +24.62% | 11/11 |
-| slash directory | 1,111.934 | 837.666 | +24.67% | 11/11 |
-| new binary | 578.333 | 435.334 | +24.73% | 11/11 |
-| compiled method dynamic PROPFIND 1 | 636.767 | 479.034 | +24.77% | 10/11 |
-| cycle 8 | 1,423.667 | 1,070.334 | +24.82% | 11/11 |
-| capture groups host nested | 3,083.133 | 2,316.867 | +24.85% | 10/11 |
-| cache export regex | 147.284 | 110.533 | +24.95% | 11/11 |
-| method trace GET 1 | 2,430.100 | 1,823.100 | +24.98% | 9/11 |
-| method trace PROPFIND 1 | 2,393.933 | 1,795.166 | +25.01% | 11/11 |
-| optional path regular six | 1,147.916 | 859.950 | +25.09% | 8/11 |
-| scheme check late | 55.072 | 41.240 | +25.12% | 11/11 |
-| construct single | 611.917 | 457.966 | +25.16% | 11/11 |
-| slash wide | 1,456.083 | 1,088.417 | +25.25% | 11/11 |
-| replace 2 | 481.967 | 360.116 | +25.28% | 10/11 |
-| attributes match pair mapping | 1,334.667 | 997.067 | +25.29% | 8/11 |
-| match requirements regular explicit head | 1,084.017 | 808.933 | +25.38% | 10/11 |
-| trace extension | 1,461.334 | 1,090.234 | +25.39% | 11/11 |
-| import aliases single 1 | 226.184 | 168.600 | +25.46% | 11/11 |
-| default pattern host several | 5,607.083 | 4,177.117 | +25.50% | 11/11 |
-| match requirements regular custom | 1,069.583 | 795.950 | +25.58% | 10/11 |
-| slash file | 1,064.050 | 791.683 | +25.60% | 11/11 |
-| host name | 103.900 | 77.266 | +25.63% | 10/11 |
-| route chain 1 | 146.134 | 108.367 | +25.84% | 11/11 |
-| compiled method dynamic POST 1 | 644.883 | 477.116 | +26.02% | 11/11 |
-| attributes match static canonical | 1,121.784 | 829.866 | +26.02% | 10/11 |
-| expression match 1 | 1,253.800 | 926.800 | +26.08% | 9/11 |
-| attributes match pair replace | 1,288.016 | 952.000 | +26.09% | 10/11 |
-| method trace PATCH 8 | 9,862.816 | 7,285.650 | +26.13% | 11/11 |
-| attributes match single replace | 1,208.467 | 892.100 | +26.18% | 10/11 |
-| capture groups path lookaround | 2,396.150 | 1,764.367 | +26.37% | 10/11 |
-| localized regular other 512 | 991.333 | 729.933 | +26.37% | 11/11 |
-| attributes match pair plain | 1,275.084 | 937.850 | +26.45% | 9/11 |
-| method trace GET 32 | 38,922.227 | 28,622.773 | +26.46% | 10/11 |
-| new requirements anchor | 654.100 | 480.983 | +26.47% | 10/11 |
-| method trace PATCH 32 | 37,763.333 | 27,753.880 | +26.51% | 8/11 |
-| capture groups path letters | 2,323.183 | 1,706.033 | +26.56% | 11/11 |
-| absent chain 1 | 135.166 | 99.216 | +26.60% | 10/11 |
-| path relative | 125.433 | 92.017 | +26.64% | 10/11 |
-| capture groups host utf8 | 3,126.166 | 2,290.717 | +26.72% | 11/11 |
-| host variable | 105.500 | 77.216 | +26.81% | 11/11 |
-| method trace HEAD 32 | 38,208.333 | 27,936.107 | +26.88% | 11/11 |
-| scheme match http 8 | 8,815.733 | 6,437.877 | +26.97% | 11/11 |
-| attributes trace many mapping | 1,722.100 | 1,256.750 | +27.02% | 9/11 |
-| attributes match single plain | 1,204.650 | 877.816 | +27.13% | 9/11 |
-| prefix match 1 | 1,334.717 | 971.150 | +27.24% | 9/11 |
-| generate cart | 1,039.433 | 756.100 | +27.26% | 10/11 |
-| capture groups path utf8 | 2,522.250 | 1,833.134 | +27.32% | 11/11 |
-| matcher entry empty | 218.616 | 158.817 | +27.35% | 11/11 |
-| host match plain dynamic 0 | 1,196.183 | 868.700 | +27.38% | 10/11 |
-| method trace HEAD 1 | 2,479.300 | 1,800.034 | +27.40% | 11/11 |
-| matcher entry dynamic | 224.984 | 163.233 | +27.45% | 11/11 |
-| matcher entry fixed | 226.150 | 164.017 | +27.47% | 11/11 |
-| capture path | 121.350 | 88.000 | +27.48% | 10/11 |
-| compiled method dynamic GET 1 | 659.933 | 477.250 | +27.68% | 10/11 |
-| compiled method dynamic HEAD 1 | 663.883 | 480.066 | +27.69% | 10/11 |
-| optional path regular query | 1,326.033 | 958.617 | +27.71% | 10/11 |
-| attributes trace many plain | 1,673.900 | 1,209.550 | +27.74% | 8/11 |
-| match requirements regular variable | 1,225.317 | 885.200 | +27.76% | 10/11 |
-| slash many | 5,852.612 | 4,225.054 | +27.81% | 10/11 |
-| attributes match single canonical | 1,258.116 | 908.217 | +27.81% | 11/11 |
-| method match PROPFIND 0 | 1,193.567 | 860.134 | +27.94% | 11/11 |
-| text quote plain | 1,735.133 | 1,249.766 | +27.97% | 11/11 |
-| match requirements regular head | 1,232.067 | 885.700 | +28.11% | 9/11 |
-| slash prefix | 2,396.084 | 1,721.166 | +28.17% | 11/11 |
-| method match PATCH 0 | 1,193.050 | 855.050 | +28.33% | 11/11 |
-| localized regular alias parent 16 | 1,122.983 | 804.083 | +28.40% | 11/11 |
-| matcher entry host | 218.700 | 156.583 | +28.40% | 11/11 |
-| iterate 2 | 368.266 | 263.633 | +28.41% | 10/11 |
-| construct mixed | 757.250 | 541.667 | +28.47% | 11/11 |
-| method match GET 0 | 1,223.833 | 874.766 | +28.52% | 11/11 |
-| localized regular alias parent 512 | 1,122.016 | 801.916 | +28.53% | 11/11 |
-| host capture middle mixed | 598.517 | 427.650 | +28.55% | 10/11 |
-| all 1 | 147.683 | 105.483 | +28.57% | 10/11 |
-| import single 1 | 238.400 | 170.250 | +28.59% | 11/11 |
-| attributes match many replace | 1,524.000 | 1,088.033 | +28.61% | 10/11 |
-| method trace HEAD 8 | 9,985.108 | 7,127.708 | +28.62% | 10/11 |
-| match requirements regular one rejection | 1,813.717 | 1,294.250 | +28.64% | 10/11 |
-| compiled method static PROPFIND 1 | 369.067 | 263.334 | +28.65% | 11/11 |
-| localized regular alias 16 | 1,021.750 | 726.633 | +28.88% | 11/11 |
-| host capture middle replace | 596.267 | 423.817 | +28.92% | 10/11 |
-| cache export binary | 152.134 | 108.133 | +28.92% | 11/11 |
-| attributes match pair canonical | 1,347.750 | 957.017 | +28.99% | 9/11 |
-| generated path regular literal | 1,381.734 | 980.517 | +29.04% | 11/11 |
-| localized regular alias 512 | 1,021.850 | 723.733 | +29.17% | 11/11 |
-| localized regular alias 1 | 1,022.600 | 723.633 | +29.24% | 11/11 |
-| encoding regular reserved fragment | 1,328.633 | 938.467 | +29.37% | 11/11 |
-| path slashes | 134.816 | 95.183 | +29.40% | 11/11 |
-| optional context regular query | 1,370.134 | 965.800 | +29.51% | 11/11 |
-| compiled scheme dynamic https 1 | 694.800 | 489.650 | +29.53% | 11/11 |
-| host capture pair mixed | 676.433 | 476.250 | +29.59% | 8/11 |
-| localized regular alias parent 1 | 1,135.867 | 799.600 | +29.60% | 10/11 |
-| slash item | 1,229.100 | 864.150 | +29.69% | 11/11 |
-| compiled scheme dynamic custom 1 | 697.133 | 489.667 | +29.76% | 10/11 |
-| slash extension | 1,305.517 | 916.250 | +29.82% | 11/11 |
-| host compiled mixed static 0 | 598.000 | 419.634 | +29.83% | 9/11 |
-| host capture first mixed | 614.934 | 431.150 | +29.89% | 10/11 |
-| query defaults regular many | 1,534.334 | 1,075.166 | +29.93% | 11/11 |
-| cached host first 1 | 707.083 | 495.400 | +29.94% | 10/11 |
-| host capture middle append | 598.150 | 418.383 | +30.05% | 11/11 |
-| attributes match many plain | 1,510.833 | 1,056.433 | +30.08% | 9/11 |
-| compiled method static HEAD 1 | 381.783 | 266.717 | +30.14% | 11/11 |
-| compiled method static POST 1 | 374.000 | 260.733 | +30.29% | 11/11 |
-| method match HEAD 0 | 1,248.250 | 869.967 | +30.31% | 10/11 |
-| cached host first 32 | 702.166 | 489.250 | +30.32% | 11/11 |
-| default pattern host multiple | 6,322.733 | 4,404.800 | +30.33% | 11/11 |
-| compiled pattern long | 3,011.767 | 2,097.983 | +30.34% | 11/11 |
-| method match PATCH 32 | 30,985.560 | 21,570.560 | +30.39% | 10/11 |
-| host capture pair replace | 668.534 | 465.000 | +30.44% | 9/11 |
-| method trace GET 8 | 10,348.975 | 7,198.105 | +30.45% | 10/11 |
-| new requirements single | 645.667 | 448.900 | +30.47% | 11/11 |
-| new requirements absolute | 693.984 | 482.200 | +30.52% | 11/11 |
-| compiled scheme dynamic http 1 | 700.833 | 486.866 | +30.53% | 11/11 |
-| attributes match many mapping | 1,593.884 | 1,107.234 | +30.53% | 10/11 |
-| cache export multibyte | 139.300 | 96.566 | +30.68% | 11/11 |
-| cached host first 16 | 703.100 | 486.984 | +30.74% | 10/11 |
-| add options named | 104.867 | 72.533 | +30.83% | 11/11 |
-| require absolute | 202.950 | 140.350 | +30.85% | 11/11 |
-| matcher entry canonical | 260.450 | 180.066 | +30.86% | 11/11 |
-| cached host first 4 | 706.416 | 488.050 | +30.91% | 10/11 |
-| attributes match many canonical | 1,573.200 | 1,085.233 | +31.02% | 9/11 |
-| host compiled vars static 0 | 614.033 | 423.133 | +31.09% | 10/11 |
-| add defaults mixed | 110.833 | 76.250 | +31.20% | 11/11 |
-| host capture first append | 619.716 | 425.800 | +31.29% | 11/11 |
-| method match GET 1 | 2,069.900 | 1,420.334 | +31.38% | 11/11 |
-| import priority 1 | 385.750 | 264.084 | +31.54% | 10/11 |
-| cached host fallback 4 | 718.400 | 491.800 | +31.54% | 10/11 |
-| generated path regular dots | 1,032.683 | 706.100 | +31.62% | 11/11 |
-| compiled method static GET 1 | 381.683 | 260.216 | +31.82% | 11/11 |
-| add caret | 176.384 | 120.167 | +31.87% | 11/11 |
-| cached host after 1 | 807.666 | 549.950 | +31.91% | 10/11 |
-| method match PROPFIND 32 | 31,061.120 | 21,146.667 | +31.92% | 10/11 |
-| encoding regular reserved both | 1,765.067 | 1,199.700 | +32.03% | 11/11 |
-| host capture first replace | 625.433 | 424.667 | +32.10% | 11/11 |
-| host capture pair append | 668.533 | 453.283 | +32.20% | 10/11 |
-| add options mixed | 108.550 | 73.533 | +32.26% | 11/11 |
-| capture both | 154.767 | 104.784 | +32.30% | 10/11 |
-| text quote linked | 4,249.666 | 2,876.166 | +32.32% | 10/11 |
-| method match PATCH 1 | 2,045.934 | 1,381.167 | +32.49% | 11/11 |
-| add dollar | 177.000 | 119.467 | +32.50% | 11/11 |
-| compiled scheme static custom 1 | 409.017 | 273.967 | +33.02% | 11/11 |
-| path empty | 111.583 | 74.717 | +33.04% | 11/11 |
-| text quote nul | 3,036.414 | 2,032.762 | +33.05% | 10/11 |
-| match requirements regular several rejections | 4,018.083 | 2,689.867 | +33.06% | 10/11 |
-| method match PROPFIND 1 | 2,061.266 | 1,378.034 | +33.15% | 11/11 |
-| host capture triple replace | 756.933 | 505.616 | +33.20% | 10/11 |
-| compiled scheme static https 1 | 409.300 | 273.383 | +33.21% | 11/11 |
-| text quote slashes | 2,769.508 | 1,848.940 | +33.24% | 11/11 |
-| static conflict short | 20,682.154 | 13,779.923 | +33.37% | 11/11 |
-| host capture triple mixed | 757.167 | 503.883 | +33.45% | 11/11 |
-| common prefix fixed | 2,721.200 | 1,809.366 | +33.51% | 10/11 |
-| path root | 114.284 | 75.966 | +33.53% | 11/11 |
-| method match HEAD 1 | 2,123.300 | 1,411.133 | +33.54% | 11/11 |
-| capture new | 78.750 | 52.300 | +33.59% | 9/11 |
-| compiled scheme static http 1 | 409.817 | 272.083 | +33.61% | 10/11 |
-| method match GET 8 | 8,135.978 | 5,400.119 | +33.63% | 9/11 |
-| path spaces | 147.234 | 97.250 | +33.95% | 11/11 |
-| text quote dash | 3,008.203 | 1,983.544 | +34.06% | 9/11 |
-| text quote dots | 3,018.307 | 1,985.544 | +34.22% | 9/11 |
-| cache export name | 122.517 | 80.433 | +34.35% | 11/11 |
-| import alias 1 | 295.717 | 193.216 | +34.66% | 11/11 |
-| text quote mixed | 3,520.200 | 2,298.667 | +34.70% | 10/11 |
-| construct named | 746.950 | 486.617 | +34.85% | 11/11 |
-| method match PROPFIND 8 | 8,083.484 | 5,260.527 | +34.92% | 11/11 |
-| method match GET 32 | 32,018.333 | 20,796.667 | +35.05% | 11/11 |
-| cached host after 4 | 1,116.333 | 722.800 | +35.25% | 10/11 |
-| method match PATCH 8 | 8,030.534 | 5,174.188 | +35.57% | 11/11 |
-| method match HEAD 32 | 31,984.453 | 20,606.667 | +35.57% | 10/11 |
-| static conflict slash | 29,239.919 | 18,811.161 | +35.67% | 11/11 |
-| host capture triple append | 767.966 | 493.200 | +35.78% | 10/11 |
-| cache export path | 125.967 | 80.800 | +35.86% | 11/11 |
-| add both | 184.683 | 118.416 | +35.88% | 11/11 |
-| add binary | 182.816 | 117.133 | +35.93% | 11/11 |
-| common prefix variable | 3,856.900 | 2,470.066 | +35.96% | 9/11 |
-| method match HEAD 8 | 8,188.477 | 5,213.899 | +36.33% | 10/11 |
-| construct packed | 749.166 | 476.950 | +36.34% | 11/11 |
-| new wide | 704.933 | 447.350 | +36.54% | 11/11 |
-| set options single | 102.250 | 64.716 | +36.71% | 11/11 |
-| text quote unicode | 2,577.481 | 1,609.894 | +37.54% | 8/11 |
-| text quote binary | 2,705.682 | 1,682.673 | +37.81% | 10/11 |
-| add inner | 176.367 | 109.617 | +37.85% | 11/11 |
-| query defaults regular changed | 2,112.367 | 1,307.184 | +38.12% | 11/11 |
-| query defaults regular numeric | 2,146.917 | 1,325.583 | +38.26% | 11/11 |
-| iterate 8 | 780.817 | 478.017 | +38.78% | 11/11 |
-| add plain | 174.167 | 106.267 | +38.99% | 10/11 |
-| encoding regular unicode both | 1,929.633 | 1,175.384 | +39.09% | 11/11 |
-| import aliases hide 4 | 1,295.100 | 787.316 | +39.21% | 11/11 |
-| encoding regular mixed fragment | 1,653.367 | 1,001.567 | +39.42% | 11/11 |
-| path absolute | 132.917 | 80.517 | +39.42% | 11/11 |
-| add mixed | 198.684 | 120.284 | +39.46% | 11/11 |
-| host tree pair | 4,747.666 | 2,852.000 | +39.93% | 11/11 |
-| cached host fallback 16 | 1,929.224 | 1,154.378 | +40.16% | 11/11 |
-| set requirements empty | 67.084 | 40.100 | +40.22% | 11/11 |
-| add wide | 186.217 | 111.234 | +40.27% | 11/11 |
-| path binary | 132.500 | 78.716 | +40.59% | 11/11 |
-| common prefix incomplete | 1,867.267 | 1,108.734 | +40.62% | 11/11 |
-| cached host after 16 | 2,337.340 | 1,384.615 | +40.76% | 11/11 |
-| add options packed | 113.417 | 66.683 | +41.21% | 11/11 |
-| set defaults empty | 66.600 | 38.950 | +41.52% | 10/11 |
-| common prefix bytes | 1,798.566 | 1,046.600 | +41.81% | 10/11 |
-| compile aliases 8 | 6,263.897 | 3,637.821 | +41.92% | 11/11 |
-| common prefix one | 487.983 | 283.400 | +41.92% | 11/11 |
-| common prefix order | 3,293.400 | 1,910.733 | +41.98% | 11/11 |
-| cached host after 32 | 3,967.949 | 2,285.256 | +42.41% | 11/11 |
-| static conflict middle | 68,944.964 | 39,587.786 | +42.58% | 11/11 |
-| cached host fallback 32 | 3,551.808 | 2,037.923 | +42.62% | 11/11 |
-| new requirements mixed | 927.567 | 530.650 | +42.79% | 11/11 |
-| set options mixed | 163.150 | 93.200 | +42.87% | 11/11 |
-| encoding regular reserved query | 1,857.550 | 1,059.667 | +42.95% | 11/11 |
-| common prefix unrelated | 2,138.806 | 1,213.485 | +43.26% | 11/11 |
-| static conflict unicode | 38,042.481 | 21,529.654 | +43.41% | 10/11 |
-| text quote path | 2,388.255 | 1,350.390 | +43.46% | 11/11 |
-| static conflict many static | 95,058.727 | 53,662.864 | +43.55% | 11/11 |
-| import aliases restore 4 | 1,247.466 | 702.500 | +43.69% | 10/11 |
-| set options named | 162.783 | 91.650 | +43.70% | 11/11 |
-| replace 8 | 1,019.017 | 570.700 | +44.00% | 10/11 |
-| static conflict reject | 49,794.500 | 27,867.432 | +44.04% | 11/11 |
-| route chain 2 | 229.166 | 128.017 | +44.14% | 11/11 |
-| set options empty | 63.667 | 35.400 | +44.40% | 11/11 |
-| encoding regular long query | 4,097.533 | 2,264.000 | +44.75% | 10/11 |
-| import aliases overlap 4 | 788.567 | 435.350 | +44.79% | 11/11 |
-| add absolute | 225.000 | 122.550 | +45.53% | 11/11 |
-| all 2 | 221.366 | 119.317 | +46.10% | 10/11 |
-| generated path compiled long | 9,771.867 | 5,229.000 | +46.49% | 11/11 |
-| import aliases disjoint 4 | 771.450 | 412.800 | +46.49% | 11/11 |
-| set defaults mixed | 177.450 | 94.933 | +46.50% | 11/11 |
-| absent chain 2 | 220.667 | 117.950 | +46.55% | 10/11 |
-| static conflict host | 57,004.049 | 30,379.073 | +46.71% | 11/11 |
-| add defaults named | 107.867 | 57.333 | +46.85% | 11/11 |
-| add requirements anchor | 136.550 | 71.700 | +47.49% | 11/11 |
-| static conflict late | 55,096.154 | 28,919.872 | +47.51% | 11/11 |
-| capture wide | 791.800 | 413.566 | +47.77% | 10/11 |
-| static conflict long | 51,837.136 | 26,873.114 | +48.16% | 11/11 |
-| generated path regular mixed | 1,420.650 | 733.716 | +48.35% | 10/11 |
-| import overlap 4 | 878.783 | 447.800 | +49.04% | 11/11 |
-| new requirements packed | 1,002.100 | 509.783 | +49.13% | 11/11 |
-| compiled method dynamic HEAD 8 | 1,275.234 | 646.266 | +49.32% | 11/11 |
-| static conflict methods | 59,212.390 | 29,884.146 | +49.53% | 11/11 |
-| optional path compiled six | 1,062.867 | 535.200 | +49.65% | 11/11 |
-| import resource 4 | 601.200 | 300.900 | +49.95% | 11/11 |
-| set options packed | 166.467 | 82.666 | +50.34% | 11/11 |
-| prefix order short | 5,061.334 | 2,513.000 | +50.35% | 10/11 |
-| generated path regular long | 9,892.200 | 4,911.267 | +50.35% | 11/11 |
-| static conflict priority | 45,129.000 | 22,368.596 | +50.43% | 11/11 |
-| common prefix deep | 104,402.513 | 51,448.718 | +50.72% | 11/11 |
-| common prefix utf8 | 2,184.800 | 1,075.067 | +50.79% | 11/11 |
-| capture collisions | 756.334 | 371.450 | +50.89% | 10/11 |
-| cache string line | 797.019 | 390.557 | +51.00% | 11/11 |
-| common prefix nested | 4,421.019 | 2,164.265 | +51.05% | 10/11 |
-| cycle 32 | 6,220.622 | 3,034.590 | +51.22% | 10/11 |
-| import disjoint 4 | 872.200 | 425.267 | +51.24% | 11/11 |
-| static conflict binary | 59,770.308 | 29,081.205 | +51.35% | 11/11 |
-| set options wide | 1,035.333 | 503.333 | +51.38% | 11/11 |
-| compiled method dynamic PROPFIND 8 | 1,274.300 | 618.900 | +51.43% | 11/11 |
-| add defaults packed | 107.034 | 51.817 | +51.59% | 11/11 |
-| set defaults single | 101.450 | 48.683 | +52.01% | 11/11 |
-| compiled method dynamic POST 8 | 1,280.167 | 608.500 | +52.47% | 11/11 |
-| host tree small | 9,052.800 | 4,284.800 | +52.67% | 11/11 |
-| text quote large | 6,631.724 | 3,119.573 | +52.96% | 11/11 |
-| optional path compiled four | 955.000 | 448.950 | +52.99% | 11/11 |
-| set requirements anchor | 181.666 | 85.200 | +53.10% | 11/11 |
-| compiled method dynamic GET 8 | 1,287.234 | 603.366 | +53.13% | 10/11 |
-| add requirements single | 127.300 | 59.516 | +53.25% | 11/11 |
-| import priority 4 | 898.500 | 416.483 | +53.65% | 11/11 |
-| common prefix siblings | 2,316.666 | 1,068.567 | +53.87% | 10/11 |
-| cache string spill | 245.283 | 113.100 | +53.89% | 11/11 |
-| compiled method static HEAD 8 | 943.166 | 433.934 | +53.99% | 11/11 |
-| all 8 | 556.666 | 254.367 | +54.31% | 11/11 |
-| common prefix escape | 2,354.700 | 1,055.700 | +55.17% | 11/11 |
-| compiled scheme dynamic custom 8 | 1,387.566 | 614.567 | +55.71% | 11/11 |
-| host tree mixed | 168,144.769 | 74,260.141 | +55.84% | 11/11 |
-| compiled scheme dynamic https 8 | 1,386.600 | 612.300 | +55.84% | 11/11 |
-| unrooted | 312.384 | 137.850 | +55.87% | 11/11 |
-| import aliases hide 16 | 4,090.467 | 1,802.600 | +55.93% | 11/11 |
-| compiled method static PROPFIND 8 | 931.866 | 410.166 | +55.98% | 11/11 |
-| compiled scheme dynamic http 8 | 1,388.000 | 608.200 | +56.18% | 11/11 |
-| add requirements absolute | 175.200 | 76.483 | +56.35% | 11/11 |
-| empty | 289.350 | 125.700 | +56.56% | 11/11 |
-| host tree requirements | 128,639.154 | 55,580.128 | +56.79% | 11/11 |
-| host tree dump | 358,330.128 | 154,019.231 | +57.02% | 11/11 |
-| compiled method static POST 8 | 934.700 | 399.066 | +57.31% | 11/11 |
-| encoding regular long both | 7,326.133 | 3,105.267 | +57.61% | 11/11 |
-| optional path compiled several | 1,320.066 | 557.034 | +57.80% | 11/11 |
-| cache string boundary | 173.816 | 72.917 | +58.05% | 10/11 |
-| compiled method static GET 8 | 939.300 | 393.166 | +58.14% | 11/11 |
-| optional path compiled prefix | 1,185.683 | 493.350 | +58.39% | 10/11 |
-| import aliases single 4 | 423.267 | 175.566 | +58.52% | 11/11 |
-| host compiled vars static 8 | 1,078.000 | 446.750 | +58.56% | 11/11 |
-| directory | 294.333 | 121.867 | +58.60% | 11/11 |
-| host compiled mixed static 8 | 1,077.217 | 445.667 | +58.63% | 11/11 |
-| host tree optional | 99,925.279 | 41,112.380 | +58.86% | 11/11 |
-| static conflict many | 107,261.231 | 43,959.923 | +59.02% | 11/11 |
-| set requirements absolute | 219.783 | 90.000 | +59.05% | 11/11 |
-| cache string controller | 499.833 | 203.866 | +59.21% | 10/11 |
-| root | 261.700 | 106.017 | +59.49% | 11/11 |
-| import aliases restore 16 | 3,922.067 | 1,572.334 | +59.91% | 11/11 |
-| encoding regular long fragment | 4,067.000 | 1,618.466 | +60.20% | 11/11 |
-| optional path compiled equal | 751.367 | 298.150 | +60.32% | 11/11 |
-| optional path compiled two | 838.417 | 332.550 | +60.34% | 11/11 |
-| host tree binary | 17,484.644 | 6,903.045 | +60.52% | 11/11 |
-| optional path compiled partial | 1,129.850 | 441.817 | +60.90% | 11/11 |
-| optional path compiled custom | 755.116 | 294.933 | +60.94% | 11/11 |
-| optional path compiled encoded | 1,348.650 | 526.434 | +60.97% | 11/11 |
-| optional path compiled one | 740.433 | 288.167 | +61.08% | 11/11 |
-| compiled scheme static custom 8 | 1,042.466 | 404.833 | +61.17% | 11/11 |
-| compiled scheme static https 8 | 1,047.100 | 402.166 | +61.59% | 11/11 |
-| compiled scheme static http 8 | 1,043.933 | 400.266 | +61.66% | 11/11 |
-| import alias 4 | 533.683 | 203.117 | +61.94% | 11/11 |
-| construct wide | 2,450.800 | 922.466 | +62.36% | 11/11 |
-| import single 4 | 474.984 | 177.883 | +62.55% | 11/11 |
-| text quote end | 4,341.000 | 1,619.166 | +62.70% | 11/11 |
-| host tree dynamic | 302,203.526 | 111,898.513 | +62.97% | 11/11 |
-| route chain 4 | 443.650 | 164.000 | +63.03% | 11/11 |
-| double slash | 353.317 | 130.366 | +63.10% | 10/11 |
-| optional path compiled string | 755.217 | 278.083 | +63.18% | 11/11 |
-| host compiled host static 8 | 797.500 | 292.383 | +63.34% | 11/11 |
-| optional path compiled required | 1,120.583 | 409.900 | +63.42% | 11/11 |
-| absent chain 4 | 439.567 | 160.317 | +63.53% | 11/11 |
-| common prefix group | 3,042.634 | 1,108.900 | +63.55% | 11/11 |
-| add options wide | 750.000 | 272.733 | +63.64% | 11/11 |
-| host tree priorities | 37,132.212 | 13,440.705 | +63.80% | 11/11 |
-| host tree methods | 52,037.260 | 18,737.587 | +63.99% | 11/11 |
-| host tree static | 34,604.436 | 12,444.974 | +64.04% | 11/11 |
-| different | 389.134 | 139.817 | +64.07% | 11/11 |
-| host tree utf8 | 34,770.032 | 12,485.840 | +64.09% | 11/11 |
-| optional context compiled overridden | 819.167 | 293.917 | +64.12% | 11/11 |
-| optional path compiled empty | 698.500 | 250.433 | +64.15% | 11/11 |
-| optional path compiled mixed | 1,367.267 | 489.634 | +64.19% | 11/11 |
-| localized compiled exact 1 | 777.117 | 278.200 | +64.20% | 11/11 |
-| optional context compiled default | 805.283 | 287.700 | +64.27% | 11/11 |
-| compiled method static HEAD 32 | 2,750.750 | 980.500 | +64.36% | 11/11 |
-| compiled method dynamic HEAD 32 | 3,320.750 | 1,175.416 | +64.60% | 11/11 |
-| backslash | 345.100 | 121.850 | +64.69% | 11/11 |
-| binary | 329.183 | 115.933 | +64.78% | 11/11 |
-| localized compiled base 1 | 630.067 | 221.834 | +64.79% | 11/11 |
-| localized compiled regional 1 | 763.400 | 267.867 | +64.91% | 11/11 |
-| host tree localized | 52,609.375 | 18,428.288 | +64.97% | 10/11 |
-| emitted path compiled lookaround | 993.066 | 347.516 | +65.01% | 11/11 |
-| parameters compiled partial | 1,076.750 | 375.450 | +65.13% | 10/11 |
-| localized compiled exact 16 | 775.433 | 270.033 | +65.18% | 11/11 |
-| optional context compiled identical | 808.416 | 279.550 | +65.42% | 11/11 |
-| optional path compiled root | 657.483 | 227.316 | +65.43% | 11/11 |
-| localized compiled exact 512 | 777.317 | 268.633 | +65.44% | 11/11 |
-| capture groups host many | 7,475.717 | 2,574.683 | +65.56% | 11/11 |
-| emitted path compiled letters | 946.250 | 325.133 | +65.64% | 11/11 |
-| localized compiled regional 16 | 766.200 | 263.250 | +65.64% | 11/11 |
-| host tree defaults | 70,504.282 | 24,166.667 | +65.72% | 11/11 |
-| localized compiled alias 512 | 764.033 | 261.533 | +65.77% | 11/11 |
-| localized compiled regional 512 | 768.433 | 262.983 | +65.78% | 11/11 |
-| localized compiled alias 16 | 765.516 | 261.800 | +65.80% | 11/11 |
-| prefix order eight | 10,864.718 | 3,714.343 | +65.81% | 11/11 |
-| optional context compiled root | 736.184 | 251.366 | +65.86% | 11/11 |
-| emitted path compiled optional | 1,069.866 | 365.233 | +65.86% | 11/11 |
-| localized compiled other 16 | 703.466 | 239.900 | +65.90% | 10/11 |
-| parameters compiled default | 1,091.300 | 371.583 | +65.95% | 11/11 |
-| parameters compiled fixed | 606.184 | 206.050 | +66.01% | 11/11 |
-| localized compiled alias 1 | 762.584 | 258.700 | +66.08% | 11/11 |
-| generated path compiled static | 607.134 | 205.667 | +66.12% | 11/11 |
-| first colon | 393.433 | 132.967 | +66.20% | 10/11 |
-| optional context compiled cast | 820.650 | 276.550 | +66.30% | 11/11 |
-| optional path compiled query | 1,149.283 | 385.917 | +66.42% | 11/11 |
-| localized compiled parent 1 | 857.950 | 287.717 | +66.46% | 11/11 |
-| import aliases overlap 16 | 2,557.800 | 857.400 | +66.48% | 11/11 |
-| localized compiled parent 16 | 848.700 | 283.366 | +66.61% | 11/11 |
-| localized compiled multi 1 | 861.517 | 287.467 | +66.63% | 11/11 |
-| localized compiled parent 512 | 843.850 | 281.567 | +66.63% | 11/11 |
-| host tree large | 205,099.346 | 68,424.692 | +66.64% | 11/11 |
-| set requirements single | 175.267 | 58.183 | +66.80% | 11/11 |
-| emitted path compiled slug | 938.350 | 311.500 | +66.80% | 11/11 |
-| localized compiled other 1 | 703.917 | 232.867 | +66.92% | 11/11 |
-| localized compiled multi 512 | 857.917 | 283.066 | +67.01% | 11/11 |
-| localized compiled other 512 | 703.166 | 231.016 | +67.15% | 11/11 |
-| localized compiled multi 16 | 858.516 | 280.950 | +67.27% | 11/11 |
-| optional context compiled null | 781.900 | 255.134 | +67.37% | 11/11 |
-| cache string local | 245.667 | 80.000 | +67.44% | 10/11 |
-| parent | 386.584 | 125.783 | +67.46% | 11/11 |
-| parameters compiled one | 960.667 | 312.200 | +67.50% | 11/11 |
-| localized compiled alias parent 16 | 841.183 | 273.167 | +67.53% | 11/11 |
-| localized compiled alias parent 512 | 838.967 | 272.117 | +67.57% | 11/11 |
-| localized compiled missing 1 | 697.284 | 226.033 | +67.58% | 11/11 |
-| host tree shared | 66,680.026 | 21,544.872 | +67.69% | 11/11 |
-| optional path compiled inner | 1,276.567 | 411.000 | +67.80% | 11/11 |
-| path wide | 278.184 | 89.317 | +67.89% | 11/11 |
-| add requirements mixed | 391.700 | 125.750 | +67.90% | 11/11 |
-| compiled method dynamic PROPFIND 32 | 3,345.668 | 1,071.416 | +67.98% | 11/11 |
-| optional context compiled unicode | 926.100 | 295.500 | +68.09% | 11/11 |
-| compiled method static PROPFIND 32 | 2,747.750 | 876.166 | +68.11% | 11/11 |
-| localized compiled alias parent 1 | 849.083 | 270.683 | +68.12% | 11/11 |
-| query defaults compiled empty | 968.667 | 308.534 | +68.15% | 11/11 |
-| optional path compiled important | 934.050 | 296.817 | +68.22% | 11/11 |
-| optional path compiled index | 620.700 | 197.200 | +68.23% | 10/11 |
-| generated path compiled plain | 958.850 | 304.183 | +68.28% | 11/11 |
-| optional context compiled query | 1,302.366 | 411.650 | +68.39% | 11/11 |
-| authority compiled http | 693.967 | 219.284 | +68.40% | 11/11 |
-| compiled method dynamic POST 32 | 3,289.250 | 1,036.166 | +68.50% | 11/11 |
-| emitted path compiled number | 951.817 | 299.317 | +68.55% | 11/11 |
-| iterate 32 | 4,057.533 | 1,275.600 | +68.56% | 11/11 |
-| parameters compiled host | 1,337.700 | 420.517 | +68.56% | 11/11 |
-| localized compiled base 512 | 634.967 | 199.550 | +68.57% | 11/11 |
-| encoding compiled long both | 7,712.000 | 2,423.000 | +68.58% | 10/11 |
-| localized compiled base 16 | 634.033 | 198.934 | +68.62% | 11/11 |
-| optional path compiled changed | 1,708.450 | 533.800 | +68.76% | 11/11 |
-| parameters compiled locale | 1,326.416 | 414.150 | +68.78% | 11/11 |
-| emitted path compiled suffix | 1,313.750 | 409.567 | +68.82% | 11/11 |
-| emitted path compiled spaces | 1,121.167 | 349.200 | +68.85% | 11/11 |
-| authority compiled no host | 617.467 | 192.017 | +68.90% | 11/11 |
-| optional path compiled context | 971.617 | 302.100 | +68.91% | 11/11 |
-| authority compiled https | 688.917 | 214.200 | +68.91% | 11/11 |
-| parameters compiled override | 924.600 | 287.016 | +68.96% | 11/11 |
-| optional context compiled changed | 1,048.200 | 325.284 | +68.97% | 11/11 |
-| set defaults named | 163.983 | 50.667 | +69.10% | 11/11 |
-| authority compiled network | 679.116 | 209.733 | +69.12% | 11/11 |
-| authority compiled plain | 615.783 | 189.517 | +69.22% | 11/11 |
-| authority compiled no scheme | 655.400 | 201.450 | +69.26% | 11/11 |
-| authority compiled ipv6 | 1,087.717 | 333.934 | +69.30% | 11/11 |
-| compiled method static POST 32 | 2,748.916 | 843.000 | +69.33% | 11/11 |
-| authority compiled tenant | 1,085.367 | 332.700 | +69.35% | 11/11 |
-| import aliases disjoint 16 | 2,371.534 | 726.733 | +69.36% | 11/11 |
-| authority compiled custom | 671.267 | 205.666 | +69.36% | 11/11 |
-| capture groups path many | 7,144.900 | 2,188.750 | +69.37% | 11/11 |
-| set requirements mixed | 439.117 | 134.434 | +69.39% | 11/11 |
-| localized compiled fallback 1 | 772.900 | 236.534 | +69.40% | 11/11 |
-| optional context compiled explicit | 1,059.033 | 324.100 | +69.40% | 11/11 |
-| query defaults compiled same | 1,109.134 | 339.117 | +69.43% | 11/11 |
-| localized compiled missing 16 | 697.150 | 213.033 | +69.44% | 11/11 |
-| query defaults compiled loose | 1,142.184 | 348.200 | +69.51% | 11/11 |
-| emitted path compiled string | 922.684 | 281.100 | +69.53% | 11/11 |
-| parameters compiled two | 1,212.717 | 368.950 | +69.58% | 11/11 |
-| compiled method dynamic GET 32 | 3,340.916 | 1,015.250 | +69.61% | 10/11 |
-| common prefix optional | 3,830.900 | 1,159.733 | +69.73% | 11/11 |
-| localized compiled missing 512 | 699.717 | 211.700 | +69.74% | 11/11 |
-| optional path compiled provided | 1,049.683 | 316.900 | +69.81% | 11/11 |
-| cache string joined | 995.533 | 300.066 | +69.86% | 10/11 |
-| authority compiled port | 747.000 | 225.017 | +69.88% | 11/11 |
-| cache string page | 407.767 | 122.750 | +69.90% | 10/11 |
-| partial | 426.817 | 128.083 | +69.99% | 11/11 |
-| authority compiled network port | 743.867 | 222.666 | +70.07% | 11/11 |
-| import overlap 16 | 2,910.600 | 870.800 | +70.08% | 11/11 |
-| authority compiled secure | 751.150 | 224.250 | +70.15% | 11/11 |
-| compiled method static GET 32 | 2,749.832 | 820.916 | +70.15% | 11/11 |
-| encoding compiled unicode both | 1,437.266 | 428.167 | +70.21% | 11/11 |
-| parameters compiled reverse | 1,250.917 | 369.834 | +70.43% | 11/11 |
-| set defaults packed | 168.633 | 49.633 | +70.57% | 11/11 |
-| localized compiled fallback 16 | 767.650 | 225.350 | +70.64% | 11/11 |
-| encoding compiled binary both | 1,354.750 | 396.750 | +70.71% | 10/11 |
-| parameters compiled context | 913.050 | 266.983 | +70.76% | 11/11 |
-| localized compiled fallback 512 | 772.516 | 224.834 | +70.90% | 11/11 |
-| encoding compiled mixed fragment | 1,100.367 | 319.833 | +70.93% | 11/11 |
-| emitted path compiled several | 1,823.967 | 529.984 | +70.94% | 11/11 |
-| optional context compiled important | 999.850 | 289.867 | +71.01% | 10/11 |
-| emitted path compiled host | 1,326.300 | 383.550 | +71.08% | 11/11 |
-| emitted path compiled dot | 1,055.250 | 304.433 | +71.15% | 11/11 |
-| parameters compiled query | 1,359.084 | 389.800 | +71.32% | 11/11 |
-| parameters compiled eight | 2,657.316 | 760.533 | +71.38% | 11/11 |
-| parameters compiled four | 1,634.483 | 465.984 | +71.49% | 11/11 |
-| new requirements wide | 4,835.337 | 1,371.128 | +71.64% | 11/11 |
-| parameters compiled nine | 3,058.617 | 866.167 | +71.68% | 11/11 |
-| authority compiled required | 782.566 | 220.633 | +71.81% | 11/11 |
-| optional path compiled extra | 1,173.517 | 329.467 | +71.92% | 11/11 |
-| optional context compiled important override | 1,009.150 | 283.100 | +71.95% | 11/11 |
-| space | 434.334 | 121.784 | +71.96% | 11/11 |
-| emitted path compiled slash | 1,036.450 | 290.050 | +72.02% | 11/11 |
-| query defaults compiled explicit | 1,471.616 | 411.417 | +72.04% | 11/11 |
-| generated path compiled reserved | 1,228.750 | 343.017 | +72.08% | 11/11 |
-| generated path compiled dots | 929.434 | 259.250 | +72.11% | 11/11 |
-| authority compiled blog | 793.300 | 221.217 | +72.11% | 11/11 |
-| import aliases overlap 1024 | 141,263.889 | 39,356.556 | +72.14% | 11/11 |
-| encoding compiled unicode fragment | 1,100.700 | 306.484 | +72.16% | 11/11 |
-| compiled scheme dynamic custom 32 | 3,666.082 | 1,019.584 | +72.19% | 11/11 |
-| encoding compiled plain both | 1,230.234 | 341.933 | +72.21% | 10/11 |
-| compiled scheme dynamic https 32 | 3,639.750 | 1,007.250 | +72.33% | 11/11 |
-| static conflict large | 371,506.385 | 102,596.154 | +72.38% | 11/11 |
-| import aliases hide 64 | 22,422.276 | 6,188.833 | +72.40% | 11/11 |
-| compiled scheme dynamic http 32 | 3,634.832 | 999.416 | +72.50% | 11/11 |
-| encoding compiled plain fragment | 1,011.250 | 277.600 | +72.55% | 11/11 |
-| sibling | 353.667 | 96.450 | +72.73% | 11/11 |
-| import priority 16 | 2,886.267 | 785.667 | +72.78% | 11/11 |
-| query defaults compiled nested | 1,520.216 | 409.784 | +73.04% | 11/11 |
-| compiled scheme static custom 32 | 3,084.334 | 824.000 | +73.28% | 11/11 |
-| import disjoint 16 | 2,766.533 | 735.733 | +73.41% | 11/11 |
-| import aliases overlap 64 | 8,952.186 | 2,377.942 | +73.44% | 11/11 |
-| encoding compiled binary fragment | 1,093.017 | 290.233 | +73.45% | 11/11 |
-| compiled scheme static https 32 | 3,084.166 | 813.334 | +73.63% | 11/11 |
-| query defaults compiled mixed | 1,420.833 | 373.417 | +73.72% | 11/11 |
-| query defaults compiled numeric | 1,500.733 | 393.250 | +73.80% | 11/11 |
-| parameters compiled extra | 1,370.084 | 358.834 | +73.81% | 11/11 |
-| import aliases overlap 256 | 34,697.667 | 9,073.718 | +73.85% | 11/11 |
-| route chain 8 | 920.367 | 240.683 | +73.85% | 10/11 |
-| compiled scheme static http 32 | 3,095.334 | 804.584 | +74.01% | 11/11 |
-| generated path compiled hidden | 1,347.583 | 349.750 | +74.05% | 11/11 |
-| other colon | 407.900 | 104.684 | +74.34% | 11/11 |
-| encoding compiled mixed both | 1,819.067 | 466.234 | +74.37% | 11/11 |
-| query defaults compiled one | 1,028.350 | 263.300 | +74.40% | 10/11 |
-| absent chain 8 | 913.400 | 231.233 | +74.68% | 11/11 |
-| query defaults compiled changed | 1,460.667 | 369.384 | +74.71% | 11/11 |
-| encoding compiled mixed query | 1,158.033 | 292.533 | +74.74% | 11/11 |
-| replace 32 | 6,418.867 | 1,612.533 | +74.88% | 11/11 |
-| generated path compiled literal | 1,288.167 | 322.267 | +74.98% | 11/11 |
-| cache export sparse | 818.667 | 202.266 | +75.29% | 11/11 |
-| add requirements packed | 458.934 | 113.283 | +75.32% | 11/11 |
-| encoding compiled unicode query | 1,127.333 | 277.117 | +75.42% | 11/11 |
-| cache export defaults | 871.948 | 212.986 | +75.57% | 11/11 |
-| import aliases restore 64 | 21,805.288 | 5,263.083 | +75.86% | 10/11 |
-| import overlap 1024 | 166,504.667 | 39,828.778 | +76.08% | 11/11 |
-| compile aliases 32 | 93,083.500 | 22,146.000 | +76.21% | 11/11 |
-| cache string late | 1,361.500 | 321.834 | +76.36% | 11/11 |
-| query defaults compiled many | 1,341.233 | 315.767 | +76.46% | 11/11 |
-| import resource 16 | 1,491.600 | 349.867 | +76.54% | 11/11 |
-| encoding compiled long query | 4,051.667 | 936.600 | +76.88% | 11/11 |
-| set requirements packed | 514.083 | 118.000 | +77.05% | 11/11 |
-| set requirements wide | 4,324.250 | 990.519 | +77.09% | 11/11 |
-| import overlap 64 | 10,469.821 | 2,389.955 | +77.17% | 11/11 |
-| import aliases disjoint 64 | 8,286.859 | 1,888.090 | +77.22% | 11/11 |
-| import aliases disjoint 256 | 32,534.179 | 7,364.308 | +77.36% | 11/11 |
-| encoding compiled long fragment | 4,268.800 | 963.666 | +77.43% | 11/11 |
-| optional path compiled extra keys | 1,789.400 | 403.866 | +77.43% | 11/11 |
-| authority compiled query | 1,198.116 | 264.483 | +77.93% | 11/11 |
-| deep parent | 1,003.866 | 221.283 | +77.96% | 11/11 |
-| import aliases disjoint 1024 | 137,240.778 | 30,134.222 | +78.04% | 11/11 |
-| encoding compiled reserved both | 1,655.150 | 362.017 | +78.13% | 11/11 |
-| import overlap 256 | 40,858.974 | 8,849.359 | +78.34% | 11/11 |
-| query defaults compiled fragment | 2,035.184 | 440.150 | +78.37% | 11/11 |
-| all 32 | 3,534.934 | 762.133 | +78.44% | 11/11 |
-| host compiled mixed static 32 | 2,493.167 | 531.434 | +78.68% | 11/11 |
-| host compiled vars static 32 | 2,502.917 | 529.000 | +78.86% | 11/11 |
-| prefix order nested | 58,599.096 | 12,271.897 | +79.06% | 11/11 |
-| generated path compiled mixed | 1,333.100 | 277.300 | +79.20% | 11/11 |
-| cache export sequential | 466.587 | 95.688 | +79.49% | 11/11 |
-| encoding compiled reserved query | 1,250.083 | 255.834 | +79.53% | 11/11 |
-| add requirements wide | 4,145.163 | 842.147 | +79.68% | 11/11 |
-| add defaults wide | 780.867 | 156.667 | +79.94% | 11/11 |
-| import aliases hide 256 | 110,185.897 | 22,065.179 | +79.97% | 11/11 |
-| prefix order dynamic | 38,629.225 | 7,721.014 | +80.01% | 11/11 |
-| query defaults compiled disjoint | 1,791.617 | 353.450 | +80.27% | 11/11 |
-| cycle 128 | 49,877.211 | 9,813.632 | +80.32% | 11/11 |
-| import aliases single 16 | 1,160.533 | 224.733 | +80.64% | 10/11 |
-| cache string binary | 834.784 | 161.315 | +80.68% | 11/11 |
-| import disjoint 64 | 9,867.788 | 1,892.359 | +80.82% | 11/11 |
-| prefix order middle | 41,373.299 | 7,915.816 | +80.87% | 11/11 |
-| import disjoint 1024 | 158,037.000 | 30,189.778 | +80.90% | 11/11 |
-| authority compiled fragment | 1,609.600 | 305.450 | +81.02% | 11/11 |
-| common prefix wide | 36,679.750 | 6,916.667 | +81.14% | 11/11 |
-| prefix order last | 41,759.068 | 7,870.469 | +81.15% | 11/11 |
-| cache export generator | 2,394.329 | 450.620 | +81.18% | 11/11 |
-| cache export entry | 1,726.308 | 320.846 | +81.41% | 11/11 |
-| prefix order escape | 48,263.587 | 8,922.703 | +81.51% | 11/11 |
-| prefix order first | 42,817.748 | 7,893.422 | +81.57% | 11/11 |
-| cache string multibyte | 906.412 | 167.017 | +81.57% | 11/11 |
-| prefix order parent | 45,313.101 | 8,337.862 | +81.60% | 11/11 |
-| cache string early | 1,366.250 | 250.750 | +81.65% | 11/11 |
-| prefix order group | 42,753.022 | 7,832.428 | +81.68% | 11/11 |
-| cache export aliases | 11,358.500 | 2,009.115 | +82.31% | 11/11 |
-| import disjoint 256 | 38,770.282 | 6,850.436 | +82.33% | 11/11 |
-| prefix order class | 44,409.420 | 7,836.652 | +82.35% | 11/11 |
-| import alias 16 | 1,423.200 | 250.667 | +82.39% | 11/11 |
-| import aliases restore 256 | 109,017.103 | 19,061.974 | +82.51% | 11/11 |
-| prefix order utf8 | 47,491.551 | 8,287.138 | +82.55% | 11/11 |
-| prefix order wide | 39,881.410 | 6,934.026 | +82.61% | 11/11 |
-| host compiled host static 32 | 2,183.150 | 378.800 | +82.65% | 11/11 |
-| encoding compiled reserved fragment | 1,648.100 | 283.250 | +82.81% | 11/11 |
-| encoding compiled binary query | 1,528.534 | 257.166 | +83.18% | 11/11 |
-| prefix order bytes | 49,238.225 | 8,267.812 | +83.21% | 11/11 |
-| parameters compiled fixed query | 1,548.150 | 258.284 | +83.32% | 11/11 |
-| import single 16 | 1,363.000 | 226.134 | +83.41% | 11/11 |
-| encoding compiled plain query | 1,540.250 | 254.516 | +83.48% | 11/11 |
-| import aliases hide 1024 | 604,300.889 | 99,050.889 | +83.61% | 11/11 |
-| prefix order barrier | 45,814.616 | 7,440.514 | +83.76% | 11/11 |
-| cache export matcher | 28,648.769 | 4,593.218 | +83.97% | 11/11 |
-| import aliases restore 1024 | 571,032.333 | 87,300.889 | +84.71% | 11/11 |
-| new requirements plain | 3,679.087 | 554.487 | +84.93% | 11/11 |
-| import priority 64 | 17,236.378 | 2,512.558 | +85.42% | 11/11 |
-| cache export ids | 2,583.731 | 329.731 | +87.24% | 11/11 |
-| route chain 32 | 5,430.288 | 690.705 | +87.28% | 11/11 |
-| cache string regex | 1,534.500 | 193.918 | +87.36% | 11/11 |
-| cache string path | 1,612.579 | 203.327 | +87.39% | 11/11 |
-| add requirements plain | 2,898.772 | 364.183 | +87.44% | 11/11 |
-| absent chain 32 | 4,766.292 | 589.744 | +87.63% | 11/11 |
-| prefix order alphabet | 90,702.688 | 11,040.365 | +87.83% | 11/11 |
-| cache export long | 1,667.616 | 200.450 | +87.98% | 11/11 |
-| iterate 256 | 77,092.410 | 8,408.115 | +89.09% | 11/11 |
-| cache string defaults | 2,458.484 | 258.426 | +89.49% | 11/11 |
-| cache string large | 4,662.694 | 456.633 | +90.21% | 11/11 |
-| import resource 64 | 5,197.917 | 504.808 | +90.29% | 11/11 |
-| import priority 256 | 90,651.718 | 8,631.410 | +90.48% | 11/11 |
-| cache string localized | 3,564.500 | 336.538 | +90.56% | 11/11 |
-| import aliases single 64 | 4,279.115 | 381.942 | +91.07% | 11/11 |
-| iterate 1024 | 431,857.474 | 35,892.526 | +91.69% | 11/11 |
-| import priority 1024 | 491,569.444 | 40,800.889 | +91.70% | 11/11 |
-| deep common | 3,566.917 | 293.400 | +91.77% | 11/11 |
-| replace 256 | 138,057.692 | 11,273.513 | +91.83% | 11/11 |
-| import alias 64 | 5,123.667 | 402.244 | +92.15% | 11/11 |
-| cycle 512 | 528,737.500 | 40,862.500 | +92.27% | 11/11 |
-| import single 64 | 5,066.237 | 383.545 | +92.43% | 11/11 |
-| set defaults wide | 991.666 | 74.666 | +92.47% | 11/11 |
-| replace 1024 | 657,072.368 | 47,379.421 | +92.79% | 11/11 |
-| compile aliases 128 | 2,845,708.500 | 199,614.750 | +92.99% | 11/11 |
-| all 256 | 73,823.718 | 4,949.782 | +93.30% | 11/11 |
-| import aliases single 1024 | 68,388.889 | 4,518.556 | +93.39% | 11/11 |
-| import aliases single 256 | 16,246.795 | 1,057.692 | +93.49% | 11/11 |
-| import resource 256 | 19,785.256 | 1,161.333 | +94.13% | 11/11 |
-| import resource 1024 | 80,634.222 | 4,435.111 | +94.50% | 11/11 |
-| set requirements plain | 3,190.705 | 172.676 | +94.59% | 11/11 |
-| import single 1024 | 80,800.889 | 4,365.778 | +94.60% | 11/11 |
-| import single 256 | 19,476.487 | 1,052.333 | +94.60% | 11/11 |
-| import alias 256 | 19,501.051 | 1,009.615 | +94.82% | 11/11 |
-| absent chain 128 | 39,793.842 | 2,030.684 | +94.90% | 11/11 |
-| route chain 128 | 48,219.316 | 2,394.737 | +95.03% | 11/11 |
-| all 1024 | 405,728.105 | 18,945.158 | +95.33% | 11/11 |
-| common prefix long | 48,026.867 | 2,212.234 | +95.39% | 11/11 |
-| import alias 1024 | 80,115.778 | 3,453.778 | +95.69% | 11/11 |
-| route chain 512 | 540,133.400 | 9,037.500 | +98.33% | 11/11 |
-| absent chain 512 | 533,354.200 | 8,791.700 | +98.35% | 11/11 |
+| capture empty | 43.717 | 43.417 | +0.69% | 5/11 |
+| route chain 0 | 52.650 | 52.150 | +0.95% | 6/11 |
+| capture replace | 83.433 | 82.033 | +1.68% | 10/11 |
+| absent chain 0 | 42.333 | 41.400 | +2.20% | 11/11 |
+| host trace host static 0 | 1,296.634 | 1,262.934 | +2.60% | 11/11 |
+| scheme check http | 36.692 | 35.270 | +3.87% | 11/11 |
+| host inline | 748.450 | 716.634 | +4.25% | 10/11 |
+| scheme check hit | 36.815 | 35.162 | +4.49% | 9/11 |
+| match page | 1,019.217 | 973.284 | +4.51% | 10/11 |
+| compile aliases 2 | 876.133 | 825.733 | +5.75% | 11/11 |
+| match requirements trace host | 1,329.017 | 1,251.350 | +5.84% | 11/11 |
+| static prefix optional | 1,684.134 | 1,578.267 | +6.29% | 11/11 |
+| scheme check empty | 33.470 | 31.350 | +6.33% | 11/11 |
+| add defaults empty | 35.467 | 33.217 | +6.34% | 11/11 |
+| add options empty | 32.984 | 30.800 | +6.62% | 10/11 |
+| path inline | 782.700 | 730.167 | +6.71% | 11/11 |
+| host match host static 0 | 1,165.517 | 1,087.217 | +6.72% | 10/11 |
+| static prefix variable | 1,680.450 | 1,558.950 | +7.23% | 11/11 |
+| static prefix important | 1,670.716 | 1,549.517 | +7.25% | 11/11 |
+| host trace vars static 0 | 1,444.333 | 1,332.833 | +7.72% | 11/11 |
+| host trace mixed static 0 | 1,443.583 | 1,332.000 | +7.73% | 10/11 |
+| match requirements regular host | 1,187.233 | 1,094.267 | +7.83% | 11/11 |
+| compiled pattern optional | 1,642.367 | 1,511.366 | +7.98% | 11/11 |
+| compiled pattern required | 1,723.267 | 1,584.133 | +8.07% | 11/11 |
+| static prefix literal | 875.950 | 804.133 | +8.20% | 10/11 |
+| expression trace wide | 2,985.533 | 2,739.934 | +8.23% | 10/11 |
+| prefix trace 1024 | 287,135.500 | 263,114.500 | +8.37% | 9/11 |
+| scheme check wide | 53.482 | 49.005 | +8.37% | 11/11 |
+| prefix trace 256 | 67,114.000 | 61,383.737 | +8.54% | 11/11 |
+| scheme trace wss 0 | 1,401.367 | 1,280.983 | +8.59% | 11/11 |
+| compiled pattern important | 1,631.716 | 1,489.984 | +8.69% | 11/11 |
+| text quote boundary | 977.067 | 890.884 | +8.82% | 11/11 |
+| scheme trace https 0 | 1,402.300 | 1,278.600 | +8.82% | 11/11 |
+| scheme trace http 0 | 1,403.383 | 1,279.400 | +8.83% | 11/11 |
+| require dollar | 154.350 | 140.484 | +8.98% | 11/11 |
+| prefix trace 64 | 17,642.628 | 16,021.372 | +9.19% | 11/11 |
+| require caret | 154.466 | 140.017 | +9.35% | 11/11 |
+| expression match wide | 2,800.400 | 2,538.216 | +9.36% | 11/11 |
+| host trace mixed dynamic 0 | 1,547.100 | 1,396.567 | +9.73% | 11/11 |
+| host trace host dynamic 0 | 1,468.183 | 1,323.000 | +9.89% | 10/11 |
+| cycle 2 | 659.534 | 593.733 | +9.98% | 11/11 |
+| capture groups path escaped | 1,940.716 | 1,743.600 | +10.16% | 11/11 |
+| schemes keys | 169.716 | 152.350 | +10.23% | 11/11 |
+| capture null | 58.266 | 52.217 | +10.38% | 10/11 |
+| new inline | 1,260.000 | 1,129.150 | +10.38% | 11/11 |
+| compiled pattern symbols | 895.567 | 802.533 | +10.39% | 11/11 |
+| host trace host static 8 | 6,004.964 | 5,377.560 | +10.45% | 11/11 |
+| host match vars static 0 | 1,307.650 | 1,169.350 | +10.58% | 11/11 |
+| host match mixed static 0 | 1,307.616 | 1,168.783 | +10.62% | 10/11 |
+| match requirements trace tenant | 1,566.467 | 1,398.350 | +10.73% | 11/11 |
+| methods lower | 142.633 | 127.067 | +10.91% | 11/11 |
+| default pattern host last | 2,176.134 | 1,938.233 | +10.93% | 11/11 |
+| host trace vars dynamic 0 | 1,568.250 | 1,395.950 | +10.99% | 10/11 |
+| schemes list | 142.100 | 126.467 | +11.00% | 11/11 |
+| capture groups path number | 1,903.117 | 1,691.667 | +11.11% | 11/11 |
+| replace default integer | 67.017 | 59.550 | +11.14% | 11/11 |
+| host trace vars static 8 | 6,129.812 | 5,444.495 | +11.18% | 10/11 |
+| static prefix slash | 1,847.983 | 1,640.667 | +11.22% | 11/11 |
+| host trace mixed static 8 | 6,135.079 | 5,438.025 | +11.36% | 10/11 |
+| static prefix space | 1,872.700 | 1,653.633 | +11.70% | 10/11 |
+| static prefix unicode | 1,907.833 | 1,681.650 | +11.86% | 11/11 |
+| static prefix dot | 1,917.500 | 1,688.183 | +11.96% | 11/11 |
+| add defaults single | 54.117 | 47.634 | +11.98% | 11/11 |
+| default pattern path last | 1,855.650 | 1,632.533 | +12.02% | 11/11 |
+| text quote short | 1,092.050 | 960.633 | +12.03% | 11/11 |
+| schemes bytes 33 | 121.067 | 106.466 | +12.06% | 10/11 |
+| host trace vars static 32 | 20,221.667 | 17,778.893 | +12.08% | 11/11 |
+| add options single | 50.533 | 44.417 | +12.10% | 11/11 |
+| host trace host dynamic 8 | 6,504.513 | 5,717.206 | +12.10% | 11/11 |
+| host trace vars dynamic 8 | 6,583.032 | 5,780.087 | +12.20% | 11/11 |
+| static prefix adjacent | 1,870.933 | 1,642.250 | +12.22% | 11/11 |
+| scheme match wss 0 | 1,257.250 | 1,103.533 | +12.23% | 11/11 |
+| capture groups host escaped | 2,432.683 | 2,134.900 | +12.24% | 11/11 |
+| host trace vars dynamic 32 | 21,595.000 | 18,942.227 | +12.28% | 11/11 |
+| replace option integer | 63.217 | 55.450 | +12.29% | 10/11 |
+| host trace mixed dynamic 8 | 6,610.708 | 5,796.029 | +12.32% | 10/11 |
+| static prefix dash | 1,910.384 | 1,674.900 | +12.33% | 10/11 |
+| compiled pattern bytes | 801.650 | 702.816 | +12.33% | 11/11 |
+| compiled pattern literal | 923.700 | 809.816 | +12.33% | 11/11 |
+| replace option flag | 63.050 | 55.267 | +12.34% | 11/11 |
+| scheme match https 0 | 1,257.534 | 1,101.866 | +12.38% | 11/11 |
+| replace option mixed | 63.066 | 55.250 | +12.39% | 11/11 |
+| host trace mixed static 32 | 20,308.893 | 17,791.107 | +12.40% | 11/11 |
+| match requirements trace host rejections | 5,341.967 | 4,679.500 | +12.40% | 11/11 |
+| replace option string | 63.133 | 55.266 | +12.46% | 9/11 |
+| match item | 1,450.616 | 1,269.733 | +12.47% | 11/11 |
+| host trace host dynamic 32 | 21,462.213 | 18,771.107 | +12.54% | 11/11 |
+| host trace host static 32 | 20,156.107 | 17,622.773 | +12.57% | 11/11 |
+| capture groups host number | 2,405.250 | 2,101.616 | +12.62% | 10/11 |
+| scheme match http 0 | 1,259.383 | 1,100.234 | +12.64% | 11/11 |
+| compiled pattern domain | 1,527.516 | 1,333.816 | +12.68% | 10/11 |
+| import aliases overlap 1 | 403.333 | 352.150 | +12.69% | 10/11 |
+| capture numbers | 57.167 | 49.900 | +12.71% | 10/11 |
+| replace default string | 66.867 | 58.350 | +12.74% | 11/11 |
+| import overlap 1 | 415.916 | 362.900 | +12.75% | 11/11 |
+| replace default mixed | 66.833 | 58.266 | +12.82% | 11/11 |
+| replace default flag | 66.900 | 58.317 | +12.83% | 11/11 |
+| methods bytes 33 | 122.983 | 106.983 | +13.01% | 10/11 |
+| host match host dynamic 0 | 1,341.200 | 1,166.250 | +13.04% | 10/11 |
+| host trace mixed dynamic 32 | 21,802.227 | 18,948.880 | +13.09% | 11/11 |
+| methods keys | 166.200 | 144.416 | +13.11% | 11/11 |
+| capture groups path plain | 2,065.234 | 1,794.067 | +13.13% | 11/11 |
+| schemes bytes 64 | 121.767 | 105.733 | +13.17% | 10/11 |
+| schemes bytes 63 | 126.750 | 110.000 | +13.21% | 10/11 |
+| host match mixed dynamic 0 | 1,409.750 | 1,223.450 | +13.22% | 10/11 |
+| compiled pattern unicode | 1,974.083 | 1,712.733 | +13.24% | 11/11 |
+| static prefix binary | 1,908.483 | 1,655.767 | +13.24% | 10/11 |
+| prefix trace 8 | 3,414.933 | 2,961.666 | +13.27% | 11/11 |
+| schemes bytes 256 | 126.450 | 109.600 | +13.33% | 10/11 |
+| schemes bytes 257 | 126.850 | 109.934 | +13.34% | 11/11 |
+| host match vars dynamic 0 | 1,409.667 | 1,220.016 | +13.45% | 11/11 |
+| schemes bytes 255 | 131.466 | 113.766 | +13.46% | 11/11 |
+| import aliases disjoint 1 | 401.750 | 347.367 | +13.54% | 9/11 |
+| schemes mixed | 186.100 | 160.867 | +13.56% | 11/11 |
+| match requirements regular tenant | 1,423.933 | 1,230.566 | +13.58% | 11/11 |
+| scheme trace wss 1 | 2,506.000 | 2,165.400 | +13.59% | 11/11 |
+| scheme trace http 1 | 2,508.100 | 2,165.867 | +13.65% | 11/11 |
+| replace option list | 63.083 | 54.450 | +13.69% | 11/11 |
+| methods bytes 63 | 127.583 | 110.100 | +13.70% | 10/11 |
+| compiled pattern trailing | 1,876.917 | 1,618.834 | +13.75% | 10/11 |
+| methods bytes 256 | 127.366 | 109.850 | +13.75% | 11/11 |
+| trace root | 1,124.466 | 969.534 | +13.78% | 11/11 |
+| methods bytes 257 | 127.867 | 110.183 | +13.83% | 11/11 |
+| methods bytes 64 | 122.767 | 105.750 | +13.86% | 10/11 |
+| cycle 4 | 887.333 | 763.867 | +13.91% | 11/11 |
+| replace default list | 66.833 | 57.517 | +13.94% | 11/11 |
+| scheme trace https 1 | 2,521.566 | 2,168.534 | +14.00% | 11/11 |
+| add requirements empty | 35.733 | 30.700 | +14.09% | 9/11 |
+| methods bytes 255 | 132.567 | 113.850 | +14.12% | 11/11 |
+| require wide | 162.917 | 139.867 | +14.15% | 11/11 |
+| methods mixed | 180.200 | 154.700 | +14.15% | 11/11 |
+| host match host static 8 | 4,479.094 | 3,844.765 | +14.16% | 10/11 |
+| capture groups path angle | 2,100.750 | 1,802.517 | +14.20% | 11/11 |
+| import aliases hide 1 | 545.650 | 467.183 | +14.38% | 10/11 |
+| schemes binary | 134.750 | 115.333 | +14.41% | 9/11 |
+| host match vars static 8 | 4,584.083 | 3,912.004 | +14.66% | 11/11 |
+| methods empty | 86.183 | 73.517 | +14.70% | 10/11 |
+| host match mixed static 8 | 4,594.917 | 3,914.711 | +14.80% | 11/11 |
+| schemes bytes 200 | 127.583 | 108.683 | +14.81% | 11/11 |
+| import disjoint 1 | 414.416 | 352.134 | +15.03% | 11/11 |
+| require both | 163.067 | 138.533 | +15.05% | 11/11 |
+| capture groups host plain | 2,570.166 | 2,181.683 | +15.12% | 10/11 |
+| capture binary | 107.534 | 91.200 | +15.19% | 11/11 |
+| methods bytes 200 | 128.433 | 108.833 | +15.26% | 11/11 |
+| match requirements trace root | 1,140.616 | 966.150 | +15.30% | 11/11 |
+| emitted path regular utf8 | 1,222.966 | 1,034.284 | +15.43% | 10/11 |
+| capture groups path named | 2,133.800 | 1,803.517 | +15.48% | 11/11 |
+| require binary | 161.466 | 136.466 | +15.48% | 11/11 |
+| emitted path compiled utf8 | 1,122.917 | 948.467 | +15.54% | 11/11 |
+| host match host dynamic 8 | 4,895.004 | 4,134.025 | +15.55% | 11/11 |
+| static prefix long | 3,913.317 | 3,303.016 | +15.60% | 11/11 |
+| static prefix default | 1,984.200 | 1,674.734 | +15.60% | 11/11 |
+| expression trace 64 | 1,601.284 | 1,350.833 | +15.64% | 11/11 |
+| compiled pattern leading | 2,867.150 | 2,415.533 | +15.75% | 10/11 |
+| host match host static 32 | 14,078.333 | 11,860.560 | +15.75% | 11/11 |
+| trace directory | 1,237.100 | 1,041.300 | +15.83% | 10/11 |
+| compiled pattern both | 3,736.600 | 3,143.833 | +15.86% | 10/11 |
+| default pattern path adjacent | 2,733.800 | 2,298.800 | +15.91% | 11/11 |
+| host match vars dynamic 8 | 4,989.769 | 4,195.697 | +15.91% | 11/11 |
+| host match vars static 32 | 14,222.773 | 11,955.547 | +15.94% | 11/11 |
+| host match mixed static 32 | 14,263.333 | 11,975.000 | +16.04% | 11/11 |
+| host match vars dynamic 32 | 15,606.667 | 13,102.227 | +16.05% | 10/11 |
+| schemes bytes 1024 | 148.158 | 124.349 | +16.07% | 11/11 |
+| schemes empty | 85.633 | 71.867 | +16.08% | 10/11 |
+| schemes wide | 127.150 | 106.583 | +16.18% | 11/11 |
+| trace many | 105,185.493 | 88,118.151 | +16.23% | 10/11 |
+| cache export flag | 71.266 | 59.700 | +16.23% | 11/11 |
+| capture groups path quote | 2,169.384 | 1,816.450 | +16.27% | 11/11 |
+| methods wide | 127.384 | 106.617 | +16.30% | 9/11 |
+| match requirements trace slash | 1,252.150 | 1,047.633 | +16.33% | 11/11 |
+| host match mixed dynamic 8 | 5,019.856 | 4,196.751 | +16.40% | 10/11 |
+| host match host dynamic 32 | 15,516.120 | 12,971.667 | +16.40% | 10/11 |
+| methods bytes 1024 | 149.010 | 124.550 | +16.41% | 11/11 |
+| iterate 1 | 266.083 | 222.367 | +16.43% | 11/11 |
+| attributes trace static replace | 1,194.150 | 997.317 | +16.48% | 11/11 |
+| default pattern host adjacent | 3,105.517 | 2,588.450 | +16.65% | 11/11 |
+| trace file | 1,184.300 | 986.800 | +16.68% | 10/11 |
+| match news | 1,786.934 | 1,488.033 | +16.73% | 10/11 |
+| host trace plain static 0 | 1,186.550 | 988.000 | +16.73% | 11/11 |
+| host match mixed dynamic 32 | 15,722.227 | 13,087.227 | +16.76% | 11/11 |
+| matcher entry nested | 256.684 | 213.650 | +16.77% | 11/11 |
+| compiled pattern alternate | 2,980.317 | 2,478.683 | +16.83% | 10/11 |
+| match requirements regular host rejections | 4,612.300 | 3,830.666 | +16.95% | 10/11 |
+| capture groups host angle | 2,592.317 | 2,151.817 | +16.99% | 10/11 |
+| methods binary | 134.983 | 112.000 | +17.03% | 11/11 |
+| attributes trace static plain | 1,186.883 | 984.517 | +17.05% | 11/11 |
+| replace 1 | 345.733 | 286.500 | +17.13% | 11/11 |
+| text quote punctuation | 2,222.689 | 1,840.737 | +17.18% | 11/11 |
+| cache export integer | 81.634 | 67.584 | +17.21% | 11/11 |
+| scheme trace https 8 | 10,304.603 | 8,526.022 | +17.26% | 11/11 |
+| match requirements trace fixed | 1,217.583 | 1,007.167 | +17.28% | 11/11 |
+| expression trace 32 | 1,584.650 | 1,310.333 | +17.31% | 11/11 |
+| static prefix lang | 2,983.450 | 2,465.517 | +17.36% | 10/11 |
+| attributes trace static canonical | 1,236.883 | 1,021.483 | +17.41% | 11/11 |
+| scheme check case | 44.675 | 36.872 | +17.47% | 11/11 |
+| default pattern host optional | 3,337.133 | 2,752.267 | +17.53% | 11/11 |
+| attributes trace static mapping | 1,233.083 | 1,016.717 | +17.55% | 11/11 |
+| default pattern host literal | 2,459.667 | 2,027.900 | +17.55% | 10/11 |
+| match requirements trace custom | 1,204.434 | 992.317 | +17.61% | 11/11 |
+| expression trace 8 | 1,554.350 | 1,280.600 | +17.61% | 11/11 |
+| import aliases restore 1 | 543.916 | 447.984 | +17.64% | 10/11 |
+| scheme trace https 32 | 38,714.440 | 31,875.000 | +17.67% | 11/11 |
+| scheme trace wss 8 | 10,340.704 | 8,511.884 | +17.69% | 11/11 |
+| capture groups host named | 2,624.134 | 2,158.016 | +17.76% | 11/11 |
+| scheme trace http 8 | 10,366.426 | 8,524.819 | +17.77% | 11/11 |
+| trace prefix | 27,474.668 | 22,587.168 | +17.79% | 10/11 |
+| scheme match wss 1 | 2,148.900 | 1,765.633 | +17.84% | 11/11 |
+| scheme trace wss 32 | 38,875.000 | 31,933.333 | +17.86% | 11/11 |
+| default pattern path literal | 2,044.184 | 1,677.583 | +17.93% | 11/11 |
+| require plain | 153.333 | 125.834 | +17.93% | 11/11 |
+| trace end | 1,544.566 | 1,267.300 | +17.95% | 11/11 |
+| match requirements trace explicit head | 1,225.017 | 1,004.917 | +17.97% | 11/11 |
+| import resource 1 | 359.250 | 294.567 | +18.01% | 11/11 |
+| default pattern path unicode | 3,047.516 | 2,498.166 | +18.03% | 11/11 |
+| generated path regular bytes | 1,218.983 | 998.500 | +18.09% | 10/11 |
+| prefix trace 1 | 1,610.600 | 1,318.933 | +18.11% | 11/11 |
+| scheme match http 1 | 2,149.800 | 1,759.366 | +18.16% | 11/11 |
+| schemes eight | 278.117 | 227.583 | +18.17% | 11/11 |
+| scheme trace http 32 | 38,957.213 | 31,877.213 | +18.17% | 11/11 |
+| generated path compiled bytes | 1,123.416 | 918.834 | +18.21% | 10/11 |
+| text quote pattern | 2,815.826 | 2,302.321 | +18.24% | 11/11 |
+| capture groups host quote | 2,653.934 | 2,168.800 | +18.28% | 9/11 |
+| scheme match https 1 | 2,154.400 | 1,759.966 | +18.31% | 10/11 |
+| compiled pattern format | 2,959.267 | 2,416.817 | +18.33% | 11/11 |
+| matcher entry both | 239.517 | 195.484 | +18.38% | 11/11 |
+| new root | 535.783 | 437.233 | +18.39% | 11/11 |
+| schemes upper | 131.200 | 107.066 | +18.39% | 10/11 |
+| require inner | 156.183 | 127.383 | +18.44% | 10/11 |
+| expression match 64 | 1,410.684 | 1,148.900 | +18.56% | 10/11 |
+| default pattern host tilde | 3,362.916 | 2,738.583 | +18.57% | 11/11 |
+| methods eight | 278.733 | 226.933 | +18.58% | 10/11 |
+| default pattern path dash | 3,007.034 | 2,446.850 | +18.63% | 10/11 |
+| static conflict first batch | 8,269.763 | 6,725.160 | +18.68% | 11/11 |
+| methods bytes 4096 | 272.563 | 220.971 | +18.93% | 11/11 |
+| methods single | 131.834 | 106.866 | +18.94% | 11/11 |
+| compiled pattern host | 2,521.850 | 2,042.117 | +19.02% | 11/11 |
+| default pattern host dash | 3,392.967 | 2,742.633 | +19.17% | 11/11 |
+| default pattern path tilde | 3,001.450 | 2,422.900 | +19.28% | 11/11 |
+| matcher entry numeric | 256.317 | 206.700 | +19.36% | 11/11 |
+| prefix match 1024 | 124,231.556 | 100,013.889 | +19.49% | 11/11 |
+| default pattern host dot | 2,517.917 | 2,025.300 | +19.56% | 11/11 |
+| prefix match 256 | 31,141.026 | 25,041.667 | +19.59% | 11/11 |
+| static prefix multi | 3,091.050 | 2,484.283 | +19.63% | 11/11 |
+| new relative | 551.783 | 443.267 | +19.67% | 11/11 |
+| compiled pattern nested | 3,076.984 | 2,468.117 | +19.79% | 11/11 |
+| default pattern path long | 4,273.800 | 3,427.933 | +19.79% | 11/11 |
+| match requirements regular root | 1,011.767 | 810.750 | +19.87% | 11/11 |
+| matcher entry methods | 254.600 | 203.984 | +19.88% | 11/11 |
+| static prefix followed | 3,176.400 | 2,543.650 | +19.92% | 11/11 |
+| prefix match 64 | 8,647.699 | 6,923.340 | +19.94% | 11/11 |
+| slash root | 1,002.450 | 802.234 | +19.97% | 11/11 |
+| default pattern host slash | 2,545.033 | 2,035.117 | +20.04% | 11/11 |
+| new empty | 540.133 | 431.617 | +20.09% | 11/11 |
+| match requirements regular slash | 1,105.500 | 881.133 | +20.30% | 11/11 |
+| trace item | 1,335.134 | 1,062.734 | +20.40% | 11/11 |
+| capture host | 117.150 | 93.216 | +20.43% | 11/11 |
+| default pattern host unicode | 3,493.334 | 2,779.150 | +20.44% | 11/11 |
+| attributes trace single plain | 1,331.400 | 1,058.216 | +20.52% | 10/11 |
+| slash directory | 1,099.700 | 873.083 | +20.61% | 10/11 |
+| new slashes | 562.434 | 446.150 | +20.68% | 10/11 |
+| default pattern host long | 4,698.667 | 3,726.650 | +20.69% | 11/11 |
+| host match plain static 0 | 1,047.617 | 830.400 | +20.73% | 9/11 |
+| method trace PROPFIND 0 | 1,333.600 | 1,056.967 | +20.74% | 11/11 |
+| method trace GET 0 | 1,370.467 | 1,085.900 | +20.76% | 10/11 |
+| expression trace 1 | 1,425.184 | 1,128.816 | +20.80% | 11/11 |
+| attributes trace pair replace | 1,426.033 | 1,129.400 | +20.80% | 11/11 |
+| attributes trace single mapping | 1,380.700 | 1,092.516 | +20.87% | 11/11 |
+| method trace HEAD 0 | 1,347.450 | 1,065.150 | +20.95% | 10/11 |
+| match requirements trace one rejection | 2,139.133 | 1,690.267 | +20.98% | 11/11 |
+| attributes match static replace | 1,056.750 | 834.900 | +20.99% | 11/11 |
+| trace wide | 1,598.366 | 1,262.066 | +21.04% | 11/11 |
+| default pattern path slash | 2,117.417 | 1,670.333 | +21.11% | 10/11 |
+| expression match 32 | 1,404.667 | 1,107.900 | +21.13% | 10/11 |
+| attributes trace single canonical | 1,396.516 | 1,100.733 | +21.18% | 11/11 |
+| method trace PATCH 0 | 1,333.917 | 1,050.784 | +21.23% | 11/11 |
+| new requirements empty | 536.250 | 422.367 | +21.24% | 11/11 |
+| schemes bytes 4096 | 271.209 | 213.448 | +21.30% | 11/11 |
+| methods list | 128.617 | 101.217 | +21.30% | 10/11 |
+| new spaces | 572.717 | 450.366 | +21.36% | 11/11 |
+| match requirements regular custom | 1,052.233 | 827.166 | +21.39% | 11/11 |
+| host trace plain dynamic 0 | 1,353.667 | 1,063.717 | +21.42% | 11/11 |
+| slash file | 1,050.333 | 824.217 | +21.53% | 11/11 |
+| default pattern path optional | 3,180.216 | 2,494.467 | +21.56% | 11/11 |
+| match requirements trace variable | 1,369.266 | 1,073.767 | +21.58% | 11/11 |
+| matcher entry post | 236.067 | 185.117 | +21.58% | 11/11 |
+| attributes match static mapping | 1,092.250 | 855.283 | +21.70% | 11/11 |
+| attributes trace pair mapping | 1,458.816 | 1,142.150 | +21.71% | 11/11 |
+| schemes lower | 129.017 | 101.000 | +21.72% | 11/11 |
+| attributes match static plain | 1,054.250 | 825.150 | +21.73% | 11/11 |
+| matcher entry duplicates | 275.366 | 215.517 | +21.73% | 11/11 |
+| match requirements trace head | 1,374.200 | 1,075.300 | +21.75% | 11/11 |
+| matcher entry binary | 236.567 | 185.067 | +21.77% | 11/11 |
+| attributes match static canonical | 1,101.383 | 861.500 | +21.78% | 11/11 |
+| default pattern host important | 4,292.566 | 3,356.450 | +21.81% | 11/11 |
+| host empty | 97.267 | 76.050 | +21.81% | 11/11 |
+| host absent | 98.867 | 77.283 | +21.83% | 11/11 |
+| require mixed | 177.984 | 139.117 | +21.84% | 11/11 |
+| match requirements regular fixed | 1,076.250 | 840.950 | +21.86% | 11/11 |
+| attributes trace single replace | 1,379.550 | 1,077.850 | +21.87% | 11/11 |
+| new absolute | 563.300 | 439.833 | +21.92% | 10/11 |
+| expression match 8 | 1,389.934 | 1,084.700 | +21.96% | 11/11 |
+| matcher entry localized | 288.100 | 224.816 | +21.97% | 11/11 |
+| new binary | 557.734 | 435.200 | +21.97% | 10/11 |
+| slash end | 1,408.684 | 1,098.716 | +22.00% | 11/11 |
+| matcher entry get | 228.467 | 178.184 | +22.01% | 11/11 |
+| default pattern path important | 3,973.233 | 3,098.683 | +22.01% | 11/11 |
+| construct empty | 540.933 | 421.417 | +22.09% | 11/11 |
+| scheme check custom | 49.837 | 38.750 | +22.25% | 11/11 |
+| attributes trace pair plain | 1,425.666 | 1,107.150 | +22.34% | 11/11 |
+| static conflict few static | 17,758.449 | 13,780.797 | +22.40% | 11/11 |
+| capture groups host utf8 | 2,938.783 | 2,279.650 | +22.43% | 10/11 |
+| matcher entry scheme | 229.250 | 177.800 | +22.44% | 11/11 |
+| capture groups host lookaround | 2,887.383 | 2,239.283 | +22.45% | 10/11 |
+| match requirements regular explicit head | 1,088.834 | 842.583 | +22.62% | 11/11 |
+| methods upper | 123.750 | 95.700 | +22.67% | 10/11 |
+| prefix match 8 | 2,165.800 | 1,673.600 | +22.73% | 11/11 |
+| methods bytes 65536 | 2,098.684 | 1,620.579 | +22.78% | 11/11 |
+| default pattern path dot | 2,175.616 | 1,679.800 | +22.79% | 9/11 |
+| attributes trace pair canonical | 1,483.233 | 1,145.067 | +22.80% | 11/11 |
+| capture groups host letters | 2,817.533 | 2,171.117 | +22.94% | 11/11 |
+| schemes bytes 65536 | 2,083.316 | 1,605.263 | +22.95% | 11/11 |
+| trace extension | 1,440.833 | 1,109.600 | +22.99% | 11/11 |
+| schemes single | 124.167 | 95.583 | +23.02% | 11/11 |
+| default pattern host following | 4,395.917 | 3,379.283 | +23.13% | 11/11 |
+| matcher entry defaults | 243.683 | 186.817 | +23.34% | 11/11 |
+| schemes many | 1,486.917 | 1,139.067 | +23.39% | 11/11 |
+| scheme match https 32 | 31,581.107 | 24,154.453 | +23.52% | 11/11 |
+| scheme match wss 8 | 8,412.906 | 6,425.542 | +23.62% | 11/11 |
+| scheme match wss 32 | 31,662.213 | 24,172.213 | +23.66% | 11/11 |
+| scheme match https 8 | 8,398.917 | 6,408.693 | +23.70% | 11/11 |
+| attributes trace many replace | 1,667.600 | 1,271.000 | +23.78% | 11/11 |
+| scheme match http 32 | 31,692.227 | 24,150.000 | +23.80% | 11/11 |
+| methods many | 1,495.067 | 1,138.883 | +23.82% | 11/11 |
+| scheme match http 8 | 8,418.473 | 6,410.949 | +23.85% | 11/11 |
+| default pattern path following | 4,031.766 | 3,069.367 | +23.87% | 10/11 |
+| method trace PROPFIND 1 | 2,387.133 | 1,810.734 | +24.15% | 11/11 |
+| method trace PATCH 1 | 2,378.734 | 1,803.200 | +24.19% | 10/11 |
+| attributes match single replace | 1,206.450 | 913.433 | +24.29% | 11/11 |
+| construct single | 609.666 | 461.083 | +24.37% | 11/11 |
+| capture groups host atomic | 2,834.966 | 2,140.817 | +24.49% | 10/11 |
+| capture groups host nested | 3,027.150 | 2,284.384 | +24.54% | 11/11 |
+| method trace GET 1 | 2,413.200 | 1,820.900 | +24.54% | 11/11 |
+| scheme check late | 55.070 | 41.540 | +24.57% | 11/11 |
+| cache export regex | 147.400 | 111.117 | +24.62% | 11/11 |
+| host name | 103.700 | 78.100 | +24.69% | 11/11 |
+| slash wide | 1,464.734 | 1,102.967 | +24.70% | 10/11 |
+| capture groups path atomic | 2,340.983 | 1,758.950 | +24.86% | 11/11 |
+| method trace HEAD 1 | 2,407.333 | 1,808.600 | +24.87% | 11/11 |
+| attributes match single mapping | 1,231.983 | 924.050 | +24.99% | 11/11 |
+| prefix match 1 | 1,332.717 | 999.533 | +25.00% | 11/11 |
+| attributes match pair replace | 1,287.800 | 965.333 | +25.04% | 11/11 |
+| cycle 8 | 1,425.200 | 1,068.200 | +25.05% | 11/11 |
+| attributes trace many canonical | 1,711.100 | 1,281.600 | +25.10% | 11/11 |
+| attributes match single plain | 1,191.883 | 892.600 | +25.11% | 10/11 |
+| match requirements regular variable | 1,222.183 | 914.616 | +25.17% | 11/11 |
+| expression match 1 | 1,260.366 | 943.083 | +25.17% | 11/11 |
+| capture groups path nested | 2,517.984 | 1,883.066 | +25.22% | 11/11 |
+| import aliases single 1 | 226.366 | 169.217 | +25.25% | 11/11 |
+| slash item | 1,200.450 | 897.366 | +25.25% | 10/11 |
+| host match plain dynamic 0 | 1,196.566 | 891.366 | +25.51% | 11/11 |
+| attributes match single canonical | 1,254.850 | 934.367 | +25.54% | 10/11 |
+| replace 2 | 483.067 | 359.650 | +25.55% | 11/11 |
+| match requirements trace several rejections | 4,975.550 | 3,702.783 | +25.58% | 11/11 |
+| attributes trace many plain | 1,649.866 | 1,227.467 | +25.60% | 11/11 |
+| default pattern host multiple | 5,762.733 | 4,283.984 | +25.66% | 11/11 |
+| method match HEAD 0 | 1,206.450 | 895.883 | +25.74% | 11/11 |
+| attributes trace many mapping | 1,702.134 | 1,262.417 | +25.83% | 11/11 |
+| method match GET 0 | 1,220.667 | 903.650 | +25.97% | 11/11 |
+| attributes match pair mapping | 1,320.767 | 975.816 | +26.12% | 11/11 |
+| method match PROPFIND 0 | 1,192.634 | 880.400 | +26.18% | 11/11 |
+| method match PATCH 0 | 1,189.866 | 878.067 | +26.20% | 11/11 |
+| capture groups path utf8 | 2,454.666 | 1,811.100 | +26.22% | 11/11 |
+| matcher entry dynamic | 225.100 | 166.000 | +26.25% | 11/11 |
+| matcher entry empty | 218.317 | 160.400 | +26.53% | 11/11 |
+| slash prefix | 2,391.416 | 1,756.832 | +26.54% | 11/11 |
+| host variable | 105.266 | 77.317 | +26.55% | 11/11 |
+| capture path | 122.450 | 89.934 | +26.55% | 11/11 |
+| match requirements regular head | 1,230.784 | 903.817 | +26.57% | 11/11 |
+| new requirements anchor | 655.417 | 481.034 | +26.61% | 11/11 |
+| attributes match pair plain | 1,291.200 | 947.584 | +26.61% | 11/11 |
+| capture groups path letters | 2,346.850 | 1,719.083 | +26.75% | 11/11 |
+| path relative | 125.700 | 92.050 | +26.77% | 10/11 |
+| attributes match pair canonical | 1,342.250 | 981.917 | +26.85% | 11/11 |
+| text quote plain | 1,728.066 | 1,264.134 | +26.85% | 11/11 |
+| matcher entry fixed | 226.100 | 165.367 | +26.86% | 11/11 |
+| default pattern path several | 5,177.334 | 3,784.900 | +26.89% | 11/11 |
+| route chain 1 | 146.000 | 106.700 | +26.92% | 11/11 |
+| capture groups path lookaround | 2,393.516 | 1,748.583 | +26.95% | 11/11 |
+| default pattern host several | 5,743.666 | 4,193.500 | +26.99% | 11/11 |
+| method trace GET 32 | 38,193.893 | 27,883.333 | +27.00% | 11/11 |
+| method trace PATCH 32 | 37,882.227 | 27,638.880 | +27.04% | 11/11 |
+| match requirements regular one rejection | 1,812.334 | 1,320.933 | +27.11% | 11/11 |
+| default pattern path multiple | 5,347.917 | 3,894.250 | +27.18% | 11/11 |
+| method trace PROPFIND 32 | 37,876.667 | 27,560.000 | +27.24% | 11/11 |
+| absent chain 1 | 135.250 | 98.100 | +27.47% | 11/11 |
+| method trace PROPFIND 8 | 9,845.065 | 7,140.040 | +27.48% | 11/11 |
+| slash extension | 1,303.800 | 945.216 | +27.50% | 11/11 |
+| method trace HEAD 32 | 38,191.667 | 27,657.213 | +27.58% | 11/11 |
+| method trace GET 8 | 9,976.534 | 7,216.758 | +27.66% | 11/11 |
+| construct mixed | 757.233 | 547.284 | +27.73% | 10/11 |
+| matcher entry host | 218.300 | 157.750 | +27.74% | 11/11 |
+| slash many | 5,861.680 | 4,233.558 | +27.78% | 11/11 |
+| attributes match many replace | 1,530.334 | 1,105.217 | +27.78% | 11/11 |
+| method trace PATCH 8 | 9,858.303 | 7,115.072 | +27.83% | 11/11 |
+| method trace HEAD 8 | 9,962.242 | 7,157.040 | +28.16% | 11/11 |
+| cache export binary | 151.600 | 108.833 | +28.21% | 11/11 |
+| import single 1 | 238.467 | 171.117 | +28.24% | 10/11 |
+| iterate 2 | 368.850 | 264.417 | +28.31% | 11/11 |
+| all 1 | 147.716 | 105.633 | +28.49% | 11/11 |
+| add options named | 104.850 | 74.800 | +28.66% | 11/11 |
+| attributes match many canonical | 1,571.817 | 1,119.550 | +28.77% | 11/11 |
+| capture both | 156.517 | 111.417 | +28.81% | 11/11 |
+| add defaults mixed | 110.967 | 78.567 | +29.20% | 11/11 |
+| attributes match many mapping | 1,552.617 | 1,098.550 | +29.25% | 11/11 |
+| attributes match many plain | 1,509.167 | 1,062.317 | +29.61% | 11/11 |
+| matcher entry canonical | 260.633 | 183.033 | +29.77% | 11/11 |
+| path slashes | 135.400 | 95.084 | +29.78% | 11/11 |
+| new requirements single | 645.217 | 452.866 | +29.81% | 10/11 |
+| add options mixed | 108.566 | 76.050 | +29.95% | 11/11 |
+| optional path regular equal | 838.250 | 586.533 | +30.03% | 11/11 |
+| cache export multibyte | 139.300 | 97.284 | +30.16% | 11/11 |
+| new requirements absolute | 697.217 | 485.667 | +30.34% | 10/11 |
+| require absolute | 203.317 | 141.017 | +30.64% | 11/11 |
+| method match GET 1 | 2,065.200 | 1,419.734 | +31.25% | 11/11 |
+| host compiled vars dynamic 8 | 725.367 | 498.017 | +31.34% | 11/11 |
+| add caret | 175.783 | 120.583 | +31.40% | 11/11 |
+| method match HEAD 1 | 2,056.600 | 1,409.266 | +31.48% | 11/11 |
+| method match PROPFIND 1 | 2,038.866 | 1,393.300 | +31.66% | 11/11 |
+| text quote linked | 4,248.582 | 2,901.166 | +31.71% | 11/11 |
+| import priority 1 | 387.150 | 264.317 | +31.73% | 11/11 |
+| method match PATCH 1 | 2,036.966 | 1,387.800 | +31.87% | 11/11 |
+| add dollar | 176.850 | 120.000 | +32.15% | 11/11 |
+| host compiled vars dynamic 0 | 712.300 | 482.650 | +32.24% | 11/11 |
+| text quote nul | 3,036.465 | 2,057.223 | +32.25% | 10/11 |
+| text quote slashes | 2,770.208 | 1,872.800 | +32.39% | 11/11 |
+| path root | 113.650 | 76.083 | +33.05% | 11/11 |
+| match requirements regular several rejections | 4,021.017 | 2,685.617 | +33.21% | 11/11 |
+| optional path regular string | 836.650 | 558.567 | +33.24% | 11/11 |
+| text quote dots | 3,007.753 | 2,005.451 | +33.32% | 10/11 |
+| localized regular base 1 | 720.533 | 480.350 | +33.33% | 11/11 |
+| text quote dash | 3,006.753 | 2,004.402 | +33.34% | 11/11 |
+| text quote mixed | 3,521.933 | 2,346.467 | +33.38% | 11/11 |
+| path empty | 112.350 | 74.783 | +33.44% | 10/11 |
+| cache export name | 121.950 | 81.167 | +33.44% | 11/11 |
+| localized regular fallback 16 | 919.750 | 611.233 | +33.54% | 11/11 |
+| localized regular fallback 1 | 923.867 | 612.467 | +33.71% | 11/11 |
+| parameters regular fixed | 704.634 | 466.883 | +33.74% | 11/11 |
+| path spaces | 147.050 | 97.433 | +33.74% | 11/11 |
+| generated path regular static | 704.634 | 466.400 | +33.81% | 11/11 |
+| optional path regular custom | 845.283 | 558.900 | +33.88% | 11/11 |
+| compiled pattern long | 3,048.567 | 2,011.917 | +34.00% | 11/11 |
+| localized regular fallback 512 | 914.750 | 603.500 | +34.03% | 11/11 |
+| method match GET 32 | 31,435.560 | 20,730.000 | +34.06% | 11/11 |
+| static conflict short | 20,688.564 | 13,635.154 | +34.09% | 11/11 |
+| optional path regular one | 830.766 | 546.867 | +34.17% | 11/11 |
+| method match PATCH 32 | 31,035.560 | 20,425.000 | +34.19% | 10/11 |
+| construct named | 745.150 | 490.184 | +34.22% | 11/11 |
+| method match PROPFIND 32 | 31,080.560 | 20,417.773 | +34.31% | 11/11 |
+| method match HEAD 32 | 31,300.560 | 20,451.667 | +34.66% | 11/11 |
+| common prefix fixed | 2,724.566 | 1,780.100 | +34.66% | 11/11 |
+| import alias 1 | 297.100 | 193.066 | +35.02% | 11/11 |
+| localized regular parent 16 | 936.616 | 607.466 | +35.14% | 11/11 |
+| host compiled vars dynamic 32 | 791.500 | 512.567 | +35.24% | 11/11 |
+| cache export path | 126.283 | 81.650 | +35.34% | 11/11 |
+| localized regular base 16 | 726.917 | 469.583 | +35.40% | 11/11 |
+| localized regular base 512 | 723.433 | 466.933 | +35.46% | 11/11 |
+| localized regular missing 16 | 814.667 | 525.767 | +35.46% | 11/11 |
+| method match GET 8 | 8,136.884 | 5,248.646 | +35.50% | 11/11 |
+| capture new | 78.967 | 50.900 | +35.54% | 11/11 |
+| localized regular missing 512 | 814.200 | 524.584 | +35.57% | 11/11 |
+| localized regular parent 512 | 927.100 | 597.316 | +35.57% | 11/11 |
+| optional path regular index | 716.184 | 460.883 | +35.65% | 11/11 |
+| construct packed | 750.783 | 482.683 | +35.71% | 10/11 |
+| optional context regular overridden | 904.383 | 581.383 | +35.71% | 11/11 |
+| localized regular missing 1 | 820.500 | 526.983 | +35.77% | 11/11 |
+| method match PROPFIND 8 | 8,037.455 | 5,160.051 | +35.80% | 11/11 |
+| localized regular multi 512 | 938.666 | 601.933 | +35.87% | 11/11 |
+| authority regular plain | 715.017 | 458.484 | +35.88% | 11/11 |
+| authority regular no host | 715.383 | 458.684 | +35.88% | 11/11 |
+| optional path regular four | 1,022.817 | 655.584 | +35.90% | 11/11 |
+| host compiled mixed dynamic 8 | 732.400 | 468.966 | +35.97% | 11/11 |
+| static conflict slash | 29,299.726 | 18,754.694 | +35.99% | 11/11 |
+| optional path regular two | 923.766 | 591.234 | +36.00% | 11/11 |
+| method match PATCH 8 | 8,054.303 | 5,153.729 | +36.01% | 11/11 |
+| localized regular multi 1 | 942.266 | 602.400 | +36.07% | 11/11 |
+| add binary | 183.533 | 117.284 | +36.10% | 11/11 |
+| method match HEAD 8 | 8,131.018 | 5,193.895 | +36.12% | 11/11 |
+| localized regular regional 16 | 825.033 | 526.600 | +36.17% | 10/11 |
+| common prefix variable | 3,852.600 | 2,458.734 | +36.18% | 11/11 |
+| localized regular exact 512 | 829.267 | 528.767 | +36.24% | 11/11 |
+| localized regular multi 16 | 943.300 | 600.817 | +36.31% | 11/11 |
+| localized regular regional 1 | 822.067 | 522.266 | +36.47% | 11/11 |
+| add both | 185.433 | 117.733 | +36.51% | 11/11 |
+| localized regular exact 16 | 836.250 | 529.800 | +36.65% | 11/11 |
+| optional path regular root | 746.583 | 471.600 | +36.83% | 11/11 |
+| new wide | 705.900 | 445.833 | +36.84% | 11/11 |
+| set options single | 103.134 | 65.084 | +36.89% | 11/11 |
+| text quote unicode | 2,577.181 | 1,626.050 | +36.91% | 11/11 |
+| localized regular parent 1 | 945.833 | 596.683 | +36.91% | 11/11 |
+| host compiled mixed dynamic 0 | 717.834 | 451.967 | +37.04% | 11/11 |
+| localized regular exact 1 | 837.600 | 526.783 | +37.11% | 11/11 |
+| localized regular regional 512 | 824.900 | 518.417 | +37.15% | 11/11 |
+| text quote binary | 2,706.282 | 1,697.629 | +37.27% | 11/11 |
+| add plain | 173.684 | 108.733 | +37.40% | 11/11 |
+| host tree pair | 4,538.700 | 2,836.700 | +37.50% | 11/11 |
+| add inner | 177.400 | 110.734 | +37.58% | 10/11 |
+| authority regular no scheme | 753.667 | 468.750 | +37.80% | 11/11 |
+| optional path regular six | 1,146.950 | 707.333 | +38.33% | 11/11 |
+| optional context regular cast | 901.550 | 554.416 | +38.50% | 11/11 |
+| optional context regular default | 890.850 | 545.700 | +38.74% | 11/11 |
+| host compiled mixed dynamic 32 | 794.484 | 486.167 | +38.81% | 11/11 |
+| authority regular http | 790.200 | 482.850 | +38.90% | 11/11 |
+| optional context regular identical | 892.883 | 543.000 | +39.19% | 11/11 |
+| add options packed | 113.450 | 68.983 | +39.20% | 11/11 |
+| authority regular custom | 768.850 | 466.983 | +39.26% | 11/11 |
+| import aliases hide 4 | 1,298.333 | 787.884 | +39.32% | 11/11 |
+| optional context regular root | 818.567 | 496.417 | +39.36% | 11/11 |
+| localized regular other 16 | 899.550 | 545.100 | +39.40% | 11/11 |
+| path absolute | 133.084 | 80.600 | +39.44% | 11/11 |
+| add wide | 186.717 | 113.050 | +39.45% | 11/11 |
+| authority regular https | 785.900 | 474.600 | +39.61% | 11/11 |
+| iterate 8 | 784.650 | 473.650 | +39.64% | 11/11 |
+| authority regular network | 777.667 | 468.850 | +39.71% | 11/11 |
+| localized regular other 512 | 896.217 | 539.734 | +39.78% | 11/11 |
+| add mixed | 198.800 | 119.050 | +40.12% | 11/11 |
+| localized regular other 1 | 908.266 | 543.217 | +40.19% | 11/11 |
+| optional path regular empty | 786.533 | 469.100 | +40.36% | 11/11 |
+| path binary | 132.483 | 78.916 | +40.43% | 11/11 |
+| set requirements empty | 67.416 | 40.100 | +40.52% | 11/11 |
+| common prefix incomplete | 1,873.000 | 1,106.200 | +40.94% | 11/11 |
+| optional context regular unicode | 1,010.283 | 596.533 | +40.95% | 11/11 |
+| emitted path regular lookaround | 1,084.150 | 639.150 | +41.05% | 11/11 |
+| compile aliases 8 | 6,257.487 | 3,666.667 | +41.40% | 11/11 |
+| common prefix one | 486.266 | 284.217 | +41.55% | 11/11 |
+| set defaults empty | 67.167 | 39.133 | +41.74% | 11/11 |
+| common prefix bytes | 1,796.433 | 1,045.100 | +41.82% | 11/11 |
+| emitted path regular letters | 1,046.267 | 608.667 | +41.82% | 11/11 |
+| set options mixed | 163.300 | 94.317 | +42.24% | 11/11 |
+| text quote path | 2,383.653 | 1,374.700 | +42.33% | 11/11 |
+| cached host after 32 | 3,975.423 | 2,289.526 | +42.41% | 11/11 |
+| optional context regular null | 868.800 | 499.900 | +42.46% | 11/11 |
+| set options named | 162.884 | 93.700 | +42.47% | 11/11 |
+| common prefix order | 3,286.867 | 1,890.066 | +42.50% | 11/11 |
+| authority regular port | 847.050 | 486.416 | +42.58% | 11/11 |
+| authority regular secure | 848.650 | 485.783 | +42.76% | 11/11 |
+| static conflict middle | 69,248.536 | 39,572.893 | +42.85% | 11/11 |
+| new requirements mixed | 929.000 | 530.367 | +42.91% | 11/11 |
+| authority regular network port | 843.833 | 481.733 | +42.91% | 11/11 |
+| optional path regular prefix | 1,293.583 | 738.100 | +42.94% | 11/11 |
+| emitted path regular dot | 1,159.916 | 661.267 | +42.99% | 11/11 |
+| parameters regular default | 1,193.483 | 679.067 | +43.10% | 10/11 |
+| optional path regular provided | 1,092.734 | 618.316 | +43.42% | 11/11 |
+| emitted path regular slug | 1,049.350 | 593.216 | +43.47% | 11/11 |
+| common prefix unrelated | 2,138.655 | 1,207.884 | +43.52% | 11/11 |
+| optional path regular encoded | 1,442.400 | 812.884 | +43.64% | 11/11 |
+| static conflict unicode | 37,973.558 | 21,281.250 | +43.96% | 11/11 |
+| authority regular required | 877.266 | 491.467 | +43.98% | 11/11 |
+| import aliases restore 4 | 1,243.933 | 695.834 | +44.06% | 11/11 |
+| host compiled host dynamic 8 | 601.000 | 335.900 | +44.11% | 11/11 |
+| generated path regular dots | 1,028.050 | 573.866 | +44.18% | 11/11 |
+| set options empty | 63.700 | 35.550 | +44.19% | 11/11 |
+| parameters regular partial | 1,180.350 | 657.767 | +44.27% | 11/11 |
+| static conflict many static | 95,486.773 | 53,166.682 | +44.32% | 11/11 |
+| replace 8 | 1,016.667 | 565.683 | +44.36% | 11/11 |
+| import aliases overlap 4 | 788.367 | 438.616 | +44.36% | 11/11 |
+| emitted path regular spaces | 1,221.317 | 679.383 | +44.37% | 11/11 |
+| cached host fallback 32 | 3,548.615 | 1,972.756 | +44.41% | 11/11 |
+| generated path regular plain | 1,044.684 | 577.150 | +44.75% | 11/11 |
+| route chain 2 | 229.667 | 126.784 | +44.80% | 11/11 |
+| optional path regular partial | 1,242.350 | 685.483 | +44.82% | 11/11 |
+| localized regular alias parent 512 | 1,121.883 | 618.583 | +44.86% | 11/11 |
+| authority regular blog | 888.083 | 489.566 | +44.87% | 11/11 |
+| add defaults named | 107.850 | 59.450 | +44.88% | 11/11 |
+| static conflict reject | 50,086.159 | 27,594.705 | +44.91% | 11/11 |
+| localized regular alias parent 16 | 1,123.250 | 618.533 | +44.93% | 11/11 |
+| query defaults regular empty | 1,049.283 | 577.600 | +44.95% | 11/11 |
+| host compiled host dynamic 0 | 589.850 | 324.683 | +44.95% | 11/11 |
+| emitted path regular string | 1,027.117 | 565.350 | +44.96% | 11/11 |
+| parameters regular override | 1,031.816 | 566.017 | +45.14% | 11/11 |
+| add absolute | 224.734 | 123.267 | +45.15% | 11/11 |
+| parameters regular one | 1,067.767 | 582.550 | +45.44% | 11/11 |
+| authority regular tenant | 1,174.433 | 640.633 | +45.45% | 11/11 |
+| emitted path regular optional | 1,165.100 | 635.250 | +45.48% | 11/11 |
+| emitted path regular number | 1,056.750 | 575.316 | +45.56% | 11/11 |
+| optional path regular several | 1,399.483 | 758.667 | +45.79% | 11/11 |
+| emitted path regular slash | 1,135.933 | 612.700 | +46.06% | 11/11 |
+| all 2 | 221.384 | 119.283 | +46.12% | 11/11 |
+| generated path regular escaped | 1,404.983 | 756.750 | +46.14% | 11/11 |
+| host compiled host dynamic 32 | 661.033 | 355.617 | +46.20% | 11/11 |
+| set defaults mixed | 178.050 | 95.550 | +46.34% | 11/11 |
+| import aliases disjoint 4 | 772.250 | 413.584 | +46.44% | 11/11 |
+| localized regular alias 16 | 1,021.533 | 546.117 | +46.54% | 11/11 |
+| optional context regular explicit | 1,158.500 | 618.817 | +46.58% | 11/11 |
+| localized regular alias 512 | 1,021.283 | 543.166 | +46.82% | 11/11 |
+| localized regular alias parent 1 | 1,140.866 | 606.684 | +46.82% | 11/11 |
+| optional path regular important | 1,038.767 | 551.150 | +46.94% | 11/11 |
+| generated path regular reserved | 1,319.216 | 699.617 | +46.97% | 11/11 |
+| optional path regular required | 1,242.633 | 657.566 | +47.08% | 11/11 |
+| absent chain 2 | 220.734 | 116.583 | +47.18% | 11/11 |
+| static conflict host | 57,115.854 | 30,151.439 | +47.21% | 11/11 |
+| localized regular alias 1 | 1,024.934 | 541.033 | +47.21% | 11/11 |
+| capture wide | 801.700 | 419.433 | +47.68% | 11/11 |
+| cached host after 16 | 2,335.205 | 1,219.551 | +47.78% | 11/11 |
+| emitted path regular suffix | 1,430.967 | 746.550 | +47.83% | 11/11 |
+| emitted path regular escaped | 1,308.616 | 682.400 | +47.85% | 11/11 |
+| static conflict late | 55,270.282 | 28,708.333 | +48.06% | 11/11 |
+| cached host fallback 16 | 1,921.737 | 996.532 | +48.14% | 11/11 |
+| encoding regular mixed both | 1,501.434 | 778.534 | +48.15% | 11/11 |
+| add requirements anchor | 138.050 | 71.234 | +48.40% | 10/11 |
+| parameters regular context | 1,023.016 | 526.950 | +48.49% | 11/11 |
+| static conflict long | 52,029.364 | 26,582.386 | +48.91% | 11/11 |
+| optional path regular context | 1,081.100 | 551.983 | +48.94% | 11/11 |
+| generate cart | 1,043.566 | 531.717 | +49.05% | 11/11 |
+| new requirements packed | 1,011.450 | 513.534 | +49.23% | 10/11 |
+| authority regular ipv6 | 1,191.567 | 604.650 | +49.26% | 11/11 |
+| optional path regular inner | 1,387.050 | 702.866 | +49.33% | 11/11 |
+| add defaults packed | 107.050 | 54.167 | +49.40% | 11/11 |
+| import overlap 4 | 881.133 | 445.667 | +49.42% | 11/11 |
+| optional path regular mixed | 1,474.100 | 744.550 | +49.49% | 11/11 |
+| set options packed | 166.617 | 84.050 | +49.55% | 11/11 |
+| optional context regular changed | 1,149.050 | 577.300 | +49.76% | 11/11 |
+| import resource 4 | 601.367 | 301.834 | +49.81% | 11/11 |
+| query defaults regular loose | 1,226.300 | 614.983 | +49.85% | 10/11 |
+| optional context regular important | 1,089.117 | 545.317 | +49.93% | 11/11 |
+| parameters regular reverse | 1,358.850 | 679.033 | +50.03% | 9/11 |
+| static conflict methods | 59,388.220 | 29,675.805 | +50.03% | 11/11 |
+| query defaults regular same | 1,210.317 | 604.200 | +50.08% | 11/11 |
+| optional context regular important override | 1,092.933 | 544.767 | +50.16% | 11/11 |
+| cached host after 4 | 1,120.533 | 557.800 | +50.22% | 11/11 |
+| common prefix nested | 4,404.962 | 2,183.473 | +50.43% | 11/11 |
+| parameters regular host | 1,441.367 | 713.417 | +50.50% | 11/11 |
+| prefix order short | 5,066.916 | 2,502.500 | +50.61% | 11/11 |
+| import disjoint 4 | 863.617 | 424.950 | +50.79% | 11/11 |
+| common prefix utf8 | 2,187.034 | 1,075.067 | +50.84% | 11/11 |
+| parameters regular two | 1,326.766 | 651.700 | +50.88% | 11/11 |
+| generated path regular hidden | 1,436.900 | 704.316 | +50.98% | 11/11 |
+| optional context regular query | 1,361.117 | 666.667 | +51.02% | 11/11 |
+| set options wide | 1,034.734 | 506.666 | +51.03% | 10/11 |
+| static conflict priority | 45,389.423 | 22,165.865 | +51.17% | 11/11 |
+| cache string line | 797.068 | 388.605 | +51.25% | 11/11 |
+| add requirements single | 127.733 | 62.184 | +51.32% | 11/11 |
+| cycle 32 | 6,218.750 | 3,024.439 | +51.37% | 11/11 |
+| encoding regular binary both | 1,450.267 | 702.583 | +51.55% | 11/11 |
+| cached host after 1 | 808.584 | 391.517 | +51.58% | 11/11 |
+| capture collisions | 766.300 | 370.884 | +51.60% | 11/11 |
+| encoding regular unicode fragment | 1,191.800 | 575.867 | +51.68% | 11/11 |
+| emitted path regular host | 1,414.933 | 681.483 | +51.84% | 11/11 |
+| optional path regular query | 1,330.500 | 640.184 | +51.88% | 11/11 |
+| set defaults single | 102.517 | 49.133 | +52.07% | 11/11 |
+| parameters regular locale | 1,458.700 | 697.967 | +52.15% | 11/11 |
+| text quote large | 6,633.896 | 3,172.526 | +52.18% | 11/11 |
+| cached host first 4 | 705.466 | 337.300 | +52.19% | 11/11 |
+| host tree small | 8,877.400 | 4,241.800 | +52.22% | 11/11 |
+| static conflict binary | 60,050.205 | 28,675.231 | +52.25% | 11/11 |
+| cached host first 32 | 704.650 | 336.450 | +52.25% | 11/11 |
+| cached host first 16 | 704.083 | 336.084 | +52.27% | 11/11 |
+| host capture pair mixed | 680.433 | 323.416 | +52.47% | 11/11 |
+| cached host fallback 4 | 714.333 | 336.800 | +52.85% | 11/11 |
+| cached host first 1 | 706.300 | 332.767 | +52.89% | 11/11 |
+| encoding regular binary fragment | 1,177.067 | 553.900 | +52.94% | 11/11 |
+| common prefix deep | 102,510.679 | 48,098.288 | +53.08% | 11/11 |
+| host capture pair replace | 684.500 | 321.133 | +53.08% | 11/11 |
+| host capture middle mixed | 600.383 | 281.567 | +53.10% | 11/11 |
+| set requirements anchor | 181.600 | 85.084 | +53.15% | 10/11 |
+| host capture first mixed | 608.917 | 283.984 | +53.36% | 11/11 |
+| parameters regular nine | 3,032.350 | 1,410.450 | +53.49% | 11/11 |
+| cache string spill | 245.367 | 114.116 | +53.49% | 11/11 |
+| host capture first replace | 601.300 | 279.016 | +53.60% | 11/11 |
+| host capture middle replace | 601.517 | 278.816 | +53.65% | 11/11 |
+| compiled method static HEAD 8 | 943.834 | 436.200 | +53.78% | 11/11 |
+| common prefix siblings | 2,315.566 | 1,069.834 | +53.80% | 11/11 |
+| parameters regular four | 1,721.600 | 794.666 | +53.84% | 11/11 |
+| host capture pair append | 670.950 | 309.267 | +53.91% | 11/11 |
+| host compiled mixed static 0 | 596.483 | 274.883 | +53.92% | 11/11 |
+| encoding regular binary query | 1,196.650 | 549.033 | +54.12% | 11/11 |
+| encoding regular mixed query | 1,236.600 | 567.200 | +54.13% | 11/11 |
+| compiled method static HEAD 32 | 2,754.832 | 1,260.916 | +54.23% | 11/11 |
+| import priority 4 | 900.067 | 411.050 | +54.33% | 11/11 |
+| encoding regular unicode query | 1,223.533 | 558.517 | +54.35% | 11/11 |
+| optional path regular extra | 1,342.567 | 611.633 | +54.44% | 11/11 |
+| host capture middle append | 597.900 | 272.233 | +54.47% | 11/11 |
+| host compiled vars static 0 | 598.333 | 272.400 | +54.47% | 11/11 |
+| query defaults regular explicit | 1,576.417 | 717.333 | +54.50% | 11/11 |
+| compiled method static PROPFIND 1 | 369.067 | 167.916 | +54.50% | 11/11 |
+| host capture triple mixed | 759.500 | 345.450 | +54.52% | 11/11 |
+| generate item | 1,445.017 | 656.984 | +54.53% | 11/11 |
+| host capture triple replace | 772.600 | 349.633 | +54.75% | 11/11 |
+| query defaults regular fragment | 1,670.717 | 755.984 | +54.75% | 11/11 |
+| all 8 | 560.267 | 253.400 | +54.77% | 11/11 |
+| compiled method dynamic PROPFIND 0 | 517.400 | 233.817 | +54.81% | 10/11 |
+| parameters regular query | 1,540.600 | 694.167 | +54.94% | 11/11 |
+| host tree mixed | 166,468.487 | 74,254.808 | +55.39% | 11/11 |
+| host capture first append | 600.016 | 267.433 | +55.43% | 11/11 |
+| compiled method static HEAD 1 | 381.450 | 169.933 | +55.45% | 11/11 |
+| query defaults regular one | 1,190.600 | 530.200 | +55.47% | 11/11 |
+| import aliases hide 16 | 4,089.467 | 1,819.400 | +55.51% | 11/11 |
+| compiled method dynamic POST 1 | 642.100 | 285.566 | +55.53% | 11/11 |
+| parameters regular eight | 2,750.316 | 1,220.583 | +55.62% | 11/11 |
+| compiled method dynamic POST 0 | 523.150 | 231.867 | +55.68% | 11/11 |
+| compiled method dynamic GET 1 | 650.550 | 287.783 | +55.76% | 11/11 |
+| compiled method dynamic HEAD 0 | 536.700 | 237.283 | +55.79% | 11/11 |
+| encoding regular plain both | 1,431.917 | 632.567 | +55.82% | 11/11 |
+| common prefix escape | 2,401.900 | 1,057.800 | +55.96% | 11/11 |
+| emitted path regular several | 1,940.417 | 854.533 | +55.96% | 11/11 |
+| compiled scheme dynamic custom 0 | 555.717 | 244.416 | +56.02% | 11/11 |
+| compiled method dynamic HEAD 8 | 1,281.466 | 562.666 | +56.09% | 11/11 |
+| authority regular fragment | 1,278.817 | 561.434 | +56.10% | 11/11 |
+| compiled method dynamic HEAD 1 | 652.400 | 286.383 | +56.10% | 11/11 |
+| compiled method static POST 1 | 373.634 | 163.966 | +56.12% | 11/11 |
+| compiled scheme static http 1 | 409.467 | 179.617 | +56.13% | 11/11 |
+| add requirements absolute | 175.817 | 76.966 | +56.22% | 11/11 |
+| compiled method static PROPFIND 8 | 930.900 | 406.366 | +56.35% | 11/11 |
+| query defaults regular mixed | 1,533.400 | 669.000 | +56.37% | 11/11 |
+| compiled scheme static custom 1 | 409.184 | 178.416 | +56.40% | 11/11 |
+| empty | 289.034 | 125.883 | +56.45% | 11/11 |
+| parameters regular fixed query | 1,187.516 | 517.183 | +56.45% | 11/11 |
+| compiled scheme dynamic https 0 | 557.217 | 242.650 | +56.45% | 11/11 |
+| host capture triple append | 762.900 | 331.700 | +56.52% | 11/11 |
+| host tree dump | 358,237.179 | 155,660.256 | +56.55% | 11/11 |
+| query defaults regular nested | 1,576.150 | 683.917 | +56.61% | 11/11 |
+| compiled scheme static https 1 | 408.667 | 177.300 | +56.62% | 11/11 |
+| encoding regular plain query | 1,219.200 | 527.950 | +56.70% | 11/11 |
+| compiled scheme dynamic http 0 | 562.500 | 243.533 | +56.71% | 11/11 |
+| compiled method static GET 1 | 381.966 | 165.350 | +56.71% | 11/11 |
+| compiled method dynamic GET 0 | 538.650 | 232.134 | +56.90% | 11/11 |
+| compiled method dynamic PROPFIND 1 | 661.350 | 284.800 | +56.94% | 11/11 |
+| optional path regular extra keys | 1,439.250 | 619.417 | +56.96% | 11/11 |
+| optional path regular changed | 1,810.600 | 779.183 | +56.97% | 11/11 |
+| encoding regular plain fragment | 1,230.783 | 528.467 | +57.06% | 11/11 |
+| generated path regular literal | 1,381.900 | 592.383 | +57.13% | 11/11 |
+| compiled method static PROPFIND 0 | 266.967 | 114.383 | +57.15% | 11/11 |
+| cached host fallback 1 | 407.000 | 174.183 | +57.20% | 11/11 |
+| root | 262.083 | 111.750 | +57.36% | 11/11 |
+| compiled method dynamic HEAD 32 | 3,306.334 | 1,409.250 | +57.38% | 11/11 |
+| compiled method static GET 8 | 938.866 | 400.134 | +57.38% | 11/11 |
+| compiled method static POST 8 | 935.000 | 396.833 | +57.56% | 11/11 |
+| compiled scheme dynamic https 1 | 694.983 | 294.000 | +57.70% | 11/11 |
+| cache string boundary | 173.833 | 73.350 | +57.80% | 11/11 |
+| unrooted | 311.867 | 131.567 | +57.81% | 11/11 |
+| compiled scheme dynamic custom 1 | 697.033 | 293.484 | +57.90% | 11/11 |
+| host tree requirements | 126,681.622 | 53,330.660 | +57.90% | 11/11 |
+| host compiled plain dynamic 0 | 516.850 | 217.483 | +57.92% | 11/11 |
+| compiled method static PROPFIND 32 | 2,737.250 | 1,150.584 | +57.97% | 11/11 |
+| authority regular query | 1,271.066 | 532.983 | +58.07% | 11/11 |
+| parameters regular extra | 1,597.717 | 667.934 | +58.19% | 11/11 |
+| compiled method dynamic PROPFIND 8 | 1,273.333 | 531.700 | +58.24% | 11/11 |
+| compiled scheme static http 8 | 1,049.466 | 438.200 | +58.25% | 11/11 |
+| compiled scheme dynamic http 1 | 702.283 | 292.666 | +58.33% | 11/11 |
+| compiled scheme static custom 8 | 1,045.034 | 435.167 | +58.36% | 11/11 |
+| import aliases single 4 | 424.767 | 176.700 | +58.40% | 11/11 |
+| compiled method dynamic POST 8 | 1,269.834 | 527.700 | +58.44% | 11/11 |
+| cache string controller | 499.800 | 206.966 | +58.59% | 11/11 |
+| directory | 293.483 | 121.500 | +58.60% | 11/11 |
+| compiled method static POST 0 | 272.133 | 112.550 | +58.64% | 11/11 |
+| compiled scheme static https 8 | 1,047.766 | 432.300 | +58.74% | 11/11 |
+| host tree optional | 98,143.231 | 40,476.562 | +58.76% | 11/11 |
+| generated path regular mixed | 1,419.683 | 584.566 | +58.82% | 11/11 |
+| query defaults regular disjoint | 1,583.266 | 649.600 | +58.97% | 11/11 |
+| compiled method dynamic GET 8 | 1,277.566 | 524.100 | +58.98% | 11/11 |
+| compiled scheme static custom 0 | 299.233 | 122.550 | +59.05% | 11/11 |
+| set requirements absolute | 221.250 | 90.283 | +59.19% | 11/11 |
+| compiled method static POST 32 | 2,747.916 | 1,118.916 | +59.28% | 11/11 |
+| compiled method static HEAD 0 | 278.850 | 112.584 | +59.63% | 11/11 |
+| compiled scheme dynamic https 8 | 1,387.034 | 557.434 | +59.81% | 11/11 |
+| compiled scheme static https 0 | 299.983 | 120.483 | +59.84% | 11/11 |
+| query defaults regular many | 1,546.650 | 620.700 | +59.87% | 11/11 |
+| compiled method static GET 32 | 2,750.084 | 1,101.584 | +59.94% | 11/11 |
+| import aliases restore 16 | 3,929.266 | 1,569.734 | +60.05% | 11/11 |
+| static conflict many | 107,548.077 | 42,956.731 | +60.06% | 11/11 |
+| encoding regular reserved fragment | 1,326.117 | 529.183 | +60.10% | 10/11 |
+| compiled scheme static https 32 | 3,084.584 | 1,230.834 | +60.10% | 11/11 |
+| compiled scheme static http 32 | 3,094.416 | 1,234.584 | +60.10% | 11/11 |
+| compiled scheme dynamic custom 8 | 1,388.800 | 554.066 | +60.10% | 11/11 |
+| compiled scheme dynamic http 8 | 1,391.900 | 553.900 | +60.21% | 11/11 |
+| compiled scheme static custom 32 | 3,101.666 | 1,223.166 | +60.56% | 11/11 |
+| compiled method dynamic PROPFIND 32 | 3,297.000 | 1,298.084 | +60.63% | 11/11 |
+| host tree binary | 17,538.862 | 6,901.442 | +60.65% | 11/11 |
+| compiled scheme static http 0 | 300.500 | 117.950 | +60.75% | 11/11 |
+| compiled method static GET 0 | 279.917 | 109.017 | +61.05% | 11/11 |
+| compiled method dynamic POST 32 | 3,291.250 | 1,262.250 | +61.65% | 11/11 |
+| import alias 4 | 535.100 | 202.850 | +62.09% | 11/11 |
+| host compiled host static 0 | 329.583 | 124.883 | +62.11% | 11/11 |
+| compiled method dynamic GET 32 | 3,303.334 | 1,246.084 | +62.28% | 11/11 |
+| construct wide | 2,454.200 | 923.534 | +62.37% | 11/11 |
+| text quote end | 4,344.000 | 1,631.916 | +62.43% | 11/11 |
+| compiled scheme dynamic https 32 | 3,639.084 | 1,365.584 | +62.47% | 11/11 |
+| compiled scheme dynamic http 32 | 3,640.084 | 1,365.334 | +62.49% | 11/11 |
+| route chain 4 | 442.300 | 165.283 | +62.63% | 11/11 |
+| encoding regular unicode both | 2,025.034 | 753.417 | +62.79% | 11/11 |
+| import single 4 | 477.500 | 177.583 | +62.81% | 11/11 |
+| double slash | 353.216 | 130.767 | +62.98% | 11/11 |
+| compiled scheme dynamic custom 32 | 3,665.832 | 1,355.000 | +63.04% | 11/11 |
+| add options wide | 749.267 | 275.334 | +63.25% | 10/11 |
+| common prefix group | 3,034.100 | 1,108.800 | +63.46% | 11/11 |
+| host tree priorities | 36,708.865 | 13,407.853 | +63.48% | 11/11 |
+| absent chain 4 | 439.333 | 160.384 | +63.49% | 11/11 |
+| host tree static | 34,433.494 | 12,459.936 | +63.81% | 11/11 |
+| host tree dynamic | 304,722.756 | 110,264.423 | +63.81% | 11/11 |
+| host tree utf8 | 34,487.449 | 12,470.353 | +63.84% | 11/11 |
+| encoding regular reserved both | 1,786.317 | 644.083 | +63.94% | 11/11 |
+| backslash | 343.084 | 122.150 | +64.40% | 11/11 |
+| different | 388.984 | 138.384 | +64.42% | 11/11 |
+| binary | 329.217 | 116.200 | +64.70% | 11/11 |
+| host tree methods | 51,504.404 | 18,146.231 | +64.77% | 11/11 |
+| host compiled plain static 0 | 274.333 | 96.617 | +64.78% | 11/11 |
+| host tree defaults | 69,268.167 | 24,240.385 | +65.01% | 11/11 |
+| host tree localized | 52,362.183 | 18,306.490 | +65.04% | 11/11 |
+| space | 354.967 | 123.666 | +65.16% | 11/11 |
+| capture groups host many | 7,366.000 | 2,554.600 | +65.32% | 11/11 |
+| generated path regular long | 9,774.133 | 3,373.666 | +65.48% | 11/11 |
+| optional path compiled six | 1,058.267 | 364.317 | +65.57% | 11/11 |
+| prefix order eight | 10,858.843 | 3,724.093 | +65.70% | 11/11 |
+| optional path compiled four | 932.917 | 316.783 | +66.04% | 11/11 |
+| set requirements single | 175.367 | 59.334 | +66.17% | 11/11 |
+| import aliases overlap 16 | 2,552.666 | 859.067 | +66.35% | 11/11 |
+| host tree large | 206,089.769 | 69,190.692 | +66.43% | 11/11 |
+| first colon | 392.550 | 130.634 | +66.72% | 11/11 |
+| parent | 386.650 | 128.134 | +66.86% | 11/11 |
+| optional path compiled encoded | 1,348.066 | 443.150 | +67.13% | 11/11 |
+| cache string local | 246.184 | 80.417 | +67.33% | 11/11 |
+| host tree shared | 66,753.205 | 21,609.513 | +67.63% | 11/11 |
+| add requirements mixed | 392.767 | 126.733 | +67.73% | 11/11 |
+| path wide | 278.317 | 89.367 | +67.89% | 11/11 |
+| encoding regular long both | 7,265.667 | 2,315.534 | +68.13% | 11/11 |
+| query defaults regular numeric | 2,244.916 | 713.600 | +68.21% | 11/11 |
+| iterate 32 | 4,068.000 | 1,281.266 | +68.50% | 11/11 |
+| encoding regular mixed fragment | 1,827.317 | 573.983 | +68.59% | 11/11 |
+| set defaults named | 163.300 | 50.850 | +68.86% | 11/11 |
+| optional path compiled several | 1,308.616 | 405.634 | +69.00% | 11/11 |
+| optional path compiled prefix | 1,188.600 | 367.900 | +69.05% | 11/11 |
+| cache string joined | 1,000.200 | 308.200 | +69.19% | 11/11 |
+| set requirements mixed | 441.600 | 136.050 | +69.19% | 11/11 |
+| optional path compiled equal | 751.267 | 230.217 | +69.36% | 11/11 |
+| import aliases disjoint 16 | 2,377.400 | 727.400 | +69.40% | 11/11 |
+| capture groups path many | 6,826.566 | 2,058.100 | +69.85% | 11/11 |
+| cache string page | 408.233 | 123.066 | +69.85% | 11/11 |
+| generated path compiled escaped | 1,314.833 | 393.616 | +70.06% | 11/11 |
+| emitted path compiled lookaround | 981.117 | 292.933 | +70.14% | 11/11 |
+| common prefix optional | 3,832.500 | 1,143.034 | +70.18% | 11/11 |
+| import overlap 16 | 2,916.867 | 869.000 | +70.21% | 11/11 |
+| set defaults packed | 168.716 | 50.200 | +70.25% | 11/11 |
+| optional path compiled two | 836.400 | 248.734 | +70.26% | 10/11 |
+| emitted path compiled spaces | 1,121.050 | 332.267 | +70.36% | 11/11 |
+| parameters compiled default | 1,085.350 | 317.667 | +70.73% | 11/11 |
+| optional path compiled partial | 1,140.300 | 332.417 | +70.85% | 11/11 |
+| host compiled mixed static 8 | 1,077.517 | 312.333 | +71.01% | 11/11 |
+| optional path compiled string | 748.283 | 216.567 | +71.06% | 11/11 |
+| partial | 425.867 | 123.184 | +71.07% | 11/11 |
+| import priority 16 | 2,776.000 | 802.400 | +71.10% | 11/11 |
+| query defaults regular changed | 2,192.650 | 633.167 | +71.12% | 11/11 |
+| optional path compiled custom | 758.316 | 218.050 | +71.25% | 11/11 |
+| host compiled vars static 8 | 1,076.733 | 309.050 | +71.30% | 11/11 |
+| emitted path compiled dot | 1,054.450 | 302.484 | +71.31% | 11/11 |
+| new requirements wide | 4,833.869 | 1,386.487 | +71.32% | 11/11 |
+| parameters compiled partial | 1,073.033 | 307.083 | +71.38% | 11/11 |
+| optional path compiled one | 746.417 | 212.417 | +71.54% | 11/11 |
+| generated path compiled reserved | 1,230.533 | 347.283 | +71.78% | 11/11 |
+| parameters compiled nine | 2,909.183 | 817.184 | +71.91% | 11/11 |
+| emitted path compiled suffix | 1,303.350 | 365.600 | +71.95% | 11/11 |
+| import aliases hide 64 | 22,158.917 | 6,215.006 | +71.95% | 11/11 |
+| optional context compiled overridden | 819.017 | 228.683 | +72.08% | 11/11 |
+| authority compiled tenant | 1,083.834 | 302.350 | +72.10% | 11/11 |
+| encoding compiled unicode both | 1,406.284 | 391.833 | +72.14% | 11/11 |
+| optional path compiled required | 1,124.384 | 313.167 | +72.15% | 11/11 |
+| import aliases overlap 1024 | 142,560.111 | 39,694.444 | +72.16% | 11/11 |
+| sibling | 352.800 | 97.384 | +72.40% | 11/11 |
+| optional path compiled mixed | 1,366.350 | 374.767 | +72.57% | 11/11 |
+| encoding compiled long both | 7,114.134 | 1,943.600 | +72.68% | 11/11 |
+| encoding compiled binary both | 1,356.950 | 368.483 | +72.84% | 11/11 |
+| emitted path compiled letters | 940.016 | 254.883 | +72.89% | 11/11 |
+| optional context compiled unicode | 924.450 | 250.350 | +72.92% | 11/11 |
+| optional path compiled provided | 990.216 | 267.617 | +72.97% | 11/11 |
+| static conflict large | 364,843.000 | 98,355.769 | +73.04% | 11/11 |
+| emitted path compiled optional | 1,058.584 | 285.133 | +73.06% | 11/11 |
+| optional path compiled inner | 1,273.933 | 340.916 | +73.24% | 11/11 |
+| encoding regular long fragment | 4,057.800 | 1,085.200 | +73.26% | 11/11 |
+| optional context compiled cast | 817.783 | 217.800 | +73.37% | 11/11 |
+| import aliases overlap 64 | 8,961.538 | 2,379.006 | +73.45% | 11/11 |
+| encoding regular long query | 4,090.200 | 1,085.400 | +73.46% | 11/11 |
+| import disjoint 16 | 2,758.533 | 732.000 | +73.46% | 11/11 |
+| optional path compiled query | 1,137.617 | 301.167 | +73.53% | 11/11 |
+| optional context compiled default | 804.900 | 212.733 | +73.57% | 10/11 |
+| import aliases overlap 256 | 34,727.564 | 9,118.590 | +73.74% | 11/11 |
+| optional context compiled identical | 809.783 | 212.584 | +73.75% | 11/11 |
+| parameters compiled host | 1,337.983 | 351.200 | +73.75% | 11/11 |
+| emitted path compiled escaped | 1,212.450 | 317.300 | +73.83% | 11/11 |
+| other colon | 406.400 | 106.167 | +73.88% | 11/11 |
+| generated path compiled long | 9,683.533 | 2,504.533 | +74.14% | 11/11 |
+| route chain 8 | 918.833 | 236.950 | +74.21% | 11/11 |
+| parameters compiled eight | 2,639.800 | 678.517 | +74.30% | 11/11 |
+| encoding regular reserved query | 2,031.150 | 520.333 | +74.38% | 11/11 |
+| optional context compiled explicit | 1,057.300 | 269.783 | +74.48% | 11/11 |
+| generated path compiled hidden | 1,348.650 | 343.750 | +74.51% | 11/11 |
+| optional context compiled query | 1,301.317 | 328.484 | +74.76% | 11/11 |
+| cache export defaults | 870.849 | 219.639 | +74.78% | 11/11 |
+| absent chain 8 | 913.550 | 229.900 | +74.83% | 11/11 |
+| emitted path compiled slug | 934.366 | 234.500 | +74.90% | 11/11 |
+| parameters compiled query | 1,341.950 | 335.884 | +74.97% | 11/11 |
+| query defaults compiled empty | 946.983 | 236.617 | +75.01% | 11/11 |
+| emitted path compiled slash | 1,034.050 | 257.683 | +75.08% | 11/11 |
+| replace 32 | 6,440.600 | 1,602.734 | +75.12% | 11/11 |
+| cache export sparse | 816.533 | 203.066 | +75.13% | 11/11 |
+| add requirements packed | 465.616 | 115.600 | +75.17% | 11/11 |
+| parameters compiled one | 961.966 | 238.767 | +75.18% | 11/11 |
+| parameters compiled reverse | 1,244.250 | 307.017 | +75.33% | 11/11 |
+| parameters compiled four | 1,609.866 | 396.600 | +75.36% | 11/11 |
+| generated path compiled dots | 927.884 | 228.533 | +75.37% | 11/11 |
+| emitted path compiled host | 1,317.416 | 324.134 | +75.40% | 11/11 |
+| parameters compiled locale | 1,321.200 | 323.750 | +75.50% | 11/11 |
+| parameters compiled two | 1,213.966 | 297.383 | +75.50% | 11/11 |
+| emitted path compiled several | 1,819.416 | 443.750 | +75.61% | 11/11 |
+| parameters compiled override | 924.183 | 225.400 | +75.61% | 11/11 |
+| import aliases restore 64 | 21,697.385 | 5,274.308 | +75.69% | 11/11 |
+| emitted path compiled number | 954.334 | 229.600 | +75.94% | 11/11 |
+| localized compiled base 1 | 627.850 | 150.583 | +76.02% | 11/11 |
+| import overlap 1024 | 168,240.778 | 40,347.222 | +76.02% | 11/11 |
+| authority compiled ipv6 | 1,086.716 | 260.400 | +76.04% | 11/11 |
+| compile aliases 32 | 93,135.500 | 22,229.000 | +76.13% | 11/11 |
+| localized compiled other 1 | 704.150 | 167.284 | +76.24% | 11/11 |
+| generated path compiled plain | 944.950 | 224.267 | +76.27% | 11/11 |
+| cache string late | 1,362.250 | 322.334 | +76.34% | 11/11 |
+| emitted path compiled string | 921.567 | 217.733 | +76.37% | 11/11 |
+| query defaults compiled explicit | 1,470.133 | 347.150 | +76.39% | 11/11 |
+| query defaults compiled loose | 1,122.384 | 264.466 | +76.44% | 11/11 |
+| optional path compiled changed | 1,709.883 | 401.933 | +76.49% | 11/11 |
+| localized compiled exact 16 | 773.083 | 181.550 | +76.52% | 11/11 |
+| import resource 16 | 1,497.000 | 350.200 | +76.61% | 11/11 |
+| localized compiled other 16 | 702.383 | 163.917 | +76.66% | 11/11 |
+| localized compiled regional 16 | 764.366 | 178.217 | +76.68% | 11/11 |
+| localized compiled alias 16 | 763.600 | 178.033 | +76.69% | 11/11 |
+| set requirements packed | 515.866 | 119.817 | +76.77% | 11/11 |
+| query defaults compiled same | 1,103.817 | 256.167 | +76.79% | 11/11 |
+| localized compiled exact 512 | 771.200 | 178.934 | +76.80% | 11/11 |
+| set requirements wide | 4,331.465 | 1,003.740 | +76.83% | 11/11 |
+| localized compiled regional 512 | 764.567 | 176.933 | +76.86% | 11/11 |
+| parameters compiled fixed | 607.884 | 140.650 | +76.86% | 11/11 |
+| authority compiled no scheme | 656.300 | 151.700 | +76.89% | 11/11 |
+| localized compiled exact 1 | 776.933 | 179.350 | +76.92% | 11/11 |
+| optional context compiled changed | 1,047.100 | 241.533 | +76.93% | 11/11 |
+| localized compiled alias 1 | 762.050 | 175.733 | +76.94% | 11/11 |
+| localized compiled alias 512 | 767.117 | 176.550 | +76.99% | 11/11 |
+| authority compiled no host | 617.884 | 142.100 | +77.00% | 11/11 |
+| generated path compiled static | 607.983 | 139.817 | +77.00% | 11/11 |
+| localized compiled base 16 | 633.550 | 145.550 | +77.03% | 11/11 |
+| localized compiled regional 1 | 763.317 | 175.133 | +77.06% | 11/11 |
+| encoding compiled plain both | 1,254.567 | 286.417 | +77.17% | 11/11 |
+| authority compiled plain | 616.833 | 140.683 | +77.19% | 11/11 |
+| authority compiled https | 687.733 | 156.850 | +77.19% | 11/11 |
+| import overlap 64 | 10,491.987 | 2,390.494 | +77.22% | 11/11 |
+| optional context compiled root | 735.483 | 167.367 | +77.24% | 11/11 |
+| import aliases disjoint 64 | 8,308.494 | 1,890.224 | +77.25% | 11/11 |
+| import aliases disjoint 1024 | 134,324.000 | 30,472.222 | +77.31% | 11/11 |
+| import aliases disjoint 256 | 32,545.949 | 7,379.282 | +77.33% | 11/11 |
+| localized compiled other 512 | 703.783 | 158.966 | +77.41% | 11/11 |
+| authority compiled custom | 669.800 | 151.233 | +77.42% | 11/11 |
+| authority compiled http | 696.850 | 157.333 | +77.42% | 11/11 |
+| localized compiled base 512 | 633.817 | 142.867 | +77.46% | 11/11 |
+| query defaults compiled numeric | 1,475.433 | 332.567 | +77.46% | 11/11 |
+| authority compiled network | 678.266 | 152.184 | +77.56% | 11/11 |
+| encoding compiled mixed fragment | 1,102.333 | 247.200 | +77.57% | 11/11 |
+| query defaults compiled nested | 1,475.817 | 330.516 | +77.60% | 11/11 |
+| localized compiled multi 512 | 858.884 | 192.233 | +77.62% | 11/11 |
+| deep parent | 994.617 | 222.584 | +77.62% | 11/11 |
+| authority compiled port | 748.334 | 166.934 | +77.69% | 11/11 |
+| optional path compiled index | 626.216 | 139.133 | +77.78% | 11/11 |
+| localized compiled missing 1 | 696.383 | 154.600 | +77.80% | 11/11 |
+| authority compiled secure | 751.617 | 166.700 | +77.82% | 11/11 |
+| query defaults compiled many | 1,337.016 | 296.433 | +77.83% | 11/11 |
+| localized compiled parent 16 | 847.900 | 187.550 | +77.88% | 11/11 |
+| authority compiled network port | 744.683 | 164.467 | +77.91% | 11/11 |
+| optional path compiled extra | 1,167.867 | 257.767 | +77.93% | 11/11 |
+| localized compiled parent 512 | 846.034 | 186.600 | +77.94% | 11/11 |
+| localized compiled multi 16 | 858.150 | 189.250 | +77.95% | 11/11 |
+| localized compiled alias parent 16 | 841.467 | 185.283 | +77.98% | 11/11 |
+| localized compiled multi 1 | 861.316 | 189.183 | +78.04% | 11/11 |
+| optional path compiled root | 668.567 | 146.817 | +78.04% | 11/11 |
+| optional context compiled null | 783.483 | 171.917 | +78.06% | 11/11 |
+| optional path compiled important | 934.717 | 205.017 | +78.07% | 11/11 |
+| parameters compiled extra | 1,369.083 | 299.534 | +78.12% | 11/11 |
+| authority compiled required | 782.450 | 170.700 | +78.18% | 11/11 |
+| localized compiled alias parent 512 | 849.434 | 184.950 | +78.23% | 11/11 |
+| localized compiled missing 16 | 696.267 | 151.316 | +78.27% | 11/11 |
+| import overlap 256 | 41,262.821 | 8,901.718 | +78.43% | 11/11 |
+| localized compiled parent 1 | 858.483 | 184.984 | +78.45% | 11/11 |
+| encoding compiled unicode fragment | 1,093.450 | 235.484 | +78.46% | 11/11 |
+| encoding compiled mixed query | 1,134.317 | 244.017 | +78.49% | 11/11 |
+| localized compiled alias parent 1 | 850.700 | 182.417 | +78.56% | 11/11 |
+| optional path compiled context | 969.416 | 206.583 | +78.69% | 11/11 |
+| authority compiled blog | 795.233 | 169.450 | +78.69% | 11/11 |
+| all 32 | 3,544.667 | 754.466 | +78.72% | 11/11 |
+| encoding compiled binary fragment | 1,076.067 | 228.233 | +78.79% | 11/11 |
+| optional context compiled important | 993.567 | 210.450 | +78.82% | 11/11 |
+| localized compiled missing 512 | 700.567 | 148.067 | +78.86% | 11/11 |
+| optional path compiled empty | 693.900 | 146.616 | +78.87% | 11/11 |
+| parameters compiled context | 912.967 | 192.450 | +78.92% | 11/11 |
+| optional context compiled important override | 999.033 | 209.283 | +79.05% | 11/11 |
+| localized compiled fallback 1 | 774.100 | 162.150 | +79.05% | 11/11 |
+| query defaults compiled mixed | 1,429.117 | 298.700 | +79.10% | 11/11 |
+| localized compiled fallback 16 | 768.150 | 158.766 | +79.33% | 11/11 |
+| encoding compiled mixed both | 2,019.566 | 415.966 | +79.40% | 11/11 |
+| cache export sequential | 460.733 | 94.838 | +79.42% | 11/11 |
+| add requirements wide | 4,146.904 | 852.163 | +79.45% | 11/11 |
+| add defaults wide | 777.000 | 159.267 | +79.50% | 11/11 |
+| prefix order nested | 57,909.455 | 11,813.833 | +79.60% | 11/11 |
+| prefix order last | 38,606.007 | 7,856.014 | +79.65% | 11/11 |
+| encoding compiled unicode query | 1,124.383 | 227.734 | +79.75% | 11/11 |
+| import aliases hide 256 | 109,142.103 | 22,070.513 | +79.78% | 11/11 |
+| query defaults compiled changed | 1,421.666 | 284.200 | +80.01% | 11/11 |
+| localized compiled fallback 512 | 777.416 | 155.350 | +80.02% | 11/11 |
+| encoding compiled plain fragment | 1,025.750 | 204.800 | +80.03% | 11/11 |
+| prefix order dynamic | 38,483.094 | 7,677.232 | +80.05% | 11/11 |
+| query defaults compiled one | 1,031.967 | 203.800 | +80.25% | 11/11 |
+| cycle 128 | 49,894.737 | 9,785.105 | +80.39% | 11/11 |
+| cache string binary | 835.234 | 163.765 | +80.39% | 11/11 |
+| prefix order middle | 40,628.680 | 7,914.680 | +80.52% | 11/11 |
+| import aliases single 16 | 1,161.400 | 225.733 | +80.56% | 11/11 |
+| host compiled host static 8 | 803.366 | 155.800 | +80.61% | 11/11 |
+| cache export entry | 1,710.084 | 329.132 | +80.75% | 11/11 |
+| import disjoint 64 | 9,880.340 | 1,900.109 | +80.77% | 11/11 |
+| encoding compiled long fragment | 3,932.267 | 748.800 | +80.96% | 11/11 |
+| import disjoint 1024 | 160,703.667 | 30,472.222 | +81.04% | 11/11 |
+| prefix order wide | 36,639.692 | 6,925.750 | +81.10% | 11/11 |
+| cache string early | 1,365.750 | 257.166 | +81.17% | 11/11 |
+| generated path compiled mixed | 1,327.634 | 249.800 | +81.18% | 11/11 |
+| common prefix wide | 36,759.885 | 6,883.545 | +81.27% | 11/11 |
+| cache string multibyte | 910.465 | 170.418 | +81.28% | 11/11 |
+| encoding compiled long query | 3,994.134 | 744.133 | +81.37% | 11/11 |
+| prefix order first | 42,464.571 | 7,887.476 | +81.43% | 11/11 |
+| authority compiled query | 1,190.350 | 218.800 | +81.62% | 11/11 |
+| cache export generator | 2,397.438 | 437.901 | +81.73% | 11/11 |
+| prefix order group | 42,700.181 | 7,787.138 | +81.76% | 11/11 |
+| prefix order parent | 45,585.145 | 8,302.841 | +81.79% | 11/11 |
+| generated path compiled literal | 1,287.950 | 234.567 | +81.79% | 11/11 |
+| prefix order class | 43,257.246 | 7,789.246 | +81.99% | 11/11 |
+| encoding compiled reserved both | 1,659.350 | 294.067 | +82.28% | 11/11 |
+| import aliases restore 256 | 108,165.590 | 19,043.795 | +82.39% | 11/11 |
+| prefix order utf8 | 47,057.971 | 8,279.283 | +82.41% | 11/11 |
+| import alias 16 | 1,423.467 | 250.333 | +82.41% | 11/11 |
+| prefix order bytes | 46,828.804 | 8,222.529 | +82.44% | 11/11 |
+| cache export matcher | 28,054.218 | 4,920.942 | +82.46% | 11/11 |
+| import disjoint 256 | 39,531.000 | 6,908.128 | +82.52% | 11/11 |
+| cache export aliases | 11,345.052 | 1,974.396 | +82.60% | 11/11 |
+| prefix order escape | 47,362.319 | 8,240.333 | +82.60% | 11/11 |
+| prefix order barrier | 42,484.906 | 7,365.942 | +82.66% | 11/11 |
+| query defaults compiled fragment | 2,188.067 | 376.466 | +82.79% | 11/11 |
+| import aliases hide 1024 | 580,393.556 | 99,810.111 | +82.80% | 11/11 |
+| import single 16 | 1,364.200 | 225.800 | +83.45% | 11/11 |
+| host compiled mixed static 32 | 2,469.633 | 407.217 | +83.51% | 11/11 |
+| host compiled vars static 32 | 2,470.133 | 404.217 | +83.64% | 11/11 |
+| encoding compiled reserved query | 1,256.817 | 201.150 | +84.00% | 11/11 |
+| import aliases restore 1024 | 576,000.000 | 87,842.667 | +84.75% | 11/11 |
+| new requirements plain | 3,690.038 | 557.962 | +84.88% | 11/11 |
+| query defaults compiled disjoint | 1,919.133 | 281.500 | +85.33% | 11/11 |
+| import priority 64 | 17,102.032 | 2,507.474 | +85.34% | 11/11 |
+| optional path compiled extra keys | 1,932.950 | 274.967 | +85.77% | 11/11 |
+| authority compiled fragment | 1,726.283 | 240.533 | +86.07% | 11/11 |
+| encoding compiled binary query | 1,640.784 | 219.216 | +86.64% | 11/11 |
+| cache string regex | 1,528.916 | 196.750 | +87.13% | 11/11 |
+| cache string path | 1,613.183 | 207.130 | +87.16% | 11/11 |
+| add requirements plain | 2,897.571 | 371.529 | +87.18% | 11/11 |
+| cache export long | 1,614.117 | 205.800 | +87.25% | 11/11 |
+| route chain 32 | 5,448.583 | 689.503 | +87.35% | 11/11 |
+| absent chain 32 | 4,774.439 | 591.612 | +87.61% | 11/11 |
+| parameters compiled fixed query | 1,664.250 | 205.367 | +87.66% | 11/11 |
+| prefix order alphabet | 90,394.531 | 11,017.792 | +87.81% | 11/11 |
+| cache export ids | 2,580.529 | 312.106 | +87.91% | 11/11 |
+| host compiled host static 32 | 2,181.250 | 258.234 | +88.16% | 11/11 |
+| encoding compiled reserved fragment | 1,754.166 | 206.733 | +88.21% | 11/11 |
+| encoding compiled plain query | 1,711.033 | 200.083 | +88.31% | 11/11 |
+| iterate 256 | 77,149.577 | 8,395.295 | +89.12% | 11/11 |
+| cache string defaults | 2,458.783 | 260.079 | +89.42% | 11/11 |
+| import resource 64 | 5,215.808 | 510.686 | +90.21% | 11/11 |
+| cache string large | 4,662.415 | 450.966 | +90.33% | 11/11 |
+| cache string localized | 3,562.899 | 342.351 | +90.39% | 11/11 |
+| import priority 256 | 90,871.795 | 8,629.282 | +90.50% | 11/11 |
+| import aliases single 64 | 4,279.378 | 386.756 | +90.96% | 11/11 |
+| deep common | 3,358.967 | 295.867 | +91.19% | 11/11 |
+| iterate 1024 | 412,046.053 | 35,627.211 | +91.35% | 11/11 |
+| replace 256 | 134,780.449 | 11,283.654 | +91.63% | 11/11 |
+| import priority 1024 | 494,375.000 | 40,990.778 | +91.71% | 11/11 |
+| import alias 64 | 5,138.353 | 402.513 | +92.17% | 11/11 |
+| cycle 512 | 530,470.800 | 41,175.000 | +92.24% | 11/11 |
+| import single 64 | 5,073.179 | 387.288 | +92.37% | 11/11 |
+| set defaults wide | 989.333 | 75.000 | +92.42% | 11/11 |
+| replace 1024 | 644,239.000 | 48,041.684 | +92.54% | 11/11 |
+| compile aliases 128 | 2,707,979.250 | 199,916.500 | +92.62% | 11/11 |
+| import aliases single 1024 | 68,527.778 | 4,699.000 | +93.14% | 11/11 |
+| import aliases single 256 | 16,275.641 | 1,086.538 | +93.32% | 11/11 |
+| all 256 | 73,847.218 | 4,921.474 | +93.34% | 11/11 |
+| import resource 256 | 19,686.974 | 1,185.897 | +93.98% | 11/11 |
+| import resource 1024 | 81,338.000 | 4,555.556 | +94.40% | 11/11 |
+| import single 1024 | 82,625.000 | 4,564.778 | +94.48% | 11/11 |
+| import single 256 | 19,537.410 | 1,076.923 | +94.49% | 11/11 |
+| set requirements plain | 3,192.442 | 172.946 | +94.58% | 11/11 |
+| import alias 256 | 19,490.385 | 1,014.949 | +94.79% | 11/11 |
+| absent chain 128 | 39,921.053 | 2,032.895 | +94.91% | 11/11 |
+| route chain 128 | 48,278.526 | 2,399.105 | +95.03% | 11/11 |
+| all 1024 | 396,631.579 | 18,747.842 | +95.27% | 11/11 |
+| common prefix long | 47,190.267 | 2,207.700 | +95.32% | 11/11 |
+| import alias 1024 | 80,425.889 | 3,476.778 | +95.68% | 11/11 |
+| route chain 512 | 520,416.600 | 9,154.200 | +98.24% | 11/11 |
+| absent chain 512 | 515,920.900 | 8,854.200 | +98.28% | 11/11 |
 
 </details>
 
@@ -2660,33 +2660,33 @@ DependencyInjection · 2026-12-25 · [`3bf02c2b73`](https://github.com/taciclei/
 
 ### container-service
 
-DependencyInjection · 2026-12-25 · [`3bf02c2b73`](https://github.com/taciclei/symfony/commit/3bf02c2b734d89be4de47a1568292034da6b3722) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-service.json)
+DependencyInjection · 2026-12-30 · [`b98046594b`](https://github.com/taciclei/symfony/commit/b98046594b1c9d99cc0fb624c99162ee69a22e83) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-service.json)
 
 <details>
 <summary>All 20 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| shared | 36.778 | 31.040 | +15.60% | 15/15 |
-| overlap | 36.714 | 30.884 | +15.88% | 15/15 |
-| binary | 36.925 | 30.914 | +16.28% | 15/15 |
-| default shared | 36.791 | 28.547 | +22.41% | 15/15 |
-| lazy | 242.086 | 183.079 | +24.37% | 15/15 |
-| declared | 239.121 | 177.912 | +25.60% | 15/15 |
-| aliased factory | 107.039 | 79.241 | +25.97% | 15/15 |
-| factory | 105.271 | 76.871 | +26.98% | 15/15 |
-| default declared | 239.196 | 174.282 | +27.14% | 15/15 |
-| numeric | 58.553 | 38.415 | +34.39% | 15/15 |
-| alias | 59.497 | 38.975 | +34.49% | 15/15 |
-| self | 60.371 | 38.111 | +36.87% | 15/15 |
-| default alias | 60.246 | 36.447 | +39.50% | 15/15 |
-| own | 61.428 | 33.971 | +44.70% | 15/15 |
-| default own | 60.940 | 31.215 | +48.78% | 15/15 |
-| missing | 175.363 | 43.062 | +75.44% | 15/15 |
-| skipped | 174.471 | 40.644 | +76.70% | 15/15 |
-| unknown | 173.681 | 40.118 | +76.90% | 15/15 |
-| null | 173.983 | 38.406 | +77.93% | 15/15 |
-| empty | 167.966 | 33.413 | +80.11% | 15/15 |
+| binary | 36.362 | 31.351 | +13.78% | 15/15 |
+| overlap | 36.515 | 31.028 | +15.03% | 15/15 |
+| shared | 36.734 | 30.969 | +15.69% | 15/15 |
+| default shared | 36.430 | 29.083 | +20.17% | 15/15 |
+| lazy | 240.877 | 186.432 | +22.60% | 15/15 |
+| declared | 239.073 | 182.777 | +23.55% | 15/15 |
+| default declared | 238.217 | 178.558 | +25.04% | 15/15 |
+| aliased factory | 105.756 | 78.419 | +25.85% | 15/15 |
+| factory | 105.198 | 75.853 | +27.89% | 15/15 |
+| numeric | 57.655 | 38.371 | +33.45% | 15/15 |
+| alias | 58.930 | 39.212 | +33.46% | 15/15 |
+| default alias | 59.251 | 37.900 | +36.04% | 15/15 |
+| self | 60.484 | 37.863 | +37.40% | 15/15 |
+| own | 60.628 | 33.774 | +44.29% | 15/15 |
+| default own | 60.862 | 31.605 | +48.07% | 15/15 |
+| missing | 174.455 | 43.386 | +75.13% | 15/15 |
+| skipped | 174.469 | 42.056 | +75.89% | 15/15 |
+| unknown | 172.841 | 41.261 | +76.13% | 15/15 |
+| null | 172.889 | 39.414 | +77.20% | 15/15 |
+| empty | 167.536 | 33.743 | +79.86% | 15/15 |
 
 </details>
 
@@ -3183,14 +3183,14 @@ HttpFoundation · 2026-12-28 · [`fbddfe7693`](https://github.com/taciclei/symfo
 
 ### container-calls
 
-DependencyInjection · 2026-12-27 · [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/container-calls.json)
+DependencyInjection · 2026-12-30 · [`b98046594b`](https://github.com/taciclei/symfony/commit/b98046594b1c9d99cc0fb624c99162ee69a22e83) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/container-calls.json)
 
 <details>
 <summary>All 1 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| sharedService | 55.767 | 83.013 | 43.808 | +21.44% | 11/11 |
+| sharedService | 57.987 | 58.267 | 45.400 | +21.71% | 11/11 |
 
 </details>
 
@@ -3251,17 +3251,17 @@ Validator · 2026-12-28 · [`fbddfe7693`](https://github.com/taciclei/symfony/co
 
 ### property-calls
 
-PropertyAccess · 2026-12-27 · [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/property-calls.json)
+PropertyAccess · 2026-12-30 · [`b98046594b`](https://github.com/taciclei/symfony/commit/b98046594b1c9d99cc0fb624c99162ee69a22e83) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/property-calls.json)
 
 <details>
 <summary>All 4 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| readProperty | 231.608 | 231.946 | 231.579 | +0.01% | 5/11 |
-| parsePath | 1,246.771 | 1,239.550 | 1,240.500 | +0.50% | 6/11 |
-| readNested | 978.087 | 983.546 | 362.450 | +62.94% | 11/11 |
-| readIndex | 841.492 | 837.971 | 156.950 | +81.35% | 11/11 |
+| parsePath | 1,259.204 | 1,266.504 | 1,262.017 | -0.22% | 6/11 |
+| readProperty | 232.379 | 230.646 | 108.250 | +53.42% | 11/11 |
+| readNested | 1,003.987 | 952.342 | 155.713 | +84.49% | 11/11 |
+| readIndex | 845.379 | 828.933 | 126.333 | +85.06% | 11/11 |
 
 </details>
 
@@ -3375,21 +3375,21 @@ ObjectMapper · 2026-12-27 · [`00ae85efd8`](https://github.com/taciclei/symfony
 
 ### uid-calls
 
-Uid · 2026-12-27 · [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/uid-calls.json)
+Uid · 2026-12-30 · [`b98046594b`](https://github.com/taciclei/symfony/commit/b98046594b1c9d99cc0fb624c99162ee69a22e83) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/uid-calls.json)
 
 <details>
 <summary>All 8 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| uuidFromBinary | 539.792 | 550.333 | 429.262 | +20.48% | 11/11 |
-| ulidFromBinary | 529.800 | 521.796 | 226.488 | +57.25% | 11/11 |
-| uuidToBase32 | 506.917 | 499.454 | 207.062 | +59.15% | 11/11 |
-| uuidFromBase58 | 1,462.171 | 1,462.254 | 506.867 | +65.33% | 11/11 |
-| ulidToRfc4122 | 592.933 | 592.183 | 154.421 | +73.96% | 11/11 |
-| ulidToBinary | 404.117 | 398.804 | 94.675 | +76.57% | 11/11 |
-| uuidToBase58 | 1,658.558 | 1,635.783 | 230.192 | +86.12% | 11/11 |
-| list100 | 271,215.420 | 266,902.920 | 36,898.750 | +86.40% | 11/11 |
+| ulidFromBinary | 536.321 | 543.854 | 140.800 | +73.75% | 11/11 |
+| uuidToBase32 | 516.792 | 511.212 | 128.562 | +75.12% | 11/11 |
+| uuidFromBinary | 555.017 | 509.375 | 132.571 | +76.11% | 11/11 |
+| ulidToRfc4122 | 600.558 | 608.204 | 132.242 | +77.98% | 11/11 |
+| ulidToBinary | 416.042 | 409.396 | 76.400 | +81.64% | 11/11 |
+| uuidFromBase58 | 1,497.321 | 1,452.846 | 151.208 | +89.90% | 11/11 |
+| list100 | 282,683.340 | 275,117.090 | 26,423.330 | +90.65% | 11/11 |
+| uuidToBase58 | 1,721.688 | 1,681.192 | 147.208 | +91.45% | 11/11 |
 
 </details>
 
