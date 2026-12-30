@@ -28,6 +28,8 @@ The version and the variant of a UUID were also compared for all the values of t
 
 `Uuid::fromString()` now loads the class of the result only. It used to load the classes of the lower versions as well.
 
+The first conversion of a binary identifier no longer loads `BinaryUtil` to look for the extension. In PHP-FPM, this load took about 14,000 instructions per request, with and without the extension.
+
 ## Measurements
 
 Medians from the [performance report](PERFORMANCE.md#uid-calls), on an Apple silicon machine with PHP 8.5.6:
@@ -57,4 +59,6 @@ Instructions per call of a closure, which itself takes about 300 of them, with O
 | `Ulid::fromString()`, base 32 | 5,264 | 5,272 | 1,710 |
 | `Ulid::toBinary()` | 6,701 | 1,411 | 1,033 |
 
-"Before" is the extension without the functions that create the objects. Without OPcache, some calls take up to 5% more instructions than the original: `new UuidV7()`, `toBinary()` and a few others without the extension, and the errors of short texts with it.
+"Before" is the extension without the functions that create the objects. Without OPcache, some calls take up to 5% more instructions than the original: `new UuidV7()`, `toBinary()` and a few others without the extension, and the errors of short texts with it. The conversions of a `Ulid` or of a subclass can take up to 10% more than with the previous extension, but fewer than the original.
+
+When a request reads a nil identifier only, once to three times, the extension takes about 600 more instructions than PHP to find the class, or 0.6% of the cost of loading the classes. PHP loads no other class for these identifiers, so there is less to save.
