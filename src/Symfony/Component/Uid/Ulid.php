@@ -108,7 +108,7 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
             if (36 === \strlen($ulid) && preg_match('{^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$}Di', $ulid)) {
                 $ulid = hex2bin(strtr($ulid, ['-' => '']));
             } elseif (22 === \strlen($ulid) && 22 === strspn($ulid, BinaryUtil::BASE58[''])) {
-                if (!(BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) || null === $converted = symfony_rust_uid_convert($ulid, 16)) {
+                if (!(\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uid_convert')) || null === $converted = symfony_rust_uid_convert($ulid, 16)) {
                     $converted = str_pad(BinaryUtil::fromBase($ulid, BinaryUtil::BASE58), 16, "\0", \STR_PAD_LEFT);
                 }
                 $ulid = $converted;
@@ -123,7 +123,7 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
             return new NilUlid();
         }
 
-        if (!(BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) || null === $converted = symfony_rust_uid_convert($ulid, 26)) {
+        if (!(\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uid_convert')) || null === $converted = symfony_rust_uid_convert($ulid, 26)) {
             $converted = self::binaryToBase32($ulid);
         }
         $ulid = $converted;
@@ -333,7 +333,7 @@ class Ulid extends AbstractUid implements TimeOrderedUidInterface
 
     private static function binaryToBase32(string $ulid): string
     {
-        if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($ulid, 26)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uid_convert') && null !== $converted = symfony_rust_uid_convert($ulid, 26)) {
             return $converted;
         }
 

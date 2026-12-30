@@ -222,7 +222,7 @@ class Uuid extends AbstractUid
         $inputUuid = $uuid;
         $fromBase58 = false;
         if (22 === \strlen($uuid) && 22 === strspn($uuid, BinaryUtil::BASE58['']) && $format & self::FORMAT_BASE_58) {
-            if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uuid, 36)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uid_convert') && null !== $converted = symfony_rust_uid_convert($uuid, 36)) {
                 return $converted;
             }
 
@@ -232,7 +232,7 @@ class Uuid extends AbstractUid
 
         // base-58 are always transformed to binary string, but they must only be valid when the format is FORMAT_BASE_58
         if (16 === \strlen($uuid) && $format & self::FORMAT_BINARY || $fromBase58 && $format & self::FORMAT_BASE_58) {
-            if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert($uuid, 36)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uid_convert') && null !== $converted = symfony_rust_uid_convert($uuid, 36)) {
                 return $converted;
             }
 
@@ -241,7 +241,7 @@ class Uuid extends AbstractUid
         }
 
         if (26 === \strlen($uuid) && Ulid::isValid($uuid) && $format & self::FORMAT_BASE_32) {
-            if ((BinaryUtil::$useRust ??= \function_exists('symfony_rust_uid_convert')) && null !== $converted = symfony_rust_uid_convert(strtoupper($uuid), 36)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_uid_convert') && null !== $converted = symfony_rust_uid_convert(strtoupper($uuid), 36)) {
                 return $converted;
             }
 
