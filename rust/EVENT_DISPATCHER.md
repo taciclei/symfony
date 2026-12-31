@@ -235,10 +235,14 @@ Instructions per call on macOS with PHP 8.5, against the original PHP and the pr
 
 A listener that throws keeps 10% to 21% more instructions than PHP: the native frame is part of the trace. A listener that takes the event by reference also stays slower.
 
+When Rust refuses a list that is already resolved, `EventDispatcher` now calls these listeners in PHP instead of trying again through three adapters. `ScopedEventDispatcher` reads its own list and calls it without the generic path for subclasses. The [tests](tests/ResolvedReferenceListenerTest.php) run on both backends.
+
 | Instructions per call | PHP | Before | Now |
 | --- | ---: | ---: | ---: |
-| First compiled dispatch, one listener | 10,724 | 10,423 | 10,105 |
-| First compiled dispatch, event already stopped | 5,361 | 5,477 | 5,101 |
+| Listener by reference | 2,313 | 11,709 | 3,003 |
+| Scoped dispatcher, one listener | 4,575 | 10,870 | 3,488 |
+| First compiled dispatch, one listener | 10,291 | 9,921 | 9,331 |
+| First compiled dispatch, event already stopped | 5,192 | 5,104 | 4,724 |
 
 ## Repeated listeners
 

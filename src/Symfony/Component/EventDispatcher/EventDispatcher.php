@@ -61,8 +61,15 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function dispatch(object $event, ?string $eventName = null): object
     {
-        if (\defined('SYMFONY_RUST_ABI_1') && dispatchCached($this, $event, $eventName)) {
-            return $event;
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            if (dispatchCached($this, $event, $eventName)) {
+                return $event;
+            }
+
+            // Rust leaves a resolved list to PHP when a listener takes an argument by reference.
+            if (isset($this->optimized[$eventName ?? $event::class])) {
+                return $this->dispatchScoped($event, $eventName);
+            }
         }
 
         // Keep the userland call frame across listener exceptions under the tracing JIT.
@@ -81,6 +88,20 @@ class EventDispatcher implements EventDispatcherInterface
         $eventName ??= $event::class;
 
         if (\defined('SYMFONY_RUST_ABI_1')) {
+            if ($listeners = $this->optimized[$eventName] ?? null) {
+                $argument = $event;
+                $stoppable = $event instanceof StoppableEventInterface;
+
+                foreach ($listeners as $listener) {
+                    if ($stoppable && $argument->isPropagationStopped()) {
+                        break;
+                    }
+                    $listener($argument, $eventName, $this);
+                }
+
+                return $event;
+            }
+
             // A listener may clone the dispatcher. Never keep property references across its call.
             return symfony_rust_dispatch([$this->listeners], isset($this->optimized) ? [$this->optimized] : [], $this, $event, $eventName, $this->optimizeListeners(...), $this->callListeners(...));
         }
