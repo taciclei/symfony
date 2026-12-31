@@ -138,6 +138,17 @@ impl Violation {
     }
 }
 
+/// The size of the violations after which a list is not read further. With the
+/// "memory_limit" of 128 MiB, Symfony fails before it.
+const VIOLATIONS: usize = 1024 * 1024;
+
+/// Whether a list has too many violations to look for others: a small request
+/// could take all the memory. They have about the same size in a list.
+pub(crate) fn is_full(violations: &[Violation]) -> bool {
+    let last = violations.last();
+    last.is_some_and(|last| violations.len() * (64 + last.property_path.len()) > VIOLATIONS)
+}
+
 /// The place of a value in the payload. Its text is only written for an error.
 #[derive(Clone, Copy)]
 pub enum Path<'a> {

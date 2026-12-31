@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use crate::input::Input;
-use crate::validator::{Constraint, Context, Path, Subject, Violation};
+use crate::validator::{Constraint, Context, Path, Subject, Violation, is_full};
 
 /// What PHP ignores around a number or a boolean.
 const BLANK: [char; 6] = [' ', '\t', '\n', '\r', '\x0b', '\x0c'];
@@ -255,11 +255,17 @@ impl<T: Payload> Payload for Vec<T> {
             Input::List(items) => {
                 for (index, item) in items.into_iter().enumerate() {
                     add(T::read(item, Path::Index(&path, index), reader));
+                    if is_full(&reader.violations) {
+                        return None;
+                    }
                 }
             }
             Input::Map(items) => {
                 for (key, item) in last_values(items) {
                     add(T::read(item, Path::Key(&path, &key), reader));
+                    if is_full(&reader.violations) {
+                        return None;
+                    }
                 }
             }
             Input::Text(text) if reader.converts && text.is_empty() => {}
@@ -275,6 +281,9 @@ impl<T: Payload> Payload for Vec<T> {
     fn validate(&self, path: Path<'_>, violations: &mut Vec<Violation>) {
         for (index, item) in self.iter().enumerate() {
             item.validate(Path::Index(&path, index), violations);
+            if is_full(violations) {
+                break;
+            }
         }
     }
 }

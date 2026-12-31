@@ -6,7 +6,7 @@ mod shop;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use symfony_app::http::header::{AUTHORIZATION, HeaderName, HeaderValue};
+use symfony_app::http::header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue};
 use symfony_app::http::{Method, StatusCode};
 use symfony_app::{App, CurrentUser, Error, Json, Path, Request, Response, Route, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -159,6 +159,39 @@ async fn the_firewall_reads_the_decoded_path() {
     let token = HeaderValue::from_static("Bearer jeton-essai");
     request.headers.insert(AUTHORIZATION, token);
     assert_eq!(shop::app().handle(request).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_small_request_does_not_make_a_huge_answer() {
+    let post = |lines: String| {
+        let mut request = Request::new(Method::POST, "/api/orders");
+        let token = HeaderValue::from_static("Bearer jeton-essai");
+        request.headers.insert(AUTHORIZATION, token);
+        let json = HeaderValue::from_static("application/json");
+        request.headers.insert(CONTENT_TYPE, json);
+        request.body = format!(r#"{{"email":"a@b.c","lines":{lines}}}"#).into();
+        request
+    };
+    let key = "k".repeat(200_000);
+    for lines in [
+        format!("[{}0]", "1,".repeat(300_000)),
+        format!("[{}0]", r#"{"sku":"","quantity":0},"#.repeat(50_000)),
+        format!(
+            r#"{{{}"":0}}"#,
+            (0..20)
+                .map(|i| format!(r#""{key}{i}":1,"#))
+                .collect::<String>()
+        ),
+    ] {
+        let size = lines.len();
+        let response = shop::app().handle(post(lines)).await;
+        assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            response.body.len() < 10_000_000,
+            "{size} {}",
+            response.body.len()
+        );
+    }
 }
 
 #[test]
