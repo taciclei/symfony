@@ -6,6 +6,7 @@ mod error;
 mod extract;
 mod input;
 mod json;
+mod patient;
 mod payload;
 mod request;
 mod response;

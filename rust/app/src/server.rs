@@ -16,6 +16,7 @@ use tokio::net::TcpListener;
 
 use crate::app::{App, log};
 use crate::error::Error;
+use crate::patient::Patient;
 use crate::request::Request;
 use crate::response::Response;
 
@@ -25,6 +26,8 @@ const BODY: usize = 8 * 1024 * 1024;
 const HEADERS: Duration = Duration::from_secs(30);
 /// How long a client can take to send its body.
 const BODY_TIME: Duration = Duration::from_secs(60);
+/// How long a client can stop reading its responses.
+const READING: Duration = Duration::from_secs(30);
 /// How long the open requests can take after the end.
 const SHUTDOWN: Duration = Duration::from_secs(30);
 
@@ -57,7 +60,7 @@ impl<S: Send + Sync + 'static> App<S> {
             let connection = http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(HEADERS)
-                .serve_connection(TokioIo::new(stream), service);
+                .serve_connection(TokioIo::new(Patient::new(stream, READING)), service);
             let connection = connections.watch(connection);
             // An error here is a client that left or that does not speak HTTP.
             tokio::spawn(async move { drop(connection.await) });
