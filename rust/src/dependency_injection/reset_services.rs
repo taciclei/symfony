@@ -7,7 +7,6 @@ use ext_php_rs::ffi::{
     zend_function, zend_hash_str_find, zend_is_true, zend_object, zend_throw_error,
 };
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
-use ext_php_rs::zend::{ExecutorGlobals, ce};
 use std::ffi::CStr;
 use std::ptr::{self, NonNull};
 
@@ -16,7 +15,7 @@ use super::reset_call::custom_proxy;
 use super::reset_loop::{Services, Stopped, run};
 use super::tagged_reset::{Call, tagged};
 use crate::frameless::{Function, arguments, variable};
-use crate::registry::symfony_zend_has_exception;
+use crate::registry::{caught, symfony_zend_has_exception};
 use crate::values::{Probe, packed, probe_key};
 
 /// The calls that a plan holds without an allocation.
@@ -390,17 +389,7 @@ impl Container<'_> {
     /// Keep the first exception. The one of exit() goes through.
     #[cold]
     fn catch(&mut self) -> Result<(), Stopped> {
-        // SAFETY: The executor keeps the pending exception and its class.
-        let catchable = unsafe {
-            ExecutorGlobals::get()
-                .exception
-                .as_ref()
-                .is_some_and(|e| (*e.ce).instance_of(ce::throwable()))
-        };
-        if !catchable {
-            return Err(Stopped);
-        }
-        let Some(mut exception) = ExecutorGlobals::take_exception() else {
+        let Some(mut exception) = caught().map_err(|_| Stopped)? else {
             return Ok(());
         };
         let mut caught = Zval::new();

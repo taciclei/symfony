@@ -1,5 +1,5 @@
 use ext_php_rs::ffi::{
-    ZEND_ACC_PUBLIC, ZEND_ACC_STATIC, zend_call_known_function, zend_property_info,
+    IS_OBJECT, ZEND_ACC_PUBLIC, ZEND_ACC_STATIC, zend_call_known_function, zend_property_info,
 };
 use ext_php_rs::types::ZendObject;
 use ext_php_rs::zend::{ClassEntry, Function};
@@ -27,6 +27,7 @@ const ERRORS: &str = "not_normalizable_value_exceptions";
 const INVALID: &str = r"Symfony\Component\Serializer\Exception\NotNormalizableValueException";
 const UNION: &str = "_union_member";
 const TYPE: &str = r"Symfony\Component\TypeInfo\Type\";
+const NO_PROPERTY: &str = r"Symfony\Component\PropertyAccess\Exception\NoSuchPropertyException";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Scalar {
@@ -468,11 +469,12 @@ impl Denormalizer {
                     let arguments = [copy(value), copy(&class_name), format, context];
                     convert(converter, method, arguments)
                 };
-                let Some(found) = name(c"normalize", &attribute) else {
+                let Some(found) = name(c"normalize", &attribute)? else {
                     return Ok(None);
                 };
                 key = found;
-                if name(c"denormalize", &key).and_then(|name| name.string()) != attribute.string() {
+                if name(c"denormalize", &key)?.and_then(|name| name.string()) != attribute.string()
+                {
                     return Ok(None);
                 }
             }
@@ -619,7 +621,7 @@ impl Denormalizer {
                     copy(&self.base.format),
                     copy(&context),
                 ];
-                match convert(&converter, c"normalize", arguments) {
+                match convert(&converter, c"normalize", arguments)? {
                     Some(key) => key,
                     None => return Ok(None),
                 }
@@ -730,12 +732,12 @@ impl Denormalizer {
                 let arguments = [copy(value), copy(&name), copy(&format), copy(&context)];
                 convert(&converter, method, arguments)
             };
-            let Some(converted) = convert(c"denormalize", key) else {
+            let Some(converted) = convert(c"denormalize", key)? else {
                 return Ok(None);
             };
             attribute = converted;
             if attribute.str() == key.str()
-                && convert(c"normalize", &attribute).and_then(|name| name.string())
+                && convert(c"normalize", &attribute)?.and_then(|name| name.string())
                     != attribute.string()
             {
                 return Ok(None);
@@ -1633,7 +1635,7 @@ fn indexed(items: &ZendHashTable) -> bool {
 
 // Take the pending exception if it belongs to this class.
 fn thrown(class: &str, error: PhpException) -> PhpResult<Zval> {
-    let Some(exception) = ExecutorGlobals::take_exception() else {
+    let Some(exception) = caught()? else {
         return Err(error);
     };
     let expected = ClassEntry::try_find(class).is_some_and(|class| exception.instance_of(class));
@@ -1799,9 +1801,36 @@ fn create(entry: &'static ClassEntry, arguments: &mut [Zval]) -> PhpResult<Zval>
     Ok(result)
 }
 
-// A failed write leaves the property unchanged. PHP repeats it to report it.
+// Whether PHP would convert this object to a string to write it. The attribute
+// is the name of a declared property.
+fn stringable(entry: &ClassEntry, attribute: &Zval, value: &Zval) -> bool {
+    // SAFETY: A live object keeps its class, which owns the descriptors.
+    unsafe {
+        value
+            .object()
+            .and_then(|value| value.ce.as_ref())
+            .is_some_and(|class| !class.__tostring.is_null())
+            && attribute
+                .str()
+                .and_then(|name| entry.properties_info.get(name))
+                .and_then(|info| info.ptr::<zend_property_info>()?.as_ref())
+                .is_some_and(|info| {
+                    info.type_.type_mask & (1 << IS_STRING | 1 << IS_OBJECT) == 1 << IS_STRING
+                })
+    }
+}
+
+// A write that Zend refuses leaves the property unchanged. PHP repeats it to
+// report it.
 fn assign(object: &Zval, attribute: &Zval, value: &Zval) -> PhpResult<bool> {
     let mut target = copy(object);
+    if target
+        .object()
+        .is_some_and(|object| stringable(object.get_class_entry(), attribute, value))
+    {
+        // PHP handles what __toString() throws, and must be the only one to call it.
+        return Ok(false);
+    }
     let mut value = copy(value);
     // SAFETY: Both values are owned here. The caller checked the property.
     unsafe {
@@ -1825,7 +1854,22 @@ fn assign(object: &Zval, attribute: &Zval, value: &Zval) -> PhpResult<bool> {
     if pending_exception().is_ok() {
         return Ok(true);
     }
-    drop(ExecutorGlobals::take_exception());
+    let Some(error) = caught()? else {
+        return Ok(false);
+    };
+    let ignored = ClassEntry::try_find(NO_PROPERTY).is_some_and(|class| error.instance_of(class));
+    let error = error.into_zval(false)?;
+    let refused = is(&error, &["TypeError"])
+        && call(&error, c"getmessage", [])?
+            .zend_str()
+            .is_some_and(|message| message.as_bytes().starts_with(b"Cannot assign "));
+    if refused || ignored {
+        return Ok(ignored);
+    }
+    // PHP code has thrown it, such as an error handler or the destructor of
+    // the previous value. It must not run again.
+    ext_php_rs::exception::throw_object(error)?;
+    pending_exception()?;
     Ok(false)
 }
 

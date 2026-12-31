@@ -11,14 +11,14 @@ use super::{
 use crate::json_streamer::encode::{
     Encoder, is_json_exception, is_list, precision, stops_at_key, write_long,
 };
-use crate::registry::{copy, insert};
+use crate::registry::{caught, copy, insert};
 use crate::values::{Entry, Layout, packed, visit};
 use ext_php_rs::boxed::ZBox;
 use ext_php_rs::exception::{PhpException, PhpResult, throw_object};
 use ext_php_rs::ffi::{IS_FALSE, IS_NULL, IS_TRUE, zend_fetch_function_str, zend_function};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
-use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
+use ext_php_rs::zend::ClassEntry;
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::{CStr, c_char};
@@ -401,9 +401,11 @@ impl Writer<'_> {
         }
     }
 
-    /// Remember the class of an object in a list.
+    /// Remember the class of an object in a list, unless the serializer asks
+    /// a normalizer about each object.
     fn learn(&mut self, value: &Zval, known: impl FnOnce(&ZendObject) -> Option<Known>) {
         if self.run.depth > 0
+            && !self.run.asked
             && let Some(object) = value.object()
             && let Some(known) = known(object)
         {
@@ -473,7 +475,8 @@ impl Writer<'_> {
         self.text.push(b':');
     }
 
-    /// Write the items of an array, each with a comma.
+    /// Write the items of an array, each with a comma. An item can be a
+    /// reference.
     fn items(
         &mut self,
         array: &ZendHashTable,
@@ -491,7 +494,7 @@ impl Writer<'_> {
             if !list {
                 self.key(key, index);
             }
-            error = write(self, value.dereference());
+            error = write(self, value);
             self.text.push(b',');
             error.is_ok()
         });
@@ -551,7 +554,9 @@ impl Writer<'_> {
     fn value(&mut self, value: &Zval) -> PhpResult<bool> {
         let result = if let Some(kind) = kind(value) {
             if self.run.deep(value) {
-                Some(self.run.php(copy(value))?)
+                let result = self.run.php(copy(value))?;
+                self.run.direct.check();
+                Some(result)
             } else {
                 self.run.supported(kind, value)?
             }
@@ -559,7 +564,7 @@ impl Writer<'_> {
             if self.known(value)? {
                 return Ok(false);
             }
-            match self.run.choose(value)? {
+            let result = match self.run.choose(value)? {
                 Choice::Date(normalizer, format, text) => {
                     self.date(&text);
                     if self.run.own_options().next().is_none() {
@@ -573,15 +578,17 @@ impl Writer<'_> {
                     }
                     return Ok(false);
                 }
-                Choice::Result(result) => Some(result),
+                Choice::Result(result) => result,
                 Choice::Plan(normalizer) => match self.run.applicable(value)? {
                     Some((id, plan)) => {
                         self.learn(value, |object| Fields::find(object, copy(&plan)));
                         return self.object(value, id, &plan, &[]).map(|()| false);
                     }
-                    None => Some(self.run.delegate(&normalizer, copy(value))?),
+                    None => self.run.delegate(&normalizer, copy(value))?,
                 },
-            }
+            };
+            self.run.direct.check();
+            Some(result)
         };
         if let Some(result) = result {
             let null = result.is_null();
@@ -598,8 +605,13 @@ impl Writer<'_> {
             self.run.depth += 1;
             self.items(array, |writer, item| {
                 // A reference can lose its value while PHP code runs.
+                let reference = item.is_reference();
                 let item = copy(item);
-                writer.value(&item).map(|_| ())
+                writer.value(&item)?;
+                if reference {
+                    writer.run.release(item);
+                }
+                Ok(())
             })?;
             self.run.depth -= 1;
         }
@@ -638,7 +650,7 @@ impl Writer<'_> {
             }
             let null = if let Some(kind) = kind(value)
                 && kind != ARRAY
-                && self.run.scalars[kind]
+                && self.run.direct.has(kind)
             {
                 self.scalar(value);
                 kind == 0
@@ -665,6 +677,8 @@ impl Writer<'_> {
             self.text.push(b']');
         }
         values.clear();
+        // The end of a value can run a destructor.
+        self.run.direct.check();
         self.spare.push(values);
         Ok(())
     }
@@ -779,7 +793,7 @@ impl Writer<'_> {
             c"json_encode",
             [value, long(self.flags | THROW), long(levels)],
         );
-        let Some(mut error) = ExecutorGlobals::take_exception() else {
+        let Some(mut error) = caught()? else {
             return Ok(Some(json));
         };
         let mut thrown = Zval::new();
@@ -809,7 +823,7 @@ impl Writer<'_> {
             }
             // PHP chains the exception to its own error.
             function(c"json_encode", [copy(last), long(self.flags)]);
-            if let Some(mut error) = ExecutorGlobals::take_exception() {
+            if let Some(mut error) = caught()? {
                 let mut own = Zval::new();
                 own.set_object(&mut error);
                 // SAFETY: The engine takes over this reference to the previous

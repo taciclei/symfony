@@ -53,6 +53,8 @@ In the requests above, the list of 30 products now takes 87.7 µs, against 109.5
 
 A random comparison of 440,000 calls with inherited, shadowed, hooked, lazy and mistyped properties, several kinds of dates and custom normalizers found no difference with PHP. The [tests](tests/NormalizedListTest.php) run on both backends.
 
+A list remembers the kinds of values that [no normalizer supports](src/serializer/direct.rs). PHP publishes an empty answer before it has asked the normalizers, so another fiber can complete it while the list runs: Rust compares the answers after each call to PHP and forgets what it knew if they changed. `serialize()` remembers the plan of a class only when the answer of its normalizer is cached. `exit()` and the destruction of a suspended fiber pass through Rust without becoming an exception. The tests of [fibers](tests/FiberListTest.php), [destructors](tests/FiberDestructorTest.php) and [exits](tests/UncatchableExitTest.php) run on both backends.
+
 ## Normalizers that extend AbstractObjectNormalizer
 
 The plans above need an exact `ObjectNormalizer`. Other normalizers, such as those of API Platform, extend `AbstractObjectNormalizer` and override some of its methods. [One call to Rust](src/serializer/attributes.rs) per object runs their two loops. It calls `getAttributeValue()`, the normalizers and the name converter in the same order as PHP, with the same arguments. It replaces the steps between them:
@@ -289,7 +291,7 @@ A random comparison of 74,000 sequences with PHP, 64,000 of them with these opti
 
 An object of 8 properties with one invalid value takes 5.3 µs instead of 38.9 in PHP and 39.7 before. Without error collection, the exception takes 4.8 µs instead of 12.6. PHP then stops at the first invalid value. If more than about 32 values follow it, Rust leaves the object to PHP instead of preparing them, which costs 4% to 5% more processor instructions than PHP alone. A list of 1,000 integers whose last one is invalid takes 36 µs instead of 41 in PHP and 72 before.
 
-A random comparison of 200,000 sequences with discriminator maps, invalid values and missing arguments found the same results, errors and order of the calls, with one exception. A `cache_key` given by the application, and used for several groups, can return the attributes in another order. The [tests](tests/InvalidValuesTest.php) of the values and [those of the maps](tests/DiscriminatorMapTest.php) run on both backends.
+A random comparison of 200,000 sequences with discriminator maps, invalid values and missing arguments found the same results, errors and order of the calls, with one exception. A `cache_key` given by the application, and used for several groups, can return the attributes in another order, or those of the current groups where PHP repeats the ones of the first call. The [tests](tests/InvalidValuesTest.php) of the values and [those of the maps](tests/DiscriminatorMapTest.php) run on both backends.
 
 ## Forms, query strings, XML and CSV
 
