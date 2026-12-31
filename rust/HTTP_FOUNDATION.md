@@ -4696,7 +4696,7 @@ Measure only after semantic parity is established, using Composer and OPcache in
 Several public calls refused the native path late, or used it for nothing. The cheap test now comes first:
 
 - `HeaderBag` only tries the native Cache-Control change for a response, the only bag that supports it.
-- `FileBag` looks at the first upload before asking Rust to read all of them.
+- `FileBag` looks at the first upload before asking Rust to read all of them. It checks it inside the loop: the function JIT of PHP never leaves a `foreach` whose body is only a `break`.
 - `HeaderUtils::split()` and `unquote()` call the PCRE functions directly, as Symfony does. An empty list never reaches Rust.
 - `UriSigner` only builds its callbacks for a clock, an expiration object or a function of the namespace. The first signature of a request no longer pays for them.
 - `Response::isCacheable()` answers for an uncacheable status before reading the headers. The call still takes 1,612 instructions, against 1,801 before and 1,423 in PHP.
