@@ -96,6 +96,12 @@ impl Router {
 
     pub(crate) fn find(&self, method: &Method, path: &str, encoded: &str) -> Match {
         let path = if path.is_empty() { "/" } else { path };
+        // The expressions of Symfony never match a path that is not UTF-8.
+        if path.contains(char::REPLACEMENT_CHARACTER)
+            && String::from_utf8(percent_decode(encoded.as_bytes())).is_err()
+        {
+            return Match::NotFound;
+        }
         let mut allowed = Vec::new();
         if let Some((route, parameters)) = self.search(method, path, &mut allowed) {
             return Match::Found { route, parameters };

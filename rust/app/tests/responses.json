@@ -1903,5 +1903,58 @@
             "content-type": "application/json"
         },
         "body": "{\"code\":\"abc\",\"name\":\"ab\",\"ratio\":2.225073858507201e-308,\"active\":true,\"tags\":[\"a\"],\"title\":\"none\",\"rank\":null,\"short\":\"a@b.c\",\"price\":null,\"pair\":null,\"one\":\"\",\"level\":1}"
+    },
+    "path: not UTF-8, /check/words/%C3": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "path: not UTF-8, /check/words/a%C3%28": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "path: not UTF-8, /api/products/%FF/": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "path: not UTF-8, /%FF": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "path: not UTF-8 with a wrong method": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "word: replacement character": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "{\"word\":\"\\ufffd\",\"url\":\"\\/check\\/words\\/%EF%BF%BD?q=%EF%BF%BD\"}"
     }
 }

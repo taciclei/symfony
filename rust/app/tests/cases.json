@@ -1812,5 +1812,52 @@
    "Content-Type": "application/json"
   },
   "body": "{\"code\":\"abc\",\"name\":\"ab\",\"ratio\":2.2250738585072011e-308,\"active\":true,\"tags\":[\"a\"]}"
+ },
+ "path: not UTF-8, /check/words/%C3": {
+  "method": "GET",
+  "uri": "/check/words/%C3",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: not UTF-8, /check/words/a%C3%28": {
+  "method": "GET",
+  "uri": "/check/words/a%C3%28",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: not UTF-8, /api/products/%FF/": {
+  "method": "GET",
+  "uri": "/api/products/%FF/",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: not UTF-8, /%FF": {
+  "method": "GET",
+  "uri": "/%FF",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: not UTF-8 with a wrong method": {
+  "method": "POST",
+  "uri": "/check/words/%C3",
+  "headers": {
+   "Accept": "application/json"
+  },
+  "body": ""
+ },
+ "word: replacement character": {
+  "method": "GET",
+  "uri": "/check/words/%EF%BF%BD",
+  "headers": {
+   "Accept": "application/json"
+  }
  }
 }
