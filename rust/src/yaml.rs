@@ -248,8 +248,9 @@ fn ends(rest: &str) -> Option<()> {
     (text.is_empty() || (text.len() < rest.len() && text.starts_with('#'))).then_some(())
 }
 
-/// Reads a key and its colon. The remaining text starts after the colon.
-fn name(text: &str) -> Option<(Cow<'_, str>, bool, &str)> {
+/// Reads a key and its colon. The remaining text starts after the colon. PHP
+/// ends a plain key at its first colon in a flow mapping, and rejects "a:b: 1".
+fn name(text: &str, flow: bool) -> Option<(Cow<'_, str>, bool, &str)> {
     if matches!(text.as_bytes().first()?, b'"' | b'\'') {
         let (name, rest) = quoted(text)?;
         return Some((name, true, rest.strip_prefix(':')?));
@@ -258,9 +259,12 @@ fn name(text: &str) -> Option<(Cow<'_, str>, bool, &str)> {
         return None;
     }
     let bytes = text.as_bytes();
-    let end = (0..bytes.len()).find(|at| {
-        bytes[*at] == b' ' || (bytes[*at] == b':' && bytes.get(at + 1).is_none_or(|b| *b == b' '))
-    })?;
+    let last = |at: usize| bytes.get(at + 1).is_none_or(|b| *b == b' ');
+    let end = (0..bytes.len())
+        .find(|at| bytes[*at] == b' ' || (bytes[*at] == b':' && (flow || last(*at))))?;
+    if flow && !last(end) {
+        return None;
+    }
     let plain = &text[..end];
     let odd = |b| {
         matches!(
@@ -276,6 +280,9 @@ fn name(text: &str) -> Option<(Cow<'_, str>, bool, &str)> {
 /// A plain key must keep its text, or be an integer.
 fn plain_key(text: &str) -> Option<Key<'_>> {
     let value = evaluate(text)?;
+    if text.as_bytes()[0].is_ascii_alphabetic() {
+        return value.is_string().then_some(Key::Name(text));
+    }
     // PHP writes some numbers in another way, such as 0x10 or 1_000.
     let same = value.is_long() && integer(text).is_some()
         || value
@@ -316,11 +323,7 @@ fn flow(text: &str, depth: usize, tags: bool) -> Option<Read<'_>> {
         }
         let mut entry = None;
         if mapping {
-            let (text, quoted, after) = name(rest)?;
-            // PHP ends a plain key at its first colon and rejects "a:b: 1" here.
-            if !quoted && text.contains(':') {
-                return None;
-            }
+            let (text, quoted, after) = name(rest, true)?;
             entry = Some((text, quoted));
             rest = after.trim_start_matches(' ');
         }
@@ -346,9 +349,8 @@ fn flow(text: &str, depth: usize, tags: bool) -> Option<Read<'_>> {
                     || text.contains(['"', '\'', '[', ']', '{', '}'])
                     // PHP rejects ":#", where it does not see a comment.
                     || text.contains('#') && (text.contains(" #") || text.contains(":#"))
-                    || [" !", " &", " *"]
-                        .iter()
-                        .any(|mark| text.contains(mark))
+                    || text.contains(' ')
+                        && [" !", " &", " *"].iter().any(|mark| text.contains(mark))
                 {
                     return None;
                 }
@@ -462,7 +464,7 @@ impl<'a> Document<'a> {
                 return None;
             }
             self.advance()?;
-            let value = if name(text).is_some() {
+            let value = if name(text, false).is_some() {
                 let inner = indent + line.text.len() - text.len();
                 self.mapping(inner, text, depth + 1)?
             } else {
@@ -486,7 +488,7 @@ impl<'a> Document<'a> {
         let mut values = ZendHashTable::new();
         let mut text = text;
         loop {
-            let (label, quoted, rest) = name(text)?;
+            let (label, quoted, rest) = name(text, false)?;
             let value = rest.trim_start_matches(' ');
             if !value.is_empty() && value.len() == rest.len() {
                 return None;
