@@ -104,25 +104,23 @@ final class ControllerArgumentsEvent extends KernelEvent
         $arguments = $this->arguments;
         $reflector = $this->controllerEvent->getControllerReflector();
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            if (\ReflectionFunction::class === $reflector::class) {
-                // Avoid converting an empty signature to a closure. A single
-                // default can run application code and must be read only once.
-                if (!$arguments) {
-                    switch ($reflector->getNumberOfParameters()) {
-                        case 0:
-                            return $this->namedArguments = [];
-                        case 1:
-                            $param = $reflector->getParameters()[0];
-                            if ($param->isDefaultValueAvailable()) {
-                                return $this->namedArguments = [$param->name => $param->getDefaultValue()];
-                            }
-
-                            return $this->namedArguments = $param->isVariadic() ? [$param->name => []] : [];
-                    }
+            // Avoid converting an empty signature to a closure. A single
+            // default can run application code and must be read only once.
+            if (!$arguments && 2 > $i = $reflector->getNumberOfParameters()) {
+                if (!$i) {
+                    return $this->namedArguments = [];
                 }
+                if (\ReflectionFunction::class === $reflector::class) {
+                    $param = $reflector->getParameters()[0];
+                    if ($param->isDefaultValueAvailable()) {
+                        return $this->namedArguments = [$param->name => $param->getDefaultValue()];
+                    }
+
+                    return $this->namedArguments = $param->isVariadic() ? [$param->name => []] : [];
+                }
+                $namedArguments = resolveNames($reflector, $arguments);
+            } elseif (\ReflectionFunction::class === $reflector::class) {
                 $namedArguments = resolveNames($reflector->getClosure(), $arguments);
-            } elseif (!$arguments && !$reflector->getNumberOfParameters()) {
-                return $this->namedArguments = [];
             } else {
                 $namedArguments = resolveNames($reflector, $arguments);
             }
