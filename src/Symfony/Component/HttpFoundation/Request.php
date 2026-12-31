@@ -1185,8 +1185,6 @@ class Request
             if ($this !== $scheme = readNetwork($this, 'scheme')) {
                 return $scheme;
             }
-
-            return symfony_rust_request_scheme($this);
         }
 
         return $this->isSecure() ? 'https' : 'http';

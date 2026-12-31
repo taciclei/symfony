@@ -88,8 +88,11 @@ extern "C" fn symfony_event_sort(
     registry: &mut Zval,
     sorted: &mut Zval,
     removed: &Zval,
-    name: &Zval,
+    name: Option<&Zval>,
 ) -> bool {
+    let Some(name) = name else {
+        return false;
+    };
     let plain = !contains(removed, name).unwrap_or(true)
         && sorted
             .array()

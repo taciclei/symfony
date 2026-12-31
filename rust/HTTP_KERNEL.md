@@ -564,6 +564,10 @@ With preload, the cached storefront took 1.471 ms on pinned PHP and 1.345 ms wit
 
 Each round used 54 sequences with the PHP container, Doctrine ORM, SQLite and Twig. The application also passed cache generation, reuse, invalidation and reuse after rebuilding across four backend sequences in both preload settings. These are whole application measurements. The individual status decision accounts for only part of the kernel work.
 
+## Named arguments of an empty signature
+
+`ControllerArgumentsEvent::getNamedArguments()` counts the parameters before looking at the kind of reflector. An empty signature without arguments takes 2,897 instructions, against 2,952 before and 2,868 in PHP.
+
 ## HTTP cache variants
 
 [Store](../src/Symfony/Component/HttpKernel/HttpCache/Store.php) keeps every variant of a page in one serialized list. [Rust](src/http_kernel/cache_store.rs) reads this list without building PHP arrays, applies the `Vary` header of each entry and returns only the matching entry for PHP to restore. It reads the whole list, so damaged metadata stays a miss. Numeric names, null `Vary` lines and any other format go to the PHP loop.

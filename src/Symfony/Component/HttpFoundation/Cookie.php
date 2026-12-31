@@ -257,10 +257,10 @@ class Cookie
     public function withPath(string $path): static
     {
         self::validateAttribute('path', $path);
-        self::validateNamePrefix($this->name, $this->secure, $this->domain, \defined('SYMFONY_RUST_ABI_1') ? symfony_rust_cookie_path($path, false) : ('' === $path ? '/' : $path), $this->httpOnly);
+        self::validateNamePrefix($this->name, $this->secure, $this->domain, '' === $path ? '/' : $path, $this->httpOnly);
 
         $cookie = clone $this;
-        $cookie->path = \defined('SYMFONY_RUST_ABI_1') ? symfony_rust_cookie_path($path, false) : ('' === $path ? '/' : $path);
+        $cookie->path = '' === $path ? '/' : $path;
 
         return $cookie;
     }

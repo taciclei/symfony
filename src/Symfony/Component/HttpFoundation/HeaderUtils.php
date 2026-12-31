@@ -134,7 +134,7 @@ class HeaderUtils
      */
     public static function toString(array $assoc, string $separator): string
     {
-        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('implode') && !\function_exists(__NAMESPACE__.'\implode')) {
+        if ($assoc && \defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $output = symfony_rust_header_utils_join($assoc, $separator)) {
                 return $output;
             }

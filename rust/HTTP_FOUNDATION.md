@@ -4691,6 +4691,32 @@ Run the complete original component suite for each slice, with new boundary test
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
 Measure only after semantic parity is established, using Composer and OPcache in both backends.
 
+## Uncommon inputs
+
+Several public calls refused the native path late, or used it for nothing. The cheap test now comes first:
+
+- `HeaderBag` only tries the native Cache-Control change for a response, the only bag that supports it.
+- `FileBag` looks at the first upload before asking Rust to read all of them. It checks it inside the loop: the function JIT of PHP never leaves a `foreach` whose body is only a `break`.
+- An empty list given to `HeaderUtils::toString()` never reaches Rust.
+- `UriSigner` only builds its callbacks for a clock, an expiration object or a function of the namespace. The first signature of a request no longer pays for them.
+- `Response::isCacheable()` answers for an uncacheable status before reading the headers. The call still takes 1,612 instructions, against 1,801 before and 1,423 in PHP.
+- `setEtag()` leaves the other headers in place when the current Cache-Control line is already the default one.
+- `ServerBag` decodes Basic credentials like `base64_decode()` in its lenient mode, so an invalid text no longer repeats the extraction in PHP.
+- A parameter that is an object is named from its class, without a call.
+
+Instructions per call on macOS with PHP 8.5, against the original PHP and the previous extension:
+
+| Call | PHP | Before | Now |
+| --- | ---: | ---: | ---: |
+| Object in a bag with a hook | 8,301 | 9,199 | 7,355 |
+| Default entity tag | 10,733 | 11,583 | 8,591 |
+| Invalid Basic credentials | 4,590 | 7,241 | 3,266 |
+| Empty `toString()` | 1,298 | 2,983 | 1,344 |
+| Signature of a reserved parameter | 14,086 | 33,397 | 17,621 |
+| Invalid upload | 9,861 | 11,088 | 10,283 |
+
+Subclasses of `Request` and `HeaderBag`, and parameter bags with a hook that hold no error, keep their previous cost.
+
 ## CI findings
 
 On InputBag revision `6a10dd2b64`, the [pull-request native workflow](https://github.com/taciclei/symfony/actions/runs/48152129229) passed Rust quality, complete component and integration comparisons, and normal/authoritative CLI/FPM checks.

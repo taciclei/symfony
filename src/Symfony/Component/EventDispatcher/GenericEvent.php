@@ -54,7 +54,7 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
 
     private function getArgumentScoped(string $key): mixed
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
+        if (self::class !== $this::class && \defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_generic_get($this, $key, fn () => $this->arguments, static fn ($key) => throw new \InvalidArgumentException(\sprintf('Argument "%s" not found.', $key)));
         }
 
@@ -99,10 +99,6 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
 
     private function hasArgumentScoped(string $key): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_generic_has($this->arguments, $key);
-        }
-
         return \array_key_exists($key, $this->arguments);
     }
 
@@ -135,12 +131,6 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
      */
     public function offsetUnset(mixed $key): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_generic_unset($this, $key, function ($key) { unset($this->arguments[$key]); });
-
-            return;
-        }
-
         if ($this->hasArgument($key)) {
             unset($this->arguments[$key]);
         }

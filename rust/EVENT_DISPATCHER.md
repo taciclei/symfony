@@ -213,6 +213,26 @@ A by-reference parameter, a magic, static or inaccessible method and a generator
 
 The tests of the [first](tests/CompiledFirstDispatchTest.php) and [following](tests/CompiledRepeatedDispatchTest.php) dispatches run on both backends. A local comparison of 100,000 random dispatchers, with nested dispatches, exceptions and shutdowns, found 8 differences, against 6,900 with the previous extension. PHP forgets some listeners when the locator, or a nested dispatch of the same event, shuts the dispatcher down in the middle of a first dispatch. Rust can run them all.
 
+## Uncommon calls
+
+A native call only pays off when it replaces more work than it adds. These calls now run the PHP of Symfony, because Rust was slower for them: `addListener()`, `removeListener()`, `addSubscriber()` and `shutdown()` of a compiled dispatcher, every read of a `ScopedEventDispatcher`, and the deletion of an argument of a `GenericEvent`. The functions of the extension are still registered for older sources.
+
+Rust now answers `hasListeners()` without a name, unless a subclass can override that call, and `getListenerPriority()` for an array. A lazy listener still resolves in PHP order.
+
+A dispatch of a compiled event that fails keeps its wrappers in memory from the second failure, as PHP does from the first one. The first failure costs nothing more.
+
+Instructions per call on macOS with PHP 8.5, against the original PHP and the previous extension:
+
+| Call | PHP | Before | Now |
+| --- | ---: | ---: | ---: |
+| Every listener of a dispatcher | 4,821 | 30,415 | 5,485 |
+| `hasListeners()` without a name | 2,466 | 12,098 | 1,032 |
+| Priority of an array | 2,389 | 6,236 | 1,635 |
+| Add and remove a listener | 4,626 | 6,321 | 4,680 |
+| Compiled event that fails again | 8,502 | 15,329 | 9,375 |
+
+A listener that throws keeps 10% to 21% more instructions than PHP: the native frame is part of the trace. A listener that takes the event by reference also stays slower.
+
 ## Repeated listeners
 
 Rust groups consecutive registrations of the same closure by object identity. It resolves every group before the first call. By-reference parameters, references in the list, generators, deprecated targets and unsupported handlers return the entire list to the scoped dispatcher. Up to 32 entries use stack storage. Zend allocates temporary storage for 33 to 4,096 entries and frees it after the traversal. Longer lists use the general dispatcher.

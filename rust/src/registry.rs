@@ -429,8 +429,8 @@ fn next_entry<'a>(list: &'a ZendHashTable, index: &mut u32) -> Option<(i64, &'a 
         .map(|entry| (key, entry.dereference()))
 }
 
-// Arrays and deferred removals may resolve lazy factories. The borrowed
-// traversal handles only comparisons which cannot enter user code.
+// Lazy factories and deferred removals need the general traversal. This
+// borrowed one handles only comparisons which cannot enter user code.
 #[unsafe(no_mangle)]
 extern "C" fn symfony_event_priority(
     registry: &ZendHashTable,
@@ -439,7 +439,7 @@ extern "C" fn symfony_event_priority(
     needle: &Zval,
     result: &mut Zval,
 ) -> bool {
-    if needle.is_array() {
+    if needle.is_array() && is_lazy(needle) {
         return false;
     }
     let Some(groups) = lookup_string(registry, name) else {
@@ -467,6 +467,8 @@ extern "C" fn symfony_event_priority(
                     // Zend already has an exception. Never retry a failed comparison.
                     Err(_) => return true,
                 }
+            } else if needle.is_array() && is_lazy(item) {
+                return false;
             } else {
                 false
             };
