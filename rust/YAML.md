@@ -2,11 +2,11 @@
 
 [Parser::parse()](../src/Symfony/Component/Yaml/Parser.php) first gives the document to [Rust](src/yaml.rs), which reads it in one pass and builds the PHP array directly. The original parser copies nested blocks and runs regular expressions on each line.
 
-Rust reads block and flow collections, quoted and plain scalars, integers, simple decimals, comments and custom tags such as `!tagged_iterator`. It returns all other documents to the original parser, which also reports all errors:
+Rust reads block and flow collections, quoted and plain scalars, integers, decimals, exponents, octal and hexadecimal numbers, infinities, comments and custom tags such as `!tagged_iterator`. It returns all other documents to the original parser, which also reports all errors:
 
 - `!php/const`, `!php/enum`, `!php/object` and the built-in tags that start with `!!`
 - anchors, aliases, merge keys, block scalars and text on several lines
-- dates, exponents, other number bases and digit separators
+- dates, decimals with digit separators, integers of more than 18 digits, and keys that PHP writes in another way, such as `0x10`
 - tabs, Windows line endings, the byte order mark and most document markers
 - documents that are not a collection, and the `PARSE_OBJECT_FOR_MAP` flag
 
@@ -20,7 +20,13 @@ The [added tests](tests/YamlDocumentTest.php) run on both backends. A local comp
 
 A document with a block scalar, an anchor, an alias or a tag of PHP needs the original parser. A single scan finds these values before Rust reads the document, unless a quote or a comment comes first on the line. Such a document now takes the time of PHP, instead of 4.3% more when the value is at its end. The scan shares its pass with the check of the control characters, which vector instructions made faster: an accepted document of 2 KB takes 5% fewer instructions than before.
 
-A date, an exponent, another base or an error at the end of a long document still costs those 4.3%. An empty document never reaches Rust. The parser reads its nesting limit without another call, which saves 180 instructions for every accepted document.
+A date or an error at the end of a long document still costs those 4.3%. An empty document never reaches Rust. The parser reads its nesting limit without another call, which saves 180 instructions for every accepted document.
+
+## Numbers
+
+Rust evaluates these scalars in the order of `Inline::evaluateScalar()`: `0o644` is 420, `0644` keeps its text, `1_000` is 1000, `1e3` is a float, and `127.0.0.1` or `12:30` are strings. One of them used to return the whole document to PHP. A document of 300 services that ends with such a value takes 0.19 million instructions instead of 4.60, against 4.42 for PHP.
+
+Rust now also refuses `[a:#b]`, which it accepted while PHP reports an error. The [tests](tests/YamlNumberTest.php) run on both backends. A local comparison of 600,000 short documents made of pieces of numbers found no difference.
 
 ## Measurements
 
