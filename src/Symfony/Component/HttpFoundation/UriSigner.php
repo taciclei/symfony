@@ -90,22 +90,22 @@ class UriSigner
             parse_str($url['query'], $params);
         }
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $direct;
-            if ($direct && self::class === $this::class && \is_int($expiration) && isset($this->secrets, $this->hashParameter, $this->expirationParameter)) {
-                $signed = symfony_rust_uri_signed([$url, $params, $this->secrets, $this->hashParameter, $this->expirationParameter, $expiration, $version]);
-                if (null !== $signed) {
-                    return $signed;
-                }
-            }
-        }
-
         if (isset($params[$this->hashParameter])) {
             throw new LogicException(\sprintf('URI query parameter conflict: parameter name "%s" is reserved.', $this->hashParameter));
         }
 
         if (isset($params[$this->expirationParameter])) {
             throw new LogicException(\sprintf('URI query parameter conflict: parameter name "%s" is reserved.', $this->expirationParameter));
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            static $direct;
+            if ($direct && self::class === $this::class && \is_int($expiration) && isset($this->secrets)) {
+                $signed = symfony_rust_uri_signed([$url, $params, $this->secrets, $this->hashParameter, $this->expirationParameter, $expiration, $version]);
+                if (null !== $signed) {
+                    return $signed;
+                }
+            }
         }
 
         if (\defined('SYMFONY_RUST_ABI_1')) {
