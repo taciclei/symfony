@@ -6,7 +6,9 @@ mod shop;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use symfony_app::http::header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue};
+use symfony_app::http::header::{
+    AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HeaderName, HeaderValue,
+};
 use symfony_app::http::{Method, StatusCode};
 use symfony_app::{App, CurrentUser, Error, Json, Path, Request, Response, Route, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -204,6 +206,30 @@ async fn a_panic_of_a_listener_is_an_error_of_its_request() {
         let response = app.handle(get(path)).await;
         assert_eq!(response.status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
         assert_eq!(response.headers["cache-control"], "no-cache, private");
+    }
+}
+
+#[tokio::test]
+async fn a_response_is_prepared_like_the_ones_of_symfony() {
+    let app = App::new(())
+        .route(Route::get("gone", "/gone", async || {
+            Response::json(&()).map(|response| response.with_status(StatusCode::NO_CONTENT))
+        }))
+        .route(Route::get(
+            "cached",
+            "/cached/{x}",
+            async |Path(x): Path<String>| Response::json(&1)?.with_header(CACHE_CONTROL, &x),
+        ));
+    let response = app.handle(get("/gone")).await;
+    assert_eq!(text(&response), "");
+    assert!(!response.headers.contains_key(CONTENT_TYPE));
+    for (value, expected) in [
+        ("no-store, max-age=0", "max-age=0, no-store, private"),
+        ("public,max-age=60", "max-age=60, public"),
+        ("s-maxage=9, max-age=6", "max-age=6, s-maxage=9"),
+    ] {
+        let response = app.handle(get(&format!("/cached/{value}"))).await;
+        assert_eq!(response.headers[CACHE_CONTROL], expected);
     }
 }
 

@@ -44,9 +44,22 @@ impl Response {
         Ok(self)
     }
 
+    /// `Response::prepare()`
+    pub(crate) fn prepare(&mut self) {
+        let empty = matches!(
+            self.status,
+            StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
+        );
+        if empty || self.status.is_informational() {
+            self.body = Bytes::new();
+            self.headers.remove(CONTENT_TYPE);
+        }
+        self.protect();
+    }
+
     /// The default of `ResponseHeaderBag`: a shared cache keeps nothing that
     /// the application did not make public.
-    pub(crate) fn protect(&mut self) {
+    fn protect(&mut self) {
         let value = match self.headers.get(CACHE_CONTROL) {
             // A permanent redirection can be kept, as in RedirectResponse.
             None if self.status == StatusCode::MOVED_PERMANENTLY => return,
@@ -57,7 +70,7 @@ impl Response {
             }
             None => HeaderValue::from_static("no-cache, private"),
             Some(value) => {
-                let mut value = value.to_str().unwrap_or_default().to_owned();
+                let mut value = sorted(value.to_str().unwrap_or_default());
                 let has = |name: &str| {
                     let mut directives = value.split(',');
                     directives.any(|directive| {
@@ -65,10 +78,9 @@ impl Response {
                         directive.trim().eq_ignore_ascii_case(name)
                     })
                 };
-                if has("public") || has("private") || has("s-maxage") {
-                    return;
+                if !(has("public") || has("private") || has("s-maxage")) {
+                    value.push_str(", private");
                 }
-                value.push_str(", private");
                 match HeaderValue::from_str(&value) {
                     Ok(value) => value,
                     Err(_) => HeaderValue::from_static("private"),
@@ -77,6 +89,17 @@ impl Response {
         };
         self.headers.insert(CACHE_CONTROL, value);
     }
+}
+
+/// The directives in their alphabetical order, as `HeaderBag` writes them.
+fn sorted(value: &str) -> String {
+    if value.contains('"') {
+        // A text between quotes can have a comma.
+        return value.to_owned();
+    }
+    let mut directives: Vec<_> = value.split(',').map(str::trim).collect();
+    directives.sort_unstable();
+    directives.join(", ")
 }
 
 /// What a controller can return.

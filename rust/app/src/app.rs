@@ -216,7 +216,7 @@ impl<S: Send + Sync + 'static> App<S> {
         let response = catch_unwind(AssertUnwindSafe(finish));
         let mut response = response
             .unwrap_or_else(|_| Error::http(StatusCode::INTERNAL_SERVER_ERROR).into_response());
-        response.protect();
+        response.prepare();
         response
     }
 
