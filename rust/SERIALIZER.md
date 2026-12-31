@@ -53,6 +53,8 @@ In the requests above, the list of 30 products now takes 87.7 µs, against 109.5
 
 A random comparison of 440,000 calls with inherited, shadowed, hooked, lazy and mistyped properties, several kinds of dates and custom normalizers found no difference with PHP. The [tests](tests/NormalizedListTest.php) run on both backends.
 
+A list remembers the kinds of values that [no normalizer supports](src/serializer/direct.rs). PHP publishes an empty answer before it has asked the normalizers, so another fiber can complete it while the list runs: Rust compares the answers after each call to PHP and forgets what it knew if they changed. `serialize()` remembers the plan of a class only when the answer of its normalizer is cached. `exit()` and the destruction of a suspended fiber pass through Rust without becoming an exception. The tests of [fibers](tests/FiberListTest.php) and [exits](tests/UncatchableExitTest.php) run on both backends.
+
 ## Normalizers that extend AbstractObjectNormalizer
 
 The plans above need an exact `ObjectNormalizer`. Other normalizers, such as those of API Platform, extend `AbstractObjectNormalizer` and override some of its methods. [One call to Rust](src/serializer/attributes.rs) per object runs their two loops. It calls `getAttributeValue()`, the normalizers and the name converter in the same order as PHP, with the same arguments. It replaces the steps between them:
