@@ -36,7 +36,7 @@ The same API over HTTP, in requests per second with four PHP processes behind Ca
 | [Application server](rust/server/README.md), original Symfony | 5,377 | 13,789 | 11,864 |
 | Application server, this fork, with the extension | **16,562** | **17,262** | **18,638** |
 
-**The extension needs a process that keeps the application in memory**, such as the application server of this repository or FrankenPHP in worker mode. PHP-FPM starts the application again for each request: the list gains 27%, one product 5%, and a new order is 3% slower than with the original Symfony. The differences of a few percent are close to the variation between rounds.
+**The extension needs a process that keeps the application in memory**, such as the application server of this repository or FrankenPHP in worker mode. PHP-FPM starts the application again for each request: in this table the list gains 27%, one product 5%, and a new order is 3% slower than with the original Symfony. The extension has since stopped slowing down the start of the kernel. A later run, on a busier computer, gave 23% more requests per second for the list, 2% for one product and 1% for a new order. The differences of a few percent are close to the variation between rounds.
 
 ### Two real applications
 
@@ -103,16 +103,16 @@ These calls were chosen as common uses. All 2,696 measured cases, including the 
 
 | Component | Faster cases | Slower cases | Median time saved |
 | --- | ---: | ---: | ---: |
-| [EventDispatcher](rust/PERFORMANCE.md#event-dispatcher) | 28 of 29 | 1 | 28% |
-| [HttpFoundation](rust/PERFORMANCE.md#http-foundation) | 783 of 787 | 4 | 35% |
-| [Routing](rust/PERFORMANCE.md#routing) | 1102 of 1102 | 0 | 43% |
+| [EventDispatcher](rust/PERFORMANCE.md#event-dispatcher) | 27 of 29 | 2 | 28% |
+| [HttpFoundation](rust/PERFORMANCE.md#http-foundation) | 784 of 787 | 3 | 35% |
+| [Routing](rust/PERFORMANCE.md#routing) | 1101 of 1102 | 1 | 43% |
 | [HttpKernel](rust/PERFORMANCE.md#kernel-events) | 119 of 121 | 2 | 29% |
 | [Config](rust/PERFORMANCE.md#config-resources) | 80 of 81 | 1 | 51% |
 | [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 39% |
 | [Serializer](rust/PERFORMANCE.md#serializer-calls) | 20 of 20 | 0 | 86% |
 | [Validator](rust/PERFORMANCE.md#validator-calls) | 10 of 11 | 1 | 94% |
 | [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 3 of 4 | 1 | 69% |
-| [Yaml](rust/PERFORMANCE.md#yaml-calls) | 3 of 4 | 1 | 47% |
+| [Yaml](rust/PERFORMANCE.md#yaml-calls) | 3 of 4 | 1 | 48% |
 | [JsonPath](rust/PERFORMANCE.md#json-path-calls) | 8 of 8 | 0 | 69% |
 | [JsonStreamer](rust/PERFORMANCE.md#json-streamer-calls) | 9 of 9 | 0 | 51% |
 | [Mime](rust/PERFORMANCE.md#mime-calls) | 5 of 5 | 0 | 39% |
@@ -120,7 +120,7 @@ These calls were chosen as common uses. All 2,696 measured cases, including the 
 | [ObjectMapper](rust/PERFORMANCE.md#object-mapper-calls) | 7 of 7 | 0 | 86% |
 | [Uid](rust/PERFORMANCE.md#uid-calls) | 8 of 8 | 0 | 80% |
 
-The slowest results are the error for an invalid parameter read through a property hook (15% more time), a dispatch without listeners (8%, or 6 ns), the error for an invalid uploaded file (6%) and a controller without arguments (5%, or 5 ns). Starting a kernel takes 10 to 12% more time.
+The slowest results are a YAML text that the original parser must read (4% more time), a controller without arguments (4%, or 4 ns), an empty list of headers (3%, or 3 ns) and writing the metadata of configuration resources (3%). Starting a kernel takes 1% more time with PHP-FPM and 7% more on the command line.
 
 ### Latest changes
 
