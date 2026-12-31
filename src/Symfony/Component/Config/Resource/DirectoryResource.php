@@ -77,6 +77,11 @@ class DirectoryResource implements SelfCheckingResourceInterface
             return false;
         }
 
+        // is_dir() left the time of the directory in the stat cache of PHP
+        if (\defined('SYMFONY_RUST_ABI_1') && !\function_exists(__NAMESPACE__.'\filemtime') && $timestamp < filemtime($this->resource)) {
+            return false;
+        }
+
         $paths = [];
         $mtimes = \defined('SYMFONY_RUST_ABI_1') ? directoryTimes($this->resource, $this->pattern ?: null, $timestamp) : null;
         foreach ($mtimes ?? $this->getMTimes() as $path => $mtime) {

@@ -321,6 +321,10 @@ All 783 original cases and 1,396 assertions passed locally with both backends on
 
 A local comparison matched 1,536 cases across 24 CLI runs with pinned PHP, the PHP adapter and the extension, varying debug mode, JIT and preload. A further 3,200 cases included numeric wrappers and append indices inside groups. Reused PHP-FPM workers agreed on 18,432 observations per backend and preload setting and released two object cycles on each request.
 
+## Changed directory
+
+`DirectoryResource::isFresh()` compares the time of the directory itself in PHP, which already has it after `is_dir()`. A changed directory no longer needs another system call. A function of the namespace named `filemtime` keeps the previous path.
+
 ## Measurements
 
 Run the [key benchmark](benchmarks/config-keys.php) with the test runtime and release extension.
