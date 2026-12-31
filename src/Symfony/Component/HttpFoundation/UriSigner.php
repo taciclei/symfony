@@ -98,13 +98,23 @@ class UriSigner
                     return $signed;
                 }
             }
+        }
 
+        if (isset($params[$this->hashParameter])) {
+            throw new LogicException(\sprintf('URI query parameter conflict: parameter name "%s" is reserved.', $this->hashParameter));
+        }
+
+        if (isset($params[$this->expirationParameter])) {
+            throw new LogicException(\sprintf('URI query parameter conflict: parameter name "%s" is reserved.', $this->expirationParameter));
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             // An expiration object and the functions of the namespace can enter user code.
             if (\is_object($expiration) || !symfony_rust_uri_builtin_query()) {
                 $calls = [
-                    'hash' => function () use (&$params) { return isset($params[$this->hashParameter]); },
-                    'expiry' => function () use (&$params) { return isset($params[$this->expirationParameter]); },
-                    'conflict' => fn ($property) => throw new LogicException(\sprintf('URI query parameter conflict: parameter name "%s" is reserved.', $this->$property)),
+                    // The reserved parameters are checked above.
+                    'hash' => static fn () => false,
+                    'expiry' => static fn () => false,
                     'expire' => function ($seconds) use (&$params, &$expiration) { $params[$this->expirationParameter] = $seconds ?? $this->getExpirationTime($expiration); },
                     'sign' => function () use (&$params, &$url, &$version) { $params[$this->hashParameter] = $this->computeHash($this->secrets[0], $this->buildUrl($url, $params), $version); },
                 ];
@@ -120,14 +130,6 @@ class UriSigner
 
                 return $signed;
             }
-        }
-
-        if (isset($params[$this->hashParameter])) {
-            throw new LogicException(\sprintf('URI query parameter conflict: parameter name "%s" is reserved.', $this->hashParameter));
-        }
-
-        if (isset($params[$this->expirationParameter])) {
-            throw new LogicException(\sprintf('URI query parameter conflict: parameter name "%s" is reserved.', $this->expirationParameter));
         }
 
         if (null !== $expiration) {
