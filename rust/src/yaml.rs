@@ -509,12 +509,54 @@ impl<'a> Document<'a> {
     }
 }
 
+/// Finds a value that only the original parser reads: an anchor, an alias, a
+/// tag of PHP or a block scalar. The rest of the document would be read for
+/// nothing. A quote or a comment before it leaves the decision to the reader.
+fn elsewhere(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    memchr::memchr3_iter(b'&', b'*', b'!', bytes)
+        .chain(memchr::memchr2_iter(b'|', b'>', bytes))
+        .any(|at| {
+            if at < 2 || bytes[at - 1] != b' ' || !matches!(bytes[at - 2], b':' | b'-') {
+                return false;
+            }
+            let rest = &bytes[at + 1..];
+            let refused = match bytes[at] {
+                b'!' => rest.starts_with(b"!") || rest.starts_with(b"php/"),
+                _ => true,
+            };
+            let start = memchr::memrchr(b'\n', &bytes[..at]).map_or(0, |end| end + 1);
+            refused
+                && !bytes[start..at]
+                    .iter()
+                    .any(|byte| matches!(byte, b'"' | b'\'' | b'#'))
+        })
+}
+
 #[php_function]
 pub fn symfony_rust_yaml_document(yaml: &Zval, limit: ZendLong, tags: bool) -> Option<Zval> {
     let text = yaml.zend_str()?.as_bytes();
     // PHP treats tabs, line endings and control characters in several ways.
-    if text.iter().any(|byte| *byte < b' ' && *byte != b'\n') {
+    // Read whole blocks, which the compiler turns into vector instructions.
+    // The scan for other marks only pays off in a long document.
+    let long = text.len() >= 128;
+    if !long && text.iter().any(|byte| *byte < b' ' && *byte != b'\n') {
         return None;
+    }
+    let mut marked = false;
+    for block in text.chunks(256).filter(|_| long) {
+        let mut control = false;
+        for byte in block {
+            control |= (*byte < b' ') & (*byte != b'\n');
+            marked |= (*byte == b'&')
+                | (*byte == b'*')
+                | (*byte == b'!')
+                | (*byte == b'|')
+                | (*byte == b'>');
+        }
+        if control {
+            return None;
+        }
     }
     let text = simdutf8::basic::from_utf8(text).ok()?;
     if text.starts_with('\u{feff}') {
@@ -522,7 +564,7 @@ pub fn symfony_rust_yaml_document(yaml: &Zval, limit: ZendLong, tags: bool) -> O
     }
     let limit = usize::try_from(limit).ok()?.min(MAX_DEPTH);
     let mut document = Document::new(text.strip_prefix("---\n").unwrap_or(text), limit, tags)?;
-    if document.next?.indent != 0 {
+    if document.next?.indent != 0 || (marked && elsewhere(text)) {
         return None;
     }
     let value = document.block(0)?;
@@ -531,4 +573,41 @@ pub fn symfony_rust_yaml_document(yaml: &Zval, limit: ZendLong, tags: bool) -> O
 
 pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module.function(wrap_function!(symfony_rust_yaml_document))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::elsewhere;
+
+    #[test]
+    fn values_of_the_original_parser_are_found() {
+        for text in [
+            "a: |\n  b",
+            "- >-\n  b",
+            "a: &x 1",
+            "a:\n  - *x",
+            "a: !php/const B",
+            "a: !!str 1",
+            "'b': 1\na: &x 1",
+        ] {
+            assert!(elsewhere(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn quotes_comments_and_text_are_left_to_the_reader() {
+        for text in [
+            "a: b",
+            "a: b & c * d | e > f",
+            "a: \"b: &c\"",
+            "a: 'b: |'",
+            "# a: *b",
+            "a: b # c: |",
+            "a: !tag b",
+            "&",
+            " *",
+        ] {
+            assert!(!elsewhere(text), "{text}");
+        }
+    }
 }
