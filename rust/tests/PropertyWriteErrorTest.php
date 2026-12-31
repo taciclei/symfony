@@ -8,6 +8,7 @@
  * For the full copyright and license information, please view the LICENSE
  * file that was distributed with this source code.
  */
+
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\PropertyAccess\Exception\NoSuchPropertyException;
@@ -26,7 +27,7 @@ final class PropertyWriteErrorTest extends TestCase
     }
 
     #[DataProvider('provideErrors')]
-    public function testAnExceptionOfToStringIsThrownOnce(string $class)
+    public function testAnExceptionOfToStringIsThrownOnce(string $class): void
     {
         $text = new WrittenText(new $class('text'));
         try {
@@ -38,7 +39,7 @@ final class PropertyWriteErrorTest extends TestCase
     }
 
     #[DataProvider('provideErrors')]
-    public function testAnExceptionOfThePreviousValueIsThrownOnce(string $class)
+    public function testAnExceptionOfThePreviousValueIsThrownOnce(string $class): void
     {
         $serializer = self::serializer();
         WrittenPrevious::$calls = 0;
@@ -58,14 +59,14 @@ final class PropertyWriteErrorTest extends TestCase
         }
     }
 
-    public function testAMissingPropertyIsIgnored()
+    public function testAMissingPropertyIsIgnored(): void
     {
         $text = new WrittenText(new NoSuchPropertyException('text'));
         $result = self::serializer()->denormalize(['name' => $text, 'last' => 'written'], WrittenTarget::class);
         self::assertSame(['', 'written', 1], [$result->name, $result->last, $text->calls]);
     }
 
-    public function testAnErrorHandlerRunsOnce()
+    public function testAnErrorHandlerRunsOnce(): void
     {
         $serializer = self::serializer();
         $calls = 0;
@@ -84,14 +85,14 @@ final class PropertyWriteErrorTest extends TestCase
         self::assertSame(['Implicit conversion from float 2.5 to int loses precision', 1], [$message, $calls]);
     }
 
-    public function testTheTextIsWritten()
+    public function testTheTextIsWritten(): void
     {
         $text = new WrittenText();
         $result = self::serializer()->denormalize(['name' => $text, 'either' => $text, 'last' => 'written'], WrittenTarget::class);
         self::assertSame(['a text', $text, 'written', 1], [$result->name, $result->either, $result->last, $text->calls]);
     }
 
-    public function testAWrongTypeIsReported()
+    public function testAWrongTypeIsReported(): void
     {
         $text = new WrittenText();
         try {

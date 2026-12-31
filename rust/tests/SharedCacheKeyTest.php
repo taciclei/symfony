@@ -8,6 +8,7 @@
  * For the full copyright and license information, please view the LICENSE
  * file that was distributed with this source code.
  */
+
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Serializer\Attribute\Groups;
@@ -24,7 +25,7 @@ final class SharedCacheKeyTest extends TestCase
      * application. The calls without this key must not see them.
      */
     #[DataProvider('provideContexts')]
-    public function testAKeyOfTheApplicationOnlyChangesItsOwnCalls(array $context)
+    public function testAKeyOfTheApplicationOnlyChangesItsOwnCalls(array $context): void
     {
         $serializer = new Serializer([new ObjectNormalizer(new ClassMetadataFactory(new AttributeLoader()))], [new JsonEncoder()]);
         $value = new SharedKeyValue();

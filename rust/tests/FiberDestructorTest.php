@@ -8,6 +8,7 @@
  * For the full copyright and license information, please view the LICENSE
  * file that was distributed with this source code.
  */
+
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
@@ -22,7 +23,7 @@ use Symfony\Component\Serializer\Serializer;
 final class FiberDestructorTest extends TestCase
 {
     #[DataProvider('provideValues')]
-    public function testTheEndOfAValueFinishesTheFirstQuestion(string $method, Closure $wrap, mixed $expected)
+    public function testTheEndOfAValueFinishesTheFirstQuestion(string $method, Closure $wrap, mixed $expected): void
     {
         // Rust prepares the plans with the first objects, which have no numbers.
         $value = $wrap(static fn () => null, 'text');
@@ -49,7 +50,7 @@ final class FiberDestructorTest extends TestCase
     }
 
     #[DataProvider('provideMethods')]
-    public function testAnInheritedNormalizerLearnsTheAnswer(string $method)
+    public function testAnInheritedNormalizerLearnsTheAnswer(string $method): void
     {
         [$serializer, $other] = self::suspended($method, new EndingNormalizer(), []);
         $value = new EndingAttributes($other->resume(...));

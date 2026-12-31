@@ -8,6 +8,7 @@
  * For the full copyright and license information, please view the LICENSE
  * file that was distributed with this source code.
  */
+
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
@@ -21,7 +22,7 @@ final class FiberListTest extends TestCase
      * @param Closure(Closure): mixed $wrap
      */
     #[DataProvider('provideResumes')]
-    public function testAnotherFiberFinishesTheFirstQuestion(string $method, Closure $wrap)
+    public function testAnotherFiberFinishesTheFirstQuestion(string $method, Closure $wrap): void
     {
         $numbers = new FiberNumberNormalizer();
         $objects = new FiberCallbackNormalizer();
@@ -55,7 +56,7 @@ final class FiberListTest extends TestCase
     }
 
     #[DataProvider('provideTypes')]
-    public function testEachItemIsAskedAbout(array $types)
+    public function testEachItemIsAskedAbout(array $types): void
     {
         $normalizer = new FiberThirdNormalizer($types);
         $serializer = new Serializer([$normalizer, new ObjectNormalizer()], [new JsonEncoder()]);

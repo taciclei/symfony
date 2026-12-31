@@ -291,7 +291,7 @@ A random comparison of 74,000 sequences with PHP, 64,000 of them with these opti
 
 An object of 8 properties with one invalid value takes 5.3 µs instead of 38.9 in PHP and 39.7 before. Without error collection, the exception takes 4.8 µs instead of 12.6. PHP then stops at the first invalid value. If more than about 32 values follow it, Rust leaves the object to PHP instead of preparing them, which costs 4% to 5% more processor instructions than PHP alone. A list of 1,000 integers whose last one is invalid takes 36 µs instead of 41 in PHP and 72 before.
 
-A random comparison of 200,000 sequences with discriminator maps, invalid values and missing arguments found the same results, errors and order of the calls, with one exception. A `cache_key` given by the application, and used for several groups, can return the attributes in another order. The [tests](tests/InvalidValuesTest.php) of the values and [those of the maps](tests/DiscriminatorMapTest.php) run on both backends.
+A random comparison of 200,000 sequences with discriminator maps, invalid values and missing arguments found the same results, errors and order of the calls, with one exception. A `cache_key` given by the application, and used for several groups, can return the attributes in another order, or those of the current groups where PHP repeats the ones of the first call. The [tests](tests/InvalidValuesTest.php) of the values and [those of the maps](tests/DiscriminatorMapTest.php) run on both backends.
 
 ## Forms, query strings, XML and CSV
 
