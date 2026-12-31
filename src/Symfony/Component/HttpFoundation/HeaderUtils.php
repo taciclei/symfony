@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function symfony_rust_accept_bound as acceptBound;
+
 /**
  * HTTP header utility functions.
  *
@@ -54,9 +56,20 @@ class HeaderUtils
             throw new \InvalidArgumentException('At least one separator must be specified.');
         }
 
-        $quotedSeparators = preg_quote($separators, '/');
+        self::scan($header, $separators, $matches);
 
-        preg_match_all('
+        return self::groupParts($matches, $separators);
+    }
+
+    private static function scan(string $header, string $separators, ?array &$matches): void
+    {
+        static $native = \defined('SYMFONY_RUST_ABI_1') && acceptBound('scan');
+        static $quote = $native ? \preg_quote(...) : preg_quote(...);
+        $quotedSeparators = $quote($separators, '/');
+
+        static $match = $native ? \preg_match_all(...) : preg_match_all(...);
+        static $trim = $native ? \trim(...) : trim(...);
+        $match('
             /
                 (?!\s)
                     (?:
@@ -75,9 +88,7 @@ class HeaderUtils
                 \s*
                 (?<separator>['.$quotedSeparators.'])
                 \s*
-            /x', trim($header), $matches, \PREG_SET_ORDER);
-
-        return self::groupParts($matches, $separators);
+            /x', $trim($header), $matches, \PREG_SET_ORDER);
     }
 
     /**
@@ -165,8 +176,10 @@ class HeaderUtils
      */
     public static function unquote(string $s): string
     {
+        static $replace = \defined('SYMFONY_RUST_ABI_1') && acceptBound('item') ? \preg_replace(...) : preg_replace(...);
+
         /** @var string $result The fixed expression replaces matches in a single string. */
-        $result = preg_replace('/\\\\(.)|"/', '$1', $s);
+        $result = $replace('/\\\\(.)|"/', '$1', $s);
 
         return $result;
     }

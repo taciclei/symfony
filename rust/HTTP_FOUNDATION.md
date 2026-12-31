@@ -4697,7 +4697,7 @@ Several public calls refused the native path late, or used it for nothing. The c
 
 - `HeaderBag` only tries the native Cache-Control change for a response, the only bag that supports it.
 - `FileBag` looks at the first upload before asking Rust to read all of them. It checks it inside the loop: the function JIT of PHP never leaves a `foreach` whose body is only a `break`.
-- `HeaderUtils::split()` and `unquote()` call the PCRE functions directly, as Symfony does. An empty list never reaches Rust.
+- An empty list given to `HeaderUtils::toString()` never reaches Rust.
 - `UriSigner` only builds its callbacks for a clock, an expiration object or a function of the namespace. The first signature of a request no longer pays for them.
 - `Response::isCacheable()` answers for an uncacheable status before reading the headers. The call still takes 1,612 instructions, against 1,801 before and 1,423 in PHP.
 - `setEtag()` leaves the other headers in place when the current Cache-Control line is already the default one.
@@ -4711,7 +4711,6 @@ Instructions per call on macOS with PHP 8.5, against the original PHP and the pr
 | Object in a bag with a hook | 8,301 | 9,199 | 7,355 |
 | Default entity tag | 10,733 | 11,583 | 8,591 |
 | Invalid Basic credentials | 4,590 | 7,241 | 3,266 |
-| `split('a', ',')` | 14,668 | 16,410 | 14,901 |
 | Empty `toString()` | 1,298 | 2,983 | 1,344 |
 | Signature of a reserved parameter | 14,086 | 33,397 | 17,621 |
 | Invalid upload | 9,861 | 11,088 | 10,283 |
