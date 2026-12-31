@@ -138,10 +138,10 @@ impl<S, T: Payload> FromRequest<S> for MapRequestPayload<T> {
         let (input, converts) = match content_type {
             "application/x-www-form-urlencoded" => {
                 let form = std::str::from_utf8(&request.body).ok();
-                (
-                    form.filter(|form| !form.is_empty()).map(Input::from_form),
-                    true,
-                )
+                let form = form.map(Input::from_form);
+                // A form without variables is a request without a body.
+                let empty = |form: &Input<'_>| matches!(form, Input::Map(all) if all.is_empty());
+                (form.filter(|form| !empty(form)), true)
             }
             _ if is_json(content_type) => (Input::from_json(&request.body).ok(), false),
             _ => return Err(Error::http(StatusCode::UNSUPPORTED_MEDIA_TYPE)),
