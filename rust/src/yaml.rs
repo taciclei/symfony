@@ -317,6 +317,10 @@ fn flow(text: &str, depth: usize, tags: bool) -> Option<Read<'_>> {
         let mut entry = None;
         if mapping {
             let (text, quoted, after) = name(rest)?;
+            // PHP ends a plain key at its first colon and rejects "a:b: 1" here.
+            if !quoted && text.contains(':') {
+                return None;
+            }
             entry = Some((text, quoted));
             rest = after.trim_start_matches(' ');
         }
