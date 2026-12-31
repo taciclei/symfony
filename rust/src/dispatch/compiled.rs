@@ -7,6 +7,7 @@
 use std::cell::{Cell, RefCell};
 use std::mem::{MaybeUninit, offset_of};
 use std::ptr;
+use std::rc::Rc;
 
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
@@ -36,16 +37,18 @@ const MARKER: i64 = i64::MIN;
 type Layout = (*const ClassEntry, [usize; PROPERTIES.len()]);
 
 thread_local! {
-    // The first dispatches in progress. A fiber can end them in any order.
-    static ACTIVE: RefCell<Vec<*const State>> = const { RefCell::new(Vec::new()) };
+    // The first dispatches in progress. A fiber can end them in any order. A
+    // fatal error drops their frames, but shutdown functions still read this.
+    static ACTIVE: RefCell<Vec<Rc<State>>> = const { RefCell::new(Vec::new()) };
     static GENERATION: Cell<i64> = const { Cell::new(0) };
     static FAILED: Cell<*const ZendStr> = const { Cell::new(ptr::null()) };
     static LAYOUT: Cell<Option<Layout>> = const { Cell::new(None) };
 }
 
-/// A fatal error leaves the count of its request. Classes live as long as it.
+/// A fatal error leaves the states of its request. Zend frees their values
+/// with its heap. Classes live as long as the request.
 pub(crate) fn reset() {
-    ACTIVE.with_borrow_mut(Vec::clear);
+    ACTIVE.take().into_iter().for_each(std::mem::forget);
     FAILED.set(ptr::null());
     LAYOUT.set(None);
 }
@@ -216,7 +219,9 @@ fn service(slots: &Slots, id: &Zval) -> PhpResult<Zval> {
 
 /// What a nested dispatch of the same event needs from the one in progress.
 struct State {
-    arguments: *mut Zval,
+    // Only compared. The generation tells whether this object is still alive.
+    receiver: *const ZendObject,
+    name: Zval,
     generation: i64,
     resolved: RefCell<Vec<Zval>>,
     // The list in the property is up to date, or was dropped by shutdown().
@@ -226,6 +231,7 @@ struct State {
 struct Pass<'a> {
     slots: &'a Slots,
     state: &'a State,
+    arguments: *mut Zval,
 }
 
 fn depth() -> usize {
@@ -233,25 +239,34 @@ fn depth() -> usize {
 }
 
 /// The dispatch of the same event that has not stored its list yet.
-fn outer(slots: &Slots, arguments: *mut Zval) -> Option<*const State> {
+fn outer(slots: &Slots, arguments: *mut Zval) -> Option<Rc<State>> {
     if depth() == 0 {
         return None;
     }
     let generation = slots.generation()?;
+    // SAFETY: Zend roots the three arguments for the whole call.
+    let (receiver, name) = unsafe { (receiver(arguments), &*arguments.add(1)) };
     ACTIVE.with_borrow(|active| {
-        active.iter().copied().rev().find(|state| {
-            // SAFETY: Each state leaves the list before its frame ends. Zend
-            // roots the arguments of both dispatches.
-            unsafe {
-                let state = &**state;
+        active
+            .iter()
+            .rev()
+            .find(|state| {
                 !state.released.get()
                     && state.generation == generation
-                    && (*state.arguments.add(2)).object().map(ptr::from_ref)
-                        == (*arguments.add(2)).object().map(ptr::from_ref)
-                    && (*state.arguments.add(1)).is_identical(&*arguments.add(1))
-            }
-        })
+                    && state.receiver == receiver
+                    && state.name.is_identical(name)
+            })
+            .cloned()
     })
+}
+
+unsafe fn receiver(arguments: *mut Zval) -> *const ZendObject {
+    // SAFETY: The caller provides the three arguments of a listener.
+    unsafe {
+        (*arguments.add(2))
+            .object()
+            .map_or(ptr::null(), ptr::from_ref)
+    }
 }
 
 enum Target {
@@ -262,7 +277,7 @@ enum Target {
 impl Pass<'_> {
     fn name(&self) -> &Zval {
         // SAFETY: Zend roots the three arguments for the whole call.
-        unsafe { &*self.state.arguments.add(1) }
+        unsafe { &*self.arguments.add(1) }
     }
 
     fn sync(&self) {
@@ -328,11 +343,7 @@ impl Pass<'_> {
         let mut list = Zval::null();
         // SAFETY: Zend roots the arguments and initializes the result.
         let built = unsafe {
-            symfony_zend_compiled_wrappers(
-                self.state.arguments.add(2),
-                self.state.arguments.add(1),
-                &mut list,
-            )
+            symfony_zend_compiled_wrappers(self.arguments.add(2), self.arguments.add(1), &mut list)
         };
         pending_exception()?;
         if !built {
@@ -350,7 +361,7 @@ impl Pass<'_> {
             return Ok(list);
         }
         // SAFETY: Zend roots the three arguments for the whole call.
-        let name = unsafe { &*self.state.arguments.add(1) };
+        let name = unsafe { &*self.arguments.add(1) };
         let resolved = self.state.resolved.take();
         for (position, closure) in resolved.into_iter().enumerate() {
             // SAFETY: See Slots.
@@ -437,19 +448,23 @@ fn run(
         }
         return Ok(());
     }
-    let state = State {
-        arguments,
+    // SAFETY: Zend roots the three arguments for the whole call.
+    let (receiver, name) = unsafe { (receiver(arguments), copy(&*arguments.add(1))) };
+    let state = Rc::new(State {
+        receiver,
+        name,
         generation: slots.mark()?,
         resolved: RefCell::new(Vec::with_capacity(rows.len())),
         released: Cell::new(false),
-    };
-    ACTIVE.with_borrow_mut(|active| active.push(&raw const state));
+    });
+    ACTIVE.with_borrow_mut(|active| active.push(Rc::clone(&state)));
     let pass = Pass {
         slots,
         state: &state,
+        arguments,
     };
     let result = traverse(pass, rows, halted, stopped);
-    ACTIVE.with_borrow_mut(|active| active.retain(|entry| !ptr::eq(*entry, &raw const state)));
+    ACTIVE.with_borrow_mut(|active| active.retain(|entry| !Rc::ptr_eq(entry, &state)));
     result
 }
 
@@ -459,7 +474,7 @@ fn traverse(
     halted: bool,
     stopped: impl Fn() -> bool,
 ) -> PhpResult {
-    let arguments = pass.state.arguments;
+    let arguments = pass.arguments;
     for (index, &row) in rows.iter().enumerate() {
         if if index == 0 { halted } else { stopped() } {
             return pass.postpone();
@@ -516,13 +531,16 @@ fn follow(
 // already resolved, as in PHP. Only then does the list have to be stored.
 fn nested(
     slots: &Slots,
-    state: *const State,
+    state: &State,
     arguments: *mut Zval,
     stopped: impl Fn() -> bool,
 ) -> PhpResult {
-    // SAFETY: See outer(). The state is not used after the first callback.
-    let state = unsafe { &*state };
-    drop(Pass { slots, state }.wrappers()?);
+    let pass = Pass {
+        slots,
+        state,
+        arguments,
+    };
+    drop(pass.wrappers()?);
     // SAFETY: See Slots. Zend roots the arguments.
     let list = unsafe { get(slots.optimized(), &*arguments.add(1))? };
     match list {
@@ -608,7 +626,7 @@ unsafe extern "C" fn symfony_compiled_first(
         let result = if rows.is_empty() {
             insert(slots.optimized(), name, Zval::new_array())
         } else if let Some(state) = outer(slots, arguments) {
-            nested(slots, state, arguments, stopped)
+            nested(slots, &state, arguments, stopped)
         } else {
             run(slots, &rows, arguments, stopped)
         };
