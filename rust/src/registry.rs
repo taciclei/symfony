@@ -1,9 +1,10 @@
+use ext_php_rs::boxed::ZBox;
 use ext_php_rs::convert::{IntoZval, IntoZvalDyn};
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::Bucket;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ArrayKey, PhpRef, ZendHashTable, Zval};
-use ext_php_rs::zend::ClassEntry;
+use ext_php_rs::types::{ArrayKey, PhpRef, ZendHashTable, ZendObject, Zval};
+use ext_php_rs::zend::{ClassEntry, ExecutorGlobals, ce};
 
 use crate::dispatcher_slots::DispatcherSlots;
 use crate::listener_array;
@@ -40,6 +41,24 @@ pub(crate) fn pending_exception() -> PhpResult {
         ));
     }
     Ok(())
+}
+
+/// Take the pending exception, as `catch (\Throwable)` does. exit() and the
+/// destruction of a suspended fiber unwind PHP with an object that no code can
+/// catch, throw or see: it stays in the engine, and the caller must stop.
+#[cold]
+pub(crate) fn caught() -> PhpResult<Option<ZBox<ZendObject>>> {
+    // SAFETY: The executor keeps the pending exception, which has a class.
+    let catchable = unsafe {
+        ExecutorGlobals::get()
+            .exception
+            .as_ref()
+            .is_none_or(|exception| (*exception.ce).instance_of(ce::throwable()))
+    };
+    if !catchable {
+        pending_exception()?;
+    }
+    Ok(ExecutorGlobals::take_exception())
 }
 
 pub(crate) fn key(value: &Zval) -> PhpResult<ArrayKey<'_>> {

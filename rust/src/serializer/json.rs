@@ -11,14 +11,14 @@ use super::{
 use crate::json_streamer::encode::{
     Encoder, is_json_exception, is_list, precision, stops_at_key, write_long,
 };
-use crate::registry::{copy, insert};
+use crate::registry::{caught, copy, insert};
 use crate::values::{Entry, Layout, packed, visit};
 use ext_php_rs::boxed::ZBox;
 use ext_php_rs::exception::{PhpException, PhpResult, throw_object};
 use ext_php_rs::ffi::{IS_FALSE, IS_NULL, IS_TRUE, zend_fetch_function_str, zend_function};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
-use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
+use ext_php_rs::zend::ClassEntry;
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::{CStr, c_char};
@@ -787,7 +787,7 @@ impl Writer<'_> {
             c"json_encode",
             [value, long(self.flags | THROW), long(levels)],
         );
-        let Some(mut error) = ExecutorGlobals::take_exception() else {
+        let Some(mut error) = caught()? else {
             return Ok(Some(json));
         };
         let mut thrown = Zval::new();
@@ -817,7 +817,7 @@ impl Writer<'_> {
             }
             // PHP chains the exception to its own error.
             function(c"json_encode", [copy(last), long(self.flags)]);
-            if let Some(mut error) = ExecutorGlobals::take_exception() {
+            if let Some(mut error) = caught()? {
                 let mut own = Zval::new();
                 own.set_object(&mut error);
                 // SAFETY: The engine takes over this reference to the previous

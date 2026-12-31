@@ -468,11 +468,12 @@ impl Denormalizer {
                     let arguments = [copy(value), copy(&class_name), format, context];
                     convert(converter, method, arguments)
                 };
-                let Some(found) = name(c"normalize", &attribute) else {
+                let Some(found) = name(c"normalize", &attribute)? else {
                     return Ok(None);
                 };
                 key = found;
-                if name(c"denormalize", &key).and_then(|name| name.string()) != attribute.string() {
+                if name(c"denormalize", &key)?.and_then(|name| name.string()) != attribute.string()
+                {
                     return Ok(None);
                 }
             }
@@ -619,7 +620,7 @@ impl Denormalizer {
                     copy(&self.base.format),
                     copy(&context),
                 ];
-                match convert(&converter, c"normalize", arguments) {
+                match convert(&converter, c"normalize", arguments)? {
                     Some(key) => key,
                     None => return Ok(None),
                 }
@@ -730,12 +731,12 @@ impl Denormalizer {
                 let arguments = [copy(value), copy(&name), copy(&format), copy(&context)];
                 convert(&converter, method, arguments)
             };
-            let Some(converted) = convert(c"denormalize", key) else {
+            let Some(converted) = convert(c"denormalize", key)? else {
                 return Ok(None);
             };
             attribute = converted;
             if attribute.str() == key.str()
-                && convert(c"normalize", &attribute).and_then(|name| name.string())
+                && convert(c"normalize", &attribute)?.and_then(|name| name.string())
                     != attribute.string()
             {
                 return Ok(None);
@@ -1633,7 +1634,7 @@ fn indexed(items: &ZendHashTable) -> bool {
 
 // Take the pending exception if it belongs to this class.
 fn thrown(class: &str, error: PhpException) -> PhpResult<Zval> {
-    let Some(exception) = ExecutorGlobals::take_exception() else {
+    let Some(exception) = caught()? else {
         return Err(error);
     };
     let expected = ClassEntry::try_find(class).is_some_and(|class| exception.instance_of(class));
@@ -1825,7 +1826,13 @@ fn assign(object: &Zval, attribute: &Zval, value: &Zval) -> PhpResult<bool> {
     if pending_exception().is_ok() {
         return Ok(true);
     }
-    drop(ExecutorGlobals::take_exception());
+    if let Some(error) = caught()?
+        && error.instance_of(ext_php_rs::zend::ce::exception())
+    {
+        // The value has thrown it, and PHP would call its code again.
+        ext_php_rs::exception::throw_object(error.into_zval(false)?)?;
+        pending_exception()?;
+    }
     Ok(false)
 }
 

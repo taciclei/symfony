@@ -11,7 +11,7 @@ use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
 use std::cell::{Cell, OnceCell};
 use std::ffi::{CStr, CString, c_char};
 
-use crate::registry::{copy, insert, pending_exception};
+use crate::registry::{caught, copy, insert, pending_exception};
 use crate::values::{Layout, declared_field, lookup_string, packed, slot, visit};
 
 mod attributes;
@@ -139,12 +139,12 @@ pub(crate) fn call<const N: usize>(
 
 // Call a name converter. PHP reports its error later, after it has read the
 // attributes or called the constructor.
-fn convert(converter: &Zval, method: &CStr, arguments: [Zval; 4]) -> Option<Zval> {
+fn convert(converter: &Zval, method: &CStr, arguments: [Zval; 4]) -> PhpResult<Option<Zval>> {
     let name = call(converter, method, arguments).ok();
     if name.is_none() {
-        drop(ExecutorGlobals::take_exception());
+        drop(caught()?);
     }
-    name
+    Ok(name)
 }
 
 // The caller checks that the normalizer extends the class of the property.
@@ -831,7 +831,7 @@ impl Run {
                     copy(&self.format),
                     copy(&context),
                 ];
-                match convert(&converter, c"normalize", arguments) {
+                match convert(&converter, c"normalize", arguments)? {
                     Some(name) => name,
                     None => return Ok(None),
                 }
