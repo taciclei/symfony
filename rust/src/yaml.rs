@@ -514,23 +514,29 @@ impl<'a> Document<'a> {
 /// nothing. A quote or a comment before it leaves the decision to the reader.
 fn elsewhere(text: &str) -> bool {
     let bytes = text.as_bytes();
-    memchr::memchr3_iter(b'&', b'*', b'!', bytes)
-        .chain(memchr::memchr2_iter(b'|', b'>', bytes))
-        .any(|at| {
-            if at < 2 || bytes[at - 1] != b' ' || !matches!(bytes[at - 2], b':' | b'-') {
-                return false;
-            }
-            let rest = &bytes[at + 1..];
-            let refused = match bytes[at] {
-                b'!' => rest.starts_with(b"!") || rest.starts_with(b"php/"),
-                _ => true,
-            };
-            let start = memchr::memrchr(b'\n', &bytes[..at]).map_or(0, |end| end + 1);
-            refused
-                && !bytes[start..at]
-                    .iter()
-                    .any(|byte| matches!(byte, b'"' | b'\'' | b'#'))
-        })
+    refused(bytes, memchr::memchr3_iter(b'&', b'*', b'!', bytes))
+        || refused(bytes, memchr::memchr2_iter(b'|', b'>', bytes))
+}
+
+fn refused(bytes: &[u8], mut marks: impl Iterator<Item = usize>) -> bool {
+    // A quote or a comment also comes before every later mark of its line, so
+    // each line is read once, whatever its number of marks.
+    let mut next = 2;
+    marks.any(|at| {
+        if at < next || bytes[at - 1] != b' ' || !matches!(bytes[at - 2], b':' | b'-') {
+            return false;
+        }
+        let rest = &bytes[at + 1..];
+        if bytes[at] == b'!' && !rest.starts_with(b"!") && !rest.starts_with(b"php/") {
+            return false;
+        }
+        let start = memchr::memrchr(b'\n', &bytes[..at]).map_or(0, |end| end + 1);
+        if memchr::memchr3(b'"', b'\'', b'#', &bytes[start..at]).is_none() {
+            return true;
+        }
+        next = memchr::memchr(b'\n', rest).map_or(bytes.len(), |end| at + 1 + end);
+        false
+    })
 }
 
 #[php_function]
@@ -589,6 +595,8 @@ mod tests {
             "a: !php/const B",
             "a: !!str 1",
             "'b': 1\na: &x 1",
+            "'b': &x\na: &x 1",
+            "b: 'x: & - *'\n- *x",
         ] {
             assert!(elsewhere(text), "{text}");
         }
