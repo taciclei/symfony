@@ -299,9 +299,11 @@ fn move_to(path: &str, query: &str) -> Result<Response, Error> {
         location.push('?');
         location.push_str(query);
     }
-    Response::new("")
-        .with_status(StatusCode::MOVED_PERMANENTLY)
-        .with_header(LOCATION, &location)
+    let mut response = Response::new("").with_status(StatusCode::MOVED_PERMANENTLY);
+    // A client can send characters that are not ASCII without encoding them.
+    let location = HeaderValue::from_bytes(location.as_bytes())?;
+    response.headers.insert(LOCATION, location);
+    Ok(response)
 }
 
 /// A panic is an error 500 of its request, like an uncaught `\Error` of PHP.

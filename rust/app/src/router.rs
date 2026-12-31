@@ -105,7 +105,7 @@ impl Router {
         }
         let other = match encoded.trim_end_matches('/') {
             "" => return Match::NotFound,
-            trimmed if trimmed == encoded => format!("{path}/"),
+            trimmed if trimmed == encoded => format!("{encoded}/"),
             trimmed => trimmed.to_owned(),
         };
         if matches!(*method, Method::GET | Method::HEAD)

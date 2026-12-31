@@ -128,6 +128,28 @@ async fn a_redirection_stays_on_this_host() {
 }
 
 #[tokio::test]
+async fn a_redirection_keeps_the_characters_of_the_client() {
+    let app = App::new(()).route(Route::get(
+        "to",
+        "/to/{a}/",
+        async |Path(a): Path<String>| Json(a),
+    ));
+    for path in [
+        "/to/a%3Fb",
+        "/to/a%23b",
+        "/to/%C3%A9",
+        "/to/a%0Ab",
+        "/to/a%25b",
+        "/to/é",
+    ] {
+        let response = app.handle(get(path)).await;
+        assert_eq!(response.status, StatusCode::MOVED_PERMANENTLY, "{path}");
+        let location = response.headers["location"].as_bytes();
+        assert_eq!(location, format!("{path}/").as_bytes());
+    }
+}
+
+#[tokio::test]
 async fn the_firewall_reads_the_decoded_path() {
     for uri in ["/%61pi/products/1", "/api/%70roducts/1", "/api/products/1/"] {
         let response = shop::app().handle(get(uri)).await;
