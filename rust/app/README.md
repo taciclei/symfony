@@ -87,17 +87,35 @@ more types. It compares the status, all the headers and each byte of the body
 with `tests/responses.json`, that `tests/symfony/record.php` wrote with the
 original Symfony. The differences are on purpose:
 
-- **There is no HTML.** Without `Accept: application/json`, Symfony answers an
-  unknown path or a wrong method with an HTML page. Here every error is
-  `application/problem+json`. A redirection has no page, and its `Location` is a
+- **Every error is in JSON.** Without `Accept: application/json`, Symfony answers an
+  unknown path or a wrong method with an HTML page, or with XML, CSV or YAML if the
+  client prefers them. Here it is always `application/problem+json`. A redirection has no page, and its `Location` is a
   path instead of an absolute URL.
 - **A type has its Rust name.** A message says `Line[]`, not `App\Dto\Line[]`.
 - **A list has no keys.** An object sent in the place of a list is accepted, as in
   Symfony, but its keys are lost, also in the paths of the violations.
-- `-0` in a JSON body is a float, not the integer `0`.
+- **Some JSON is refused.** Symfony accepts 512 nested arrays, and reads `1e400` as an
+  infinite number. Here more than 127 levels, or such a number, are a 400. `-0` is
+  a float, not the integer `0`.
+- **Every text is UTF-8.** The other bytes of a query string become `U+FFFD`, and a
+  form with raw ones is a 400.
+- **A path parameter `i64` is an integer.** Without a requirement, PHP also converts
+  `1.5` and `1e3`.
+- **`Urls` is always strict**, as Symfony is in debug mode: a wrong parameter is an
+  error, not an empty URL. The names of the methods have a case: `get` is not `GET`.
+- **An XML body is a 415**, as any other format that is not read.
+- **The violations stop at about 4 MB** of answer. With 128 MiB, PHP fails before.
 
 The server adds `content-length`, and `date` as PHP does. It has no `Server` nor
 `X-Powered-By` header. It writes the names of the headers in lower case.
+
+## Limits of the server
+
+A body has 8 MiB at most (413). A client has 30 seconds to send its headers, also
+between two requests, 60 seconds to send its body, and 30 seconds to continue to
+read its responses. The body stays in memory, and reading 8 MiB of JSON can take
+400 MiB for a moment. The number of connections and the time of a controller have
+no limit: put a proxy in front, as for the [server](../server/README.md).
 
 ## What it shares with the extension
 
