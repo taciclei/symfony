@@ -19,10 +19,10 @@ use Symfony\Component\HttpFoundation\Session\SessionInterface;
 use function symfony_rust_stack_seed as seedStackRequests;
 use function symfony_rust_stack_session_target as stackSessionTarget;
 
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(RequestStackMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_TRAITS_1')) {
     require_once __DIR__.'/Internal/RequestStackMethods.php';
+    require_once __DIR__.'/Internal/RequestStackReset.php';
 }
-require_once __DIR__.'/Internal/RequestStackReset.php';
 
 /**
  * Gives access to the current, main and parent requests, and to the session.

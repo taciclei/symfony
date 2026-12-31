@@ -26,10 +26,8 @@ use function symfony_rust_response_redirected as isResponseRedirect;
 
 // Help opcache.preload discover always-needed symbols
 class_exists(ResponseHeaderBag::class);
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ResponseCacheMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_TRAITS_1')) {
     require_once __DIR__.'/Internal/ResponseCacheMethods.php';
-}
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ResponseStatus::class, false)) {
     require_once __DIR__.'/Internal/ResponseStatus.php';
 }
 

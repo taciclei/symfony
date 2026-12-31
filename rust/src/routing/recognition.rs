@@ -62,6 +62,8 @@ thread_local! {
     /// address. A worker can use more expressions than it keeps.
     static SEEN: Answers =
         const { [const { Cell::new((std::ptr::null(), REFUSED)) }; ANSWERS] };
+    /// Whether this request wrote in the table above.
+    static ANSWERED: Cell<bool> = const { Cell::new(false) };
     /// Where the last strings that are not interned were found. Their address is
     /// only a hint, because PHP can free them.
     static HINTS: [Cell<usize>; ANSWERS] = const { [const { Cell::new(REFUSED) }; ANSWERS] };
@@ -74,6 +76,9 @@ pub(super) fn reset() {
     CONTEXT.set(Slots::EMPTY);
     LAYOUT.set(Layout::EMPTY);
     BOUND.set(false);
+    if !ANSWERED.replace(false) {
+        return;
+    }
     // OPcache can free its strings between two requests.
     let _ = SEEN.try_with(|seen| {
         for answer in seen {
@@ -413,6 +418,7 @@ fn remembered(regex: &ZendStr, text: &[u8]) -> Option<Rc<Program>> {
             let (last, mut index) = answer.get();
             if !std::ptr::eq(last, regex) {
                 index = compile(&mut programs, text).unwrap_or(REFUSED);
+                ANSWERED.set(true);
                 answer.set((regex, index));
             }
             programs.get(index)?.program.clone()

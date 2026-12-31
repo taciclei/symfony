@@ -19,6 +19,7 @@ mod http_status;
 mod json_path;
 mod json_streamer;
 mod mime;
+mod native_trait;
 mod object_mapper;
 mod property_access;
 mod registry;

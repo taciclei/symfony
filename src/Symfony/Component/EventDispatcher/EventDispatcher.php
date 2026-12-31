@@ -19,15 +19,9 @@ use Symfony\Component\EventDispatcher\Internal\ListenerReads;
 
 use function symfony_rust_dispatch_cached as dispatchCached;
 
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ListenerPriority::class, false)) {
+if (!\defined('SYMFONY_RUST_TRAITS_1')) {
     require_once __DIR__.'/Internal/ListenerPriority.php';
-}
-
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(DispatchMethods::class, false)) {
     require_once __DIR__.'/Internal/DispatchMethods.php';
-}
-
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ListenerReads::class, false)) {
     require_once __DIR__.'/Internal/ListenerReads.php';
 }
 

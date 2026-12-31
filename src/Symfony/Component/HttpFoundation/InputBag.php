@@ -19,7 +19,7 @@ use function symfony_rust_bag_integer as readInteger;
 use function symfony_rust_input_plain as isPlainInput;
 use function symfony_rust_input_scalar as readInputScalar;
 
-if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(InputBagMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_TRAITS_1')) {
     require_once __DIR__.'/Internal/InputBagMethods.php';
 }
 

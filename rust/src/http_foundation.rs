@@ -129,9 +129,15 @@ unsafe extern "C" fn finish_request() -> i32 {
     session::layout::reset();
     crate::http_kernel::router_listener::reset();
     crate::uid::create::reset();
+    request_stack::reset::forget();
     // SAFETY: PHP invokes this hook before freeing request memory. The
     // reset routine ignores both arguments and calls no userland code.
     unsafe { symfony_zend_reset_read_slots(0, 0) }
+}
+
+/// Add the traits of this component that the bridge does not declare.
+pub(crate) fn register_traits() {
+    request_stack::reset::register();
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
