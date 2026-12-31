@@ -502,6 +502,9 @@ struct Run {
     path: Vec<(i64, Option<Zval>, Zval)>,
     // The kinds of values that no normalizer supports.
     direct: direct::Direct,
+    // Whether PHP had to choose the normalizer of the last object. The answer
+    // can then be another one for the next object of its class.
+    asked: bool,
     // The cache key of the context, before the attributes of the path.
     cache_key: OnceCell<Zval>,
     // The buffer for the keys of plans.
@@ -527,6 +530,7 @@ impl Run {
             planned: true,
             path: Vec::new(),
             direct: direct::Direct::default(),
+            asked: false,
             cache_key: OnceCell::new(),
             key: Vec::new(),
             depth: 0,
@@ -550,6 +554,7 @@ impl Run {
             options: options.unwrap_or_default(),
             path: Vec::new(),
             direct: direct::Direct::default(),
+            asked: false,
             cache_key: OnceCell::new(),
             key: Vec::new(),
             depth: 0,
@@ -1188,7 +1193,9 @@ impl Run {
     // Normalize an object, unless its normalizer may have a plan for it.
     // The caller also checks what the list knows after a result.
     fn choose(&mut self, value: &Zval) -> PhpResult<Choice> {
-        let normalizer = match self.known_normalizer(value) {
+        let known = self.known_normalizer(value);
+        self.asked = known.is_none();
+        let normalizer = match known {
             Some(normalizer) => normalizer,
             None if traversable(value) => return self.php(copy(value)).map(Choice::Result),
             None => match self.ask(class_name(value).map_or(b"", ZendStr::as_bytes), value)? {

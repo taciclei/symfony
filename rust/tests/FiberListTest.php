@@ -53,6 +53,34 @@ final class FiberListTest extends TestCase
             yield [$method, static fn ($resume) => new FiberTemporary($resume)];
         }
     }
+
+    #[DataProvider('provideTypes')]
+    public function testEachItemIsAskedAbout(array $types)
+    {
+        $normalizer = new FiberThirdNormalizer($types);
+        $serializer = new Serializer([$normalizer, new ObjectNormalizer()], [new JsonEncoder()]);
+        $items = array_map(static fn () => new FiberPlain(), range(1, 5));
+        $serializer->serialize($items, 'json');
+        foreach (['normalize', 'serialize'] as $method) {
+            $normalizer->count = 0;
+            $result = $serializer->$method($items, 'json');
+            $expected = [['value' => 1], ['value' => 1], 'third', ['value' => 1], ['value' => 1]];
+            self::assertSame($expected, is_string($result) ? json_decode($result, true) : $result);
+            self::assertSame(5, $normalizer->count);
+        }
+    }
+
+    public static function provideTypes(): iterable
+    {
+        yield [['object' => false]];
+        yield [[FiberPlain::class => false]];
+        yield [['*' => false]];
+    }
+}
+
+final class FiberPlain
+{
+    public int $value = 1;
 }
 
 final class FiberCallback
@@ -141,5 +169,29 @@ final class FiberNumberNormalizer implements NormalizerInterface
     public function normalize(mixed $data, ?string $format = null, array $context = []): string
     {
         return "<$data>";
+    }
+}
+
+final class FiberThirdNormalizer implements NormalizerInterface
+{
+    public int $count = 0;
+
+    public function __construct(private readonly array $types)
+    {
+    }
+
+    public function getSupportedTypes(?string $format): array
+    {
+        return $this->types;
+    }
+
+    public function supportsNormalization(mixed $data, ?string $format = null, array $context = []): bool
+    {
+        return $data instanceof FiberPlain && 3 === ++$this->count;
+    }
+
+    public function normalize(mixed $data, ?string $format = null, array $context = []): string
+    {
+        return 'third';
     }
 }

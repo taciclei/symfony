@@ -401,9 +401,11 @@ impl Writer<'_> {
         }
     }
 
-    /// Remember the class of an object in a list.
+    /// Remember the class of an object in a list, unless the serializer asks
+    /// a normalizer about each object.
     fn learn(&mut self, value: &Zval, known: impl FnOnce(&ZendObject) -> Option<Known>) {
         if self.run.depth > 0
+            && !self.run.asked
             && let Some(object) = value.object()
             && let Some(known) = known(object)
         {
