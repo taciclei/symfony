@@ -19662,7 +19662,8 @@ BAG_READER_3(symfony_rust_response_write, response_write);
 
 extern int symfony_header_drop(const char *name, size_t length, bool response);
 
-/* Remove one plain row of a built-in bag. Rust selects the related maps. */
+/* Remove one plain row of a built-in bag. Rust selects the related maps.
+ * ksort() leaves a reference in the directives, and PHP writes through it. */
 static zend_always_inline void header_drop(zval *result, zval *bag, zval *name)
 {
     ZVAL_FALSE(result);
@@ -19691,7 +19692,7 @@ static zend_always_inline void header_drop(zval *result, zval *bag, zval *name)
         OBJ_PROP(object, (response ? response_slots.control : http_slots.cache_control)),
         response ? OBJ_PROP(object, response_slots.computed) : NULL};
     for (size_t i = 0; i < 4; ++i) {
-        if (maps[i] && Z_TYPE_P(maps[i]) != IS_ARRAY) {
+        if (maps[i] && Z_TYPE_P(maps[i] = Z_ISREF_P(maps[i]) ? Z_REFVAL_P(maps[i]) : maps[i]) != IS_ARRAY) {
             return;
         }
     }

@@ -98,6 +98,11 @@ fn insert_field(
 ) {
     // SAFETY: As above. A live array owns the source and Zend only retains it.
     unsafe {
+        // Most names start with an uppercase letter. Skip their comparison.
+        let source = match source.as_ref() {
+            Some(text) if text.as_bytes().first() == name.first() => source,
+            _ => std::ptr::null_mut(),
+        };
         symfony_zend_header_insert(result, source, name.as_ptr(), name.len(), value, as_list);
     }
 }

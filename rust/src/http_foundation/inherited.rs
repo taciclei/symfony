@@ -173,7 +173,7 @@ const EMPTY: Entry = Entry {
     base: std::ptr::null_mut(),
     kept: NOTHING,
 };
-const SIZE: usize = 32;
+const SIZE: usize = 128;
 const USER_CLASS: std::ffi::c_char = 2;
 
 thread_local! {
