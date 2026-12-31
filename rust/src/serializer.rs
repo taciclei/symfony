@@ -787,10 +787,18 @@ impl Run {
             }
         }
         let context = self.child_context()?;
+        // The plan outlives the context. Without its key, PHP does not return
+        // the attributes that it remembers for other groups with the same key.
+        let mut fresh = copy(&context);
+        insert(
+            &mut fresh,
+            &"cache_key".into_zval(false)?,
+            Zval::from(false),
+        )?;
         let attributes = scoped(
             &self.normalizer,
             "getAttributes",
-            vec![data, &self.format, &context],
+            vec![data, &self.format, &fresh],
         )?;
         let converter = self.field("nameConverter").map(copy).unwrap_or_default();
         let factory = self
