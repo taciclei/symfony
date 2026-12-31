@@ -23,7 +23,7 @@ use Symfony\Component\Serializer\Serializer;
 final class FiberDestructorTest extends TestCase
 {
     #[DataProvider('provideValues')]
-    public function testTheEndOfAValueFinishesTheFirstQuestion(string $method, Closure $wrap, mixed $expected): void
+    public function testTheEndOfAValueFinishesTheFirstQuestion(string $method, Closure $wrap, mixed $expected)
     {
         // Rust prepares the plans with the first objects, which have no numbers.
         $value = $wrap(static fn () => null, 'text');
@@ -50,7 +50,7 @@ final class FiberDestructorTest extends TestCase
     }
 
     #[DataProvider('provideMethods')]
-    public function testAnInheritedNormalizerLearnsTheAnswer(string $method): void
+    public function testAnInheritedNormalizerLearnsTheAnswer(string $method)
     {
         [$serializer, $other] = self::suspended($method, new EndingNormalizer(), []);
         $value = new EndingAttributes($other->resume(...));

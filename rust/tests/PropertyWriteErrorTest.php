@@ -27,7 +27,7 @@ final class PropertyWriteErrorTest extends TestCase
     }
 
     #[DataProvider('provideErrors')]
-    public function testAnExceptionOfToStringIsThrownOnce(string $class): void
+    public function testAnExceptionOfToStringIsThrownOnce(string $class)
     {
         $text = new WrittenText(new $class('text'));
         try {
@@ -39,7 +39,7 @@ final class PropertyWriteErrorTest extends TestCase
     }
 
     #[DataProvider('provideErrors')]
-    public function testAnExceptionOfThePreviousValueIsThrownOnce(string $class): void
+    public function testAnExceptionOfThePreviousValueIsThrownOnce(string $class)
     {
         $serializer = self::serializer();
         WrittenPrevious::$calls = 0;
@@ -59,14 +59,14 @@ final class PropertyWriteErrorTest extends TestCase
         }
     }
 
-    public function testAMissingPropertyIsIgnored(): void
+    public function testAMissingPropertyIsIgnored()
     {
         $text = new WrittenText(new NoSuchPropertyException('text'));
         $result = self::serializer()->denormalize(['name' => $text, 'last' => 'written'], WrittenTarget::class);
         self::assertSame(['', 'written', 1], [$result->name, $result->last, $text->calls]);
     }
 
-    public function testAnErrorHandlerRunsOnce(): void
+    public function testAnErrorHandlerRunsOnce()
     {
         $serializer = self::serializer();
         $calls = 0;
@@ -85,14 +85,14 @@ final class PropertyWriteErrorTest extends TestCase
         self::assertSame(['Implicit conversion from float 2.5 to int loses precision', 1], [$message, $calls]);
     }
 
-    public function testTheTextIsWritten(): void
+    public function testTheTextIsWritten()
     {
         $text = new WrittenText();
         $result = self::serializer()->denormalize(['name' => $text, 'either' => $text, 'last' => 'written'], WrittenTarget::class);
         self::assertSame(['a text', $text, 'written', 1], [$result->name, $result->either, $result->last, $text->calls]);
     }
 
-    public function testAWrongTypeIsReported(): void
+    public function testAWrongTypeIsReported()
     {
         $text = new WrittenText();
         try {

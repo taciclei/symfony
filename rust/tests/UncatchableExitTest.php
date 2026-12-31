@@ -24,7 +24,7 @@ use Symfony\Component\Serializer\Serializer;
 final class UncatchableExitTest extends TestCase
 {
     #[DataProvider('provideCalls')]
-    public function testADestroyedFiberCatchesNothing(string $call): void
+    public function testADestroyedFiberCatchesNothing(string $call)
     {
         $serializer = self::serializer();
         $log = [];
@@ -51,7 +51,7 @@ final class UncatchableExitTest extends TestCase
     }
 
     #[DataProvider('provideCalls')]
-    public function testExitCatchesNothing(string $call): void
+    public function testExitCatchesNothing(string $call)
     {
         if (!function_exists('proc_open')) {
             self::markTestSkipped('This test needs proc_open().');

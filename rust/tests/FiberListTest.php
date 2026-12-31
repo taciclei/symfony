@@ -22,7 +22,7 @@ final class FiberListTest extends TestCase
      * @param Closure(Closure): mixed $wrap
      */
     #[DataProvider('provideResumes')]
-    public function testAnotherFiberFinishesTheFirstQuestion(string $method, Closure $wrap): void
+    public function testAnotherFiberFinishesTheFirstQuestion(string $method, Closure $wrap)
     {
         $numbers = new FiberNumberNormalizer();
         $objects = new FiberCallbackNormalizer();
@@ -56,7 +56,7 @@ final class FiberListTest extends TestCase
     }
 
     #[DataProvider('provideTypes')]
-    public function testEachItemIsAskedAbout(array $types): void
+    public function testEachItemIsAskedAbout(array $types)
     {
         $normalizer = new FiberThirdNormalizer($types);
         $serializer = new Serializer([$normalizer, new ObjectNormalizer()], [new JsonEncoder()]);

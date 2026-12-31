@@ -25,7 +25,7 @@ final class SharedCacheKeyTest extends TestCase
      * application. The calls without this key must not see them.
      */
     #[DataProvider('provideContexts')]
-    public function testAKeyOfTheApplicationOnlyChangesItsOwnCalls(array $context): void
+    public function testAKeyOfTheApplicationOnlyChangesItsOwnCalls(array $context)
     {
         $serializer = new Serializer([new ObjectNormalizer(new ClassMetadataFactory(new AttributeLoader()))], [new JsonEncoder()]);
         $value = new SharedKeyValue();
