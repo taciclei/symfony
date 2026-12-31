@@ -1879,5 +1879,29 @@
             "content-type": "text/html; charset=utf-8"
         },
         "body": "<!DOCTYPE html>\n<html>\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta http-equiv=\"refresh\" content=\"0;url='http://localhost/check/words%2Fa'\" />\n\n        <title>Redirecting to http://localhost/check/words%2Fa</title>\n    </head>\n    <body>\n        Redirecting to <a href=\"http://localhost/check/words%2Fa\">http://localhost/check/words%2Fa</a>.\n    </body>\n</html>"
+    },
+    "check: digits of 0.99999999999999994": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "{\"code\":\"abc\",\"name\":\"ab\",\"ratio\":0.9999999999999999,\"active\":true,\"tags\":[\"a\"],\"title\":\"none\",\"rank\":null,\"short\":\"a@b.c\",\"price\":null,\"pair\":null,\"one\":\"\",\"level\":1}"
+    },
+    "check: digits of 0.1234567890123456789": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "{\"code\":\"abc\",\"name\":\"ab\",\"ratio\":0.12345678901234568,\"active\":true,\"tags\":[\"a\"],\"title\":\"none\",\"rank\":null,\"short\":\"a@b.c\",\"price\":null,\"pair\":null,\"one\":\"\",\"level\":1}"
+    },
+    "check: digits of 2.2250738585072011e-308": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "{\"code\":\"abc\",\"name\":\"ab\",\"ratio\":2.225073858507201e-308,\"active\":true,\"tags\":[\"a\"],\"title\":\"none\",\"rank\":null,\"short\":\"a@b.c\",\"price\":null,\"pair\":null,\"one\":\"\",\"level\":1}"
     }
 }

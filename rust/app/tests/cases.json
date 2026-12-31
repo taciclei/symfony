@@ -1785,5 +1785,32 @@
   "headers": {
    "Accept": "application/json"
   }
+ },
+ "check: digits of 0.99999999999999994": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\":\"abc\",\"name\":\"ab\",\"ratio\":0.99999999999999994,\"active\":true,\"tags\":[\"a\"]}"
+ },
+ "check: digits of 0.1234567890123456789": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\":\"abc\",\"name\":\"ab\",\"ratio\":0.1234567890123456789,\"active\":true,\"tags\":[\"a\"]}"
+ },
+ "check: digits of 2.2250738585072011e-308": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\":\"abc\",\"name\":\"ab\",\"ratio\":2.2250738585072011e-308,\"active\":true,\"tags\":[\"a\"]}"
  }
 }

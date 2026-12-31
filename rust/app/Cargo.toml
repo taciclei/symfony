@@ -16,7 +16,8 @@ hyper-util = { version = "=0.1.22", features = ["http1", "server", "server-grace
 itoa = "=1.0.19"
 regex = "=1.13.2"
 serde = { version = "=1.0.230", features = ["derive"] }
-serde_json = "=1.0.157"
+# Without this feature the last digit of a float can be wrong.
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 symfony-shared = { path = "shared" }
 tokio = { version = "=1.55.0", features = ["macros", "net", "rt-multi-thread", "time"] }
 
