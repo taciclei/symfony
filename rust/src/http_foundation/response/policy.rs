@@ -167,6 +167,11 @@ fn read(headers: &ZendHashTable, cache: &ZendHashTable, status: i64, kind: &[u8]
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn symfony_response_cacheable(status: i64) -> bool {
+    cacheable_status(status)
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn symfony_response_policy(
     headers: &ZendHashTable,
     cache: &ZendHashTable,

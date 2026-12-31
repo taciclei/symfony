@@ -19,11 +19,11 @@ mod response;
 pub(in crate::http_foundation) use response::explicit;
 
 thread_local! {
-    static SERVER_FUNCTIONS: Cell<bool> = const { Cell::new(false) };
+    static SERVER_FUNCTIONS: Cell<u8> = const { Cell::new(0) };
 }
 
 pub(in crate::http_foundation) fn reset() {
-    SERVER_FUNCTIONS.set(false);
+    SERVER_FUNCTIONS.set(0);
 }
 
 unsafe extern "C" {
@@ -207,40 +207,79 @@ fn string(bytes: &[u8]) -> Zval {
     value
 }
 
-// PHP accepts noncanonical Base64 and can update the server bag for Digest.
-// Leave those inputs and all conversions with side effects to the live path.
+// Functions already reached by a previous extraction. Each one keeps its
+// binding until the end of the request, like the call sites of the PHP code.
+const FIELDS: u8 = 1;
+const ENCODE: u8 = 2;
+const COMPARE: u8 = 4;
+const DECODE: u8 = 8;
+
+fn bound(function: u8, check: impl FnOnce() -> bool) -> bool {
+    let known = SERVER_FUNCTIONS.get();
+    if known & function != 0 {
+        return true;
+    }
+    let found = check();
+    if found {
+        SERVER_FUNCTIONS.set(known | function);
+    }
+    found
+}
+
+/// base64_decode() without its strict mode: other bytes are ignored.
+fn decode(text: &[u8]) -> Vec<u8> {
+    let mut output = Vec::with_capacity(text.len() / 4 * 3 + 2);
+    let (mut bits, mut count) = (0_u32, 0);
+    for byte in text {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => continue,
+        };
+        bits = bits << 6 | u32::from(value);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            output.push((bits >> count) as u8);
+        }
+    }
+    output
+}
+
+// Digest can update the server bag. Leave it and all conversions with side
+// effects to the live path.
 fn authorization(
     result: &mut ZendHashTable,
-    parameters: &ZendHashTable,
     user: Option<&Zval>,
+    password: Option<&Zval>,
     header: Option<&Zval>,
 ) -> Option<()> {
     if let Some(user) = user {
         let user_bytes = user.zend_str()?.as_bytes();
         let empty = string(b"");
-        let password = parameters
-            .get("PHP_AUTH_PW")
-            .map(Zval::dereference)
-            .filter(|value| !value.is_null())
-            .unwrap_or(&empty);
+        let password = password.unwrap_or(&empty);
         let password_bytes = password.zend_str()?.as_bytes();
         insert(result, b"PHP_AUTH_USER", user, false);
         insert(result, b"PHP_AUTH_PW", password, false);
         if header.is_none() {
-            if !standard!("base64_encode") {
+            if !bound(ENCODE, || standard!("base64_encode")) {
                 return None;
             }
             let credentials = [user_bytes, b":", password_bytes].concat();
-            let mut encoded = String::from("Basic ");
-            STANDARD.encode_string(credentials, &mut encoded);
-            insert(result, b"AUTHORIZATION", &string(encoded.as_bytes()), false);
+            let mut encoded = vec![0; 6 + credentials.len().div_ceil(3) * 4];
+            encoded[..6].copy_from_slice(b"Basic ");
+            STANDARD.encode_slice(credentials, &mut encoded[6..]).ok()?;
+            insert(result, b"AUTHORIZATION", &string(&encoded), false);
         }
     } else if let Some(header) = header {
         let raw = header.zend_str()?.as_bytes();
         if raw
             .get(..7)
             .is_some_and(|s| s.eq_ignore_ascii_case(b"digest "))
-            || !standard!("stripos")
+            || !bound(COMPARE, || standard!("stripos"))
         {
             return None;
         }
@@ -248,10 +287,12 @@ fn authorization(
             .get(..6)
             .is_some_and(|s| s.eq_ignore_ascii_case(b"basic "))
         {
-            if !standard!("base64_decode") || !standard!("explode") {
+            if !bound(DECODE, || {
+                standard!("base64_decode") && standard!("explode")
+            }) {
                 return None;
             }
-            let decoded = STANDARD.decode(&raw[6..]).ok()?;
+            let decoded = decode(&raw[6..]);
             if let Some(colon) = decoded.iter().position(|byte| *byte == b':') {
                 insert(result, b"PHP_AUTH_USER", &string(&decoded[..colon]), false);
                 insert(
@@ -272,8 +313,8 @@ pub fn symfony_rust_server_extract(parameters: &ZendHashTable) -> Zval {
     let Some(entries) = dense_buckets(parameters) else {
         return Zval::null();
     };
-    let bound = SERVER_FUNCTIONS.get();
-    if !bound && (!standard!("str_starts_with") || !standard!("substr")) {
+    let known = SERVER_FUNCTIONS.get() & FIELDS != 0;
+    if !known && (!standard!("str_starts_with") || !standard!("substr")) {
         return Zval::null();
     }
     let mut result = ZendHashTable::new();
@@ -312,17 +353,25 @@ pub fn symfony_rust_server_extract(parameters: &ZendHashTable) -> Zval {
     }
     // Only remember resolution after an HTTP_ key reached both call sites.
     // The request startup hook clears this flag between worker requests.
-    if !bound
+    if !known
         && entries
             .iter()
             .any(|entry| key(entry).is_some_and(|name| name.starts_with(b"HTTP_")))
     {
-        SERVER_FUNCTIONS.set(true);
+        SERVER_FUNCTIONS.set(SERVER_FUNCTIONS.get() | FIELDS);
     }
-    if (header.is_some() || user.is_some())
-        && authorization(&mut result, parameters, user, header).is_none()
-    {
-        return Zval::null();
+    if header.is_some() || user.is_some() {
+        // Most requests have no user: look for its password only here.
+        let password = user.and_then(|_| {
+            entries
+                .iter()
+                .find(|entry| key(entry) == Some(b"PHP_AUTH_PW"))
+                .map(|entry| entry.val.dereference())
+                .filter(|value| !value.is_null())
+        });
+        if authorization(&mut result, user, password, header).is_none() {
+            return Zval::null();
+        }
     }
     let mut output = Zval::null();
     output.set_hashtable(result);
@@ -333,4 +382,25 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_header_map))
         .function(wrap_function!(symfony_rust_server_extract))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode;
+
+    #[test]
+    fn lenient_base64_skips_other_bytes_and_a_lone_character() {
+        for (text, expected) in [
+            (&b"dTpwdw=="[..], &b"u:pw"[..]),
+            (b"dTpwdw", b"u:pw"),
+            (b"d T\tp\xff w!", b"u:p"),
+            (b"dTpw=dTpw", b"u:pu:p"),
+            (b"dTpwd", b"u:p"),
+            (b"+/+/", b"\xfb\xff\xbf"),
+            (b"", b""),
+            (b"=", b""),
+        ] {
+            assert_eq!(decode(text), expected);
+        }
+    }
 }

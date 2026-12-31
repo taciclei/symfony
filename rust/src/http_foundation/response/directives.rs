@@ -286,6 +286,19 @@ extern "C" fn symfony_response_directives(
     value: &Zval,
     result: &mut MaybeUninit<[Zval; 5]>,
 ) -> bool {
+    // The validator alone never changes a line that is already computed.
+    let operation = kind.as_bytes();
+    if !bag
+        && matches!(operation, b"setEtag" | b"weakEtag")
+        && let Some(value) = value.zend_str().map(|value| value.as_bytes())
+        && value.len() <= 8192
+        && settled(state, "etag")
+    {
+        let mut fields = std::array::from_fn(|_| Zval::null());
+        fields[4] = etag_value(value, operation == b"weakEtag");
+        result.write(fields);
+        return true;
+    }
     let Some(mut changes) = Directives::from_state(state) else {
         return false;
     };
@@ -325,6 +338,22 @@ fn replace_line(state: &State<'_>, raw: &[u8]) -> Option<[Zval; 5]> {
 // The rendered line does not depend on the new field when explicit
 // directives are present and it still holds their computed value.
 fn settled(state: &State<'_>, field: &str) -> bool {
+    // Without a directive, the line depends only on the presence of a date.
+    let default = |line: &[u8]| {
+        let dated = matches!(field, "last-modified" | "expires")
+            || state.headers.get("last-modified").is_some()
+            || state.headers.get("expires").is_some();
+        let (expected, name) = if dated {
+            (&b"private, must-revalidate"[..], "must-revalidate")
+        } else {
+            (&b"no-cache, private"[..], "no-cache")
+        };
+        line == expected
+            && state.computed.len() == 2
+            && ["private", name]
+                .iter()
+                .all(|name| state.computed.get(*name).is_some_and(Zval::is_true))
+    };
     let line = || {
         let row = state.headers.get("cache-control")?;
         let [line] = packed(row.array().filter(|_| row.is_array())?)? else {
@@ -338,7 +367,11 @@ fn settled(state: &State<'_>, field: &str) -> bool {
             && !state.control.is_empty()
             && !state.computed.is_empty();
         let line = line.zend_str()?.as_bytes();
-        let rest = line.strip_prefix(token.zend_str()?.as_bytes())?;
+        let token = token.zend_str()?.as_bytes();
+        if state.control.is_empty() {
+            return Some(saved.array()?.is_empty() && token.is_empty() && default(line));
+        }
+        let rest = line.strip_prefix(token)?;
         Some(known && (rest.is_empty() || rest == b", private"))
     };
     line() == Some(true)

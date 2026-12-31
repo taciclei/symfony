@@ -20059,6 +20059,7 @@ static void register_response_cache_methods(void)
     zend_register_internal_class_ex(&trait, NULL);
 }
 
+extern bool symfony_response_cacheable(int64_t status);
 extern void symfony_response_policy(const HashTable *headers, const HashTable *cache,
     int64_t status, const zend_string *operation, zval *result);
 
@@ -20078,16 +20079,20 @@ static zend_always_inline void response_policy(zval *result, zval *source, zval 
     if (!object || !response_builtins()) {
         return;
     }
+    const zval *code = OBJ_PROP(object, response_slots.status);
+    bool full = zend_string_equals_literal(operation, "isCacheable");
+    if (full && Z_TYPE_P(code) == IS_LONG && !symfony_response_cacheable(Z_LVAL_P(code))) {
+        ZVAL_FALSE(result);
+        return;
+    }
     zval *bag = OBJ_PROP(object, response_slots.headers);
     ZVAL_DEREF(bag);
-    bool full = zend_string_equals_literal(operation, "isValidateable")
-        || zend_string_equals_literal(operation, "isCacheable");
+    full = full || zend_string_equals_literal(operation, "isValidateable");
     const HashTable *headers = response_headers(bag, full);
     if (!headers || (zend_string_equals_literal(operation, "getVary") && !symfony_zend_pcre_defaults())) {
         return;
     }
     const zval *cache = OBJ_PROP(Z_OBJ_P(bag), response_slots.computed);
-    const zval *code = OBJ_PROP(object, response_slots.status);
     if (Z_TYPE_P(cache) == IS_ARRAY && Z_TYPE_P(code) == IS_LONG) {
         symfony_response_policy(headers, Z_ARRVAL_P(cache), Z_LVAL_P(code), operation, result);
     }

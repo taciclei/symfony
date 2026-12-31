@@ -153,7 +153,9 @@ final class InputBag extends ParameterBag
                 return (string) $value;
             }
 
-            return symfony_rust_input_string($this, $key, $default);
+            if (($this->parameters[$key] ?? null) instanceof \Stringable) {
+                return symfony_rust_input_string($this, $key, $default);
+            }
         }
 
         // Shortcuts the parent method because the validation on scalar is already done in get().

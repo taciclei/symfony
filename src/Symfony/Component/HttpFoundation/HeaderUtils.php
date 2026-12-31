@@ -11,8 +11,6 @@
 
 namespace Symfony\Component\HttpFoundation;
 
-use function symfony_rust_accept_bound as acceptBound;
-
 /**
  * HTTP header utility functions.
  *
@@ -56,20 +54,9 @@ class HeaderUtils
             throw new \InvalidArgumentException('At least one separator must be specified.');
         }
 
-        self::scan($header, $separators, $matches);
+        $quotedSeparators = preg_quote($separators, '/');
 
-        return self::groupParts($matches, $separators);
-    }
-
-    private static function scan(string $header, string $separators, ?array &$matches): void
-    {
-        static $native = \defined('SYMFONY_RUST_ABI_1') && acceptBound('scan');
-        static $quote = $native ? \preg_quote(...) : preg_quote(...);
-        $quotedSeparators = $quote($separators, '/');
-
-        static $match = $native ? \preg_match_all(...) : preg_match_all(...);
-        static $trim = $native ? \trim(...) : trim(...);
-        $match('
+        preg_match_all('
             /
                 (?!\s)
                     (?:
@@ -88,7 +75,9 @@ class HeaderUtils
                 \s*
                 (?<separator>['.$quotedSeparators.'])
                 \s*
-            /x', $trim($header), $matches, \PREG_SET_ORDER);
+            /x', trim($header), $matches, \PREG_SET_ORDER);
+
+        return self::groupParts($matches, $separators);
     }
 
     /**
@@ -134,7 +123,7 @@ class HeaderUtils
      */
     public static function toString(array $assoc, string $separator): string
     {
-        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('implode') && !\function_exists(__NAMESPACE__.'\implode')) {
+        if ($assoc && \defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $output = symfony_rust_header_utils_join($assoc, $separator)) {
                 return $output;
             }
@@ -176,10 +165,8 @@ class HeaderUtils
      */
     public static function unquote(string $s): string
     {
-        static $replace = \defined('SYMFONY_RUST_ABI_1') && acceptBound('item') ? \preg_replace(...) : preg_replace(...);
-
         /** @var string $result The fixed expression replaces matches in a single string. */
-        $result = $replace('/\\\\(.)|"/', '$1', $s);
+        $result = preg_replace('/\\\\(.)|"/', '$1', $s);
 
         return $result;
     }

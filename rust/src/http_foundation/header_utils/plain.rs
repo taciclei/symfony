@@ -90,7 +90,12 @@ fn token(raw: &[u8]) -> bool {
 #[php_function]
 #[php(sensitive(assoc, separator))]
 pub fn symfony_rust_header_utils_join(assoc: &ZendHashTable, separator: &Zval) -> PhpResult<Zval> {
-    if !defaults() || !standard!("preg_match") || !standard!("addcslashes") || assoc.nNumUsed == 0 {
+    if !defaults()
+        || !standard!("preg_match")
+        || !standard!("addcslashes")
+        || !standard!("implode")
+        || assoc.nNumUsed == 0
+    {
         return Ok(Zval::null());
     }
     let Some(entries) = super::super::dense_buckets(assoc) else {

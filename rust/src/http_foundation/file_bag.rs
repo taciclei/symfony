@@ -53,16 +53,30 @@ fn exact_keys(row: &ZendHashTable) -> bool {
 }
 
 fn missing_upload(value: &Zval) -> bool {
-    let Some(row) = value.array() else {
+    let Some(entries) = value.array().and_then(super::dense_buckets) else {
         return false;
     };
-    row.get("error").and_then(Zval::long) == Some(4)
-        && row.get("size").is_some_and(Zval::is_long)
-        && ["name", "tmp_name", "type"]
-            .iter()
-            .all(|key| row.get(*key).is_some_and(Zval::is_string))
-        && row.get("full_path").is_none_or(Zval::is_string)
-        && row.len() == 5 + usize::from(row.get("full_path").is_some())
+    let mut seen = 0;
+    for entry in entries {
+        // SAFETY: A non-null key is a Zend string owned by the borrowed row.
+        let Some(name) = (unsafe { entry.key.as_ref() }) else {
+            return false;
+        };
+        let (field, valid) = match name.as_bytes() {
+            b"error" => (1, entry.val.long() == Some(4)),
+            b"size" => (2, entry.val.is_long()),
+            b"name" => (4, entry.val.is_string()),
+            b"tmp_name" => (8, entry.val.is_string()),
+            b"type" => (16, entry.val.is_string()),
+            b"full_path" => (0, entry.val.is_string()),
+            _ => return false,
+        };
+        if !valid {
+            return false;
+        }
+        seen |= field;
+    }
+    seen == 31
 }
 
 // A mixed batch must run the normal hooks from the beginning. Only bind

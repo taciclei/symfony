@@ -8,8 +8,8 @@ use std::ptr;
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::PhpResult;
 use ext_php_rs::ffi::{
-    IS_PTR, IS_STRING, IS_STRING_EX, ZEND_ACC_STATIC, zend_function, zend_hash_str_find,
-    zend_property_info,
+    IS_PTR, IS_STRING, IS_STRING_EX, ZEND_ACC_ANON_CLASS, ZEND_ACC_STATIC, zend_function,
+    zend_hash_str_find, zend_property_info,
 };
 use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendEmptyArray, ZendHashTable, ZendObject, ZendStr, Zval};
@@ -136,6 +136,18 @@ fn debug_type(value: &Zval) -> PhpResult<Zval> {
     Ok(name.into_zval(false)?.try_call(vec![value])?)
 }
 
+/// The name of an ordinary class. PHP describes an anonymous one by its parent.
+fn class_name(value: &Zval) -> &[u8] {
+    value
+        .object()
+        // SAFETY: A live object keeps its class, which owns its name.
+        .and_then(|object| unsafe { object.ce.as_ref() })
+        .filter(|class| class.ce_flags & ZEND_ACC_ANON_CLASS == 0)
+        // SAFETY: See above.
+        .and_then(|class| unsafe { class.name.as_ref() })
+        .map_or(b"", |name| name.as_bytes())
+}
+
 fn message(key: &Zval, value: &Zval) -> PhpResult<Zval> {
     let name: &[u8] = match value.get_type() {
         _ if !BuiltinSite::ParameterArrayType.standard(true) => b"",
@@ -143,6 +155,7 @@ fn message(key: &Zval, value: &Zval) -> PhpResult<Zval> {
         DataType::Long => b"int",
         DataType::Double => b"float",
         DataType::String => b"string",
+        DataType::Object(_) => class_name(value),
         _ => b"",
     };
     let result = if name.is_empty() {

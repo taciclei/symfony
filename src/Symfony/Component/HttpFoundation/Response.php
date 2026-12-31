@@ -1128,7 +1128,7 @@ class Response
      */
     public function setCache(array $options): static
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
+        if ($options && \defined('SYMFONY_RUST_ABI_1')) {
             if (changeResponse($this, __FUNCTION__, $options)) {
                 return $this;
             }

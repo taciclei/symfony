@@ -37,7 +37,12 @@ class FileBag extends ParameterBag
                 return;
             }
 
-            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_empty_uploads')
+            // Rust reads all the uploads only when the first one has no file.
+            foreach (\defined('SYMFONY_RUST_ABI_1') ? $parameters : [] as $file) {
+                break;
+            }
+
+            if (\is_array($file ?? null) && \UPLOAD_ERR_NO_FILE === ($file['error'] ?? null) && \function_exists('symfony_rust_empty_uploads')
                 && null !== $empty = emptyUploads($parameters)) {
                 $this->parameters = $empty;
 

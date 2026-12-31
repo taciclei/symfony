@@ -103,17 +103,11 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function all(?string $key = null): array
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            if (null === $key && self::class === $this::class) {
-                return $this->headers;
-            }
-
-            if (null !== $values = headerValues($this, $key)) {
+        if (null !== $key) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $values = headerValues($this, $key)) {
                 return $values;
             }
-        }
 
-        if (null !== $key) {
             return $this->headers[strtr($key, self::UPPER, self::LOWER)] ?? [];
         }
 
@@ -298,7 +292,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function addCacheControlDirective(string $key, bool|string $value = true): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
+        if (\defined('SYMFONY_RUST_ABI_1') && $this instanceof ResponseHeaderBag) {
             if (changeResponse($this, $key, $value)) {
                 return;
             }
@@ -329,7 +323,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function removeCacheControlDirective(string $key): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
+        if (\defined('SYMFONY_RUST_ABI_1') && $this instanceof ResponseHeaderBag) {
             if (changeResponse($this, $key, null)) {
                 return;
             }
