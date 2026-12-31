@@ -1,0 +1,1789 @@
+{
+ "list": {
+  "method": "GET",
+  "uri": "/api/products?page=2&limit=30&sort=name",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "list without query": {
+  "method": "GET",
+  "uri": "/api/products",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "list by price": {
+  "method": "GET",
+  "uri": "/api/products?limit=2&sort=price",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "product": {
+  "method": "GET",
+  "uri": "/api/products/42",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "unknown product": {
+  "method": "GET",
+  "uri": "/api/products/5000",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "order: created": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"ada@example.com\", \"lines\": [{\"sku\": \"A-1\", \"quantity\": 2}, {\"sku\": \"B-2\", \"quantity\": 1}, {\"sku\": \"C-3\", \"quantity\": 4}], \"note\": \"Bonjour\"}"
+ },
+ "order: invalid": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"non\", \"lines\": [{\"sku\": \"\", \"quantity\": -2}]}"
+ },
+ "no token": {
+  "method": "GET",
+  "uri": "/api/products/42",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "wrong token": {
+  "method": "GET",
+  "uri": "/api/products/42",
+  "headers": {
+   "Accept": "application/json",
+   "Authorization": "Bearer faux"
+  }
+ },
+ "other scheme": {
+  "method": "GET",
+  "uri": "/api/products/42",
+  "headers": {
+   "Accept": "application/json",
+   "Authorization": "Basic YTpi"
+  }
+ },
+ "lower scheme": {
+  "method": "GET",
+  "uri": "/api/products/42",
+  "headers": {
+   "Accept": "application/json",
+   "Authorization": "bearer jeton-essai"
+  }
+ },
+ "empty token": {
+  "method": "GET",
+  "uri": "/api/products/42",
+  "headers": {
+   "Accept": "application/json",
+   "Authorization": "Bearer "
+  }
+ },
+ "token with a space": {
+  "method": "GET",
+  "uri": "/api/products/42",
+  "headers": {
+   "Accept": "application/json",
+   "Authorization": "Bearer jeton essai"
+  }
+ },
+ "token with symbols": {
+  "method": "GET",
+  "uri": "/api/products/42",
+  "headers": {
+   "Accept": "application/json",
+   "Authorization": "Bearer a.b_c~d+e/f-g=="
+  }
+ },
+ "token in the query": {
+  "method": "GET",
+  "uri": "/api/products/42?access_token=jeton-essai",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "wrong method, accept json": {
+  "method": "PUT",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "no route, accept json": {
+  "method": "GET",
+  "uri": "/api/nope",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "wrong method, accept any": {
+  "method": "PUT",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "*/*"
+  }
+ },
+ "no route, accept any": {
+  "method": "GET",
+  "uri": "/api/nope",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "*/*"
+  }
+ },
+ "wrong method, accept none": {
+  "method": "PUT",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai"
+  }
+ },
+ "no route, accept none": {
+  "method": "GET",
+  "uri": "/api/nope",
+  "headers": {
+   "Authorization": "Bearer jeton-essai"
+  }
+ },
+ "wrong method, accept html": {
+  "method": "PUT",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "text/html,application/json;q=0.5"
+  }
+ },
+ "no route, accept html": {
+  "method": "GET",
+  "uri": "/api/nope",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "text/html,application/json;q=0.5"
+  }
+ },
+ "wrong method, accept json first": {
+  "method": "PUT",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "text/html;q=0.5,application/json"
+  }
+ },
+ "no route, accept json first": {
+  "method": "GET",
+  "uri": "/api/nope",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "text/html;q=0.5,application/json"
+  }
+ },
+ "wrong method, accept unknown": {
+  "method": "PUT",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "image/png"
+  }
+ },
+ "no route, accept unknown": {
+  "method": "GET",
+  "uri": "/api/nope",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "image/png"
+  }
+ },
+ "wrong method, accept problem": {
+  "method": "PUT",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/problem+json"
+  }
+ },
+ "no route, accept problem": {
+  "method": "GET",
+  "uri": "/api/nope",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/problem+json"
+  }
+ },
+ "wrong method, accept x-json": {
+  "method": "PUT",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/x-json"
+  }
+ },
+ "no route, accept x-json": {
+  "method": "GET",
+  "uri": "/api/nope",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/x-json"
+  }
+ },
+ "wrong method, accept ld": {
+  "method": "PUT",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/ld+json"
+  }
+ },
+ "no route, accept ld": {
+  "method": "GET",
+  "uri": "/api/nope",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/ld+json"
+  }
+ },
+ "wrong method of a list": {
+  "method": "DELETE",
+  "uri": "/api/products",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "wrong method of a product": {
+  "method": "POST",
+  "uri": "/api/products/42",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "options": {
+  "method": "OPTIONS",
+  "uri": "/api/products",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "head": {
+  "method": "HEAD",
+  "uri": "/api/products/42",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "head of an unknown product": {
+  "method": "HEAD",
+  "uri": "/api/products/5000",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "wrong method without token": {
+  "method": "GET",
+  "uri": "/api/orders",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "no route without token": {
+  "method": "GET",
+  "uri": "/api/nope",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "unknown product, html": {
+  "method": "GET",
+  "uri": "/api/products/5000",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "text/html"
+  }
+ },
+ "path: slash after a static path": {
+  "method": "GET",
+  "uri": "/api/products/",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: slash after a product": {
+  "method": "GET",
+  "uri": "/api/products/42/",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: slash and query": {
+  "method": "GET",
+  "uri": "/api/products/?page=2&sort=name",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: missing slash": {
+  "method": "GET",
+  "uri": "/check/slash",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: double slash": {
+  "method": "GET",
+  "uri": "/api//products",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: encoded path": {
+  "method": "GET",
+  "uri": "/api/%70roducts/4%32",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: letters": {
+  "method": "GET",
+  "uri": "/api/products/abc",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: huge id": {
+  "method": "GET",
+  "uri": "/api/products/99999999999999999999",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: zero id": {
+  "method": "GET",
+  "uri": "/api/products/0",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: padded id": {
+  "method": "GET",
+  "uri": "/api/products/007",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: arabic digits": {
+  "method": "GET",
+  "uri": "/api/products/%D9%A4%D9%A2",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: negative": {
+  "method": "GET",
+  "uri": "/api/products/-1",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: newline": {
+  "method": "GET",
+  "uri": "/api/products/42%0A",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: root": {
+  "method": "GET",
+  "uri": "/",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: upper case": {
+  "method": "GET",
+  "uri": "/API/products",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: slash with a wrong method": {
+  "method": "POST",
+  "uri": "/api/orders/",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"ada@example.com\", \"lines\": [{\"sku\": \"A-1\", \"quantity\": 2}, {\"sku\": \"B-2\", \"quantity\": 1}, {\"sku\": \"C-3\", \"quantity\": 4}], \"note\": \"Bonjour\"}"
+ },
+ "path: missing slash with HEAD": {
+  "method": "HEAD",
+  "uri": "/check/slash",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=0": {
+  "method": "GET",
+  "uri": "/api/products?page=0",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=-1": {
+  "method": "GET",
+  "uri": "/api/products?page=-1",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=abc": {
+  "method": "GET",
+  "uri": "/api/products?page=abc",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=1.5": {
+  "method": "GET",
+  "uri": "/api/products?page=1.5",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=": {
+  "method": "GET",
+  "uri": "/api/products?page=",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page": {
+  "method": "GET",
+  "uri": "/api/products?page",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: limit=101": {
+  "method": "GET",
+  "uri": "/api/products?limit=101",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: limit=0&page=0": {
+  "method": "GET",
+  "uri": "/api/products?limit=0&page=0",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: sort=color": {
+  "method": "GET",
+  "uri": "/api/products?sort=color",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: sort=": {
+  "method": "GET",
+  "uri": "/api/products?sort=",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=2&extra=1": {
+  "method": "GET",
+  "uri": "/api/products?page=2&extra=1",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page[]=1": {
+  "method": "GET",
+  "uri": "/api/products?page[]=1",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=2&page=3": {
+  "method": "GET",
+  "uri": "/api/products?page=2&page=3",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: sort=na%6De": {
+  "method": "GET",
+  "uri": "/api/products?sort=na%6De",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=+2": {
+  "method": "GET",
+  "uri": "/api/products?page=+2",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=%2B2": {
+  "method": "GET",
+  "uri": "/api/products?page=%2B2",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=02": {
+  "method": "GET",
+  "uri": "/api/products?page=02",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=1e2": {
+  "method": "GET",
+  "uri": "/api/products?page=1e2",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: sort[a]=1&sort[b]=2": {
+  "method": "GET",
+  "uri": "/api/products?sort[a]=1&sort[b]=2",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: limit=2&page=3&sort=price": {
+  "method": "GET",
+  "uri": "/api/products?limit=2&page=3&sort=price",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: &&limit=1&&": {
+  "method": "GET",
+  "uri": "/api/products?&&limit=1&&",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: limit=abc&page=x&sort=%3Cb%3E": {
+  "method": "GET",
+  "uri": "/api/products?limit=abc&page=x&sort=%3Cb%3E",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: sort=%C3%A9%22%27": {
+  "method": "GET",
+  "uri": "/api/products?sort=%C3%A9%22%27",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: sort=a&sort=price": {
+  "method": "GET",
+  "uri": "/api/products?sort=a&sort=price",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page.x=1": {
+  "method": "GET",
+  "uri": "/api/products?page.x=1",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: limit=1#f": {
+  "method": "GET",
+  "uri": "/api/products?limit=1#f",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=%20": {
+  "method": "GET",
+  "uri": "/api/products?page=%20",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: unknown=1": {
+  "method": "GET",
+  "uri": "/api/products?unknown=1",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=%202": {
+  "method": "GET",
+  "uri": "/api/products?page=%202",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=2%20": {
+  "method": "GET",
+  "uri": "/api/products?page=2%20",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: =1&limit=1": {
+  "method": "GET",
+  "uri": "/api/products?=1&limit=1",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: sort=%2F": {
+  "method": "GET",
+  "uri": "/api/products?sort=%2F",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: [page]=2": {
+  "method": "GET",
+  "uri": "/api/products?[page]=2",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page%00=2": {
+  "method": "GET",
+  "uri": "/api/products?page%00=2",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "order: empty body": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": ""
+ },
+ "order: null": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "null"
+ },
+ "order: list": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "[]"
+ },
+ "order: object": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{}"
+ },
+ "order: text": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "\"a\""
+ },
+ "order: number": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "12"
+ },
+ "order: broken": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\":"
+ },
+ "order: trailing comma": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\":\"a@b.c\",}"
+ },
+ "order: blank": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": " \n"
+ },
+ "order: no note": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": [{\"sku\": \"a\", \"quantity\": 1}]}"
+ },
+ "order: null note": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": [{\"sku\": \"a\", \"quantity\": 1}], \"note\": null}"
+ },
+ "order: null email": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": null, \"lines\": [{\"sku\": \"a\", \"quantity\": 1}]}"
+ },
+ "order: no email": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"lines\": [{\"sku\": \"a\", \"quantity\": 1}]}"
+ },
+ "order: no lines": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\"}"
+ },
+ "order: empty lines": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": []}"
+ },
+ "order: null lines": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": null}"
+ },
+ "order: text lines": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": \"a\"}"
+ },
+ "order: wrong types": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": 1, \"lines\": [{\"sku\": 2, \"quantity\": \"3\"}, {\"sku\": \"a\", \"quantity\": 1.5}, {\"sku\": \"a\", \"quantity\": null}, {\"sku\": \"a\", \"quantity\": true}, {}], \"note\": []}"
+ },
+ "order: lines of other types": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": [1, \"a\", null, [], {\"sku\": \"a\", \"quantity\": 1}]}"
+ },
+ "order: integral float": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": [{\"sku\": \"a\", \"quantity\": 2.0}]}"
+ },
+ "order: lines with names": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": {\"a\": {\"sku\": \"a\", \"quantity\": 1}}}"
+ },
+ "order: invalid lines with names": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": {\"a\": {\"sku\": \"\", \"quantity\": 0}, \"5\": {\"sku\": \"\", \"quantity\": 1}}}"
+ },
+ "order: extra property": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": [{\"sku\": \"a\", \"quantity\": 1}], \"x\": 1}"
+ },
+ "order: empty email": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"\", \"lines\": [{\"sku\": \"a\", \"quantity\": 1}]}"
+ },
+ "order: escapes": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"<\\u00e9/\\\"'&\\u2028\\ud83d\\ude00\\\\>\\n\", \"lines\": [{\"sku\": \"a\", \"quantity\": 1}]}"
+ },
+ "order: long sku": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": [{\"sku\": \"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\", \"quantity\": 1}]}"
+ },
+ "order: sku at the limit": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": [{\"sku\": \"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\", \"quantity\": 1}]}"
+ },
+ "order: long note": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b.c\", \"lines\": [{\"sku\": \"a\", \"quantity\": 1}], \"note\": \"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\"}"
+ },
+ "order: duplicate name": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\":\"x\",\"email\":\"a@b.c\",\"lines\":[{\"sku\":\"a\",\"quantity\":1}]}"
+ },
+ "order: huge integer": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\":\"a@b.c\",\"lines\":[{\"sku\":\"a\",\"quantity\":99999999999999999999}]}"
+ },
+ "order: exponent": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\":\"a@b.c\",\"lines\":[{\"sku\":\"a\",\"quantity\":1e2}]}"
+ },
+ "order: largest integer": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\":\"a@b.c\",\"lines\":[{\"sku\":\"a\",\"quantity\":9223372036854775807}]}"
+ },
+ "order: no content type": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  },
+  "body": "{\"email\": \"ada@example.com\", \"lines\": [{\"sku\": \"A-1\", \"quantity\": 2}, {\"sku\": \"B-2\", \"quantity\": 1}, {\"sku\": \"C-3\", \"quantity\": 4}], \"note\": \"Bonjour\"}"
+ },
+ "order: text content type": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "text/plain"
+  },
+  "body": "{\"email\": \"ada@example.com\", \"lines\": [{\"sku\": \"A-1\", \"quantity\": 2}, {\"sku\": \"B-2\", \"quantity\": 1}, {\"sku\": \"C-3\", \"quantity\": 4}], \"note\": \"Bonjour\"}"
+ },
+ "order: content type with charset": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json; charset=utf-8"
+  },
+  "body": "{\"email\": \"ada@example.com\", \"lines\": [{\"sku\": \"A-1\", \"quantity\": 2}, {\"sku\": \"B-2\", \"quantity\": 1}, {\"sku\": \"C-3\", \"quantity\": 4}], \"note\": \"Bonjour\"}"
+ },
+ "order: vendor content type": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/vnd.shop+json"
+  },
+  "body": "{\"email\": \"ada@example.com\", \"lines\": [{\"sku\": \"A-1\", \"quantity\": 2}, {\"sku\": \"B-2\", \"quantity\": 1}, {\"sku\": \"C-3\", \"quantity\": 4}], \"note\": \"Bonjour\"}"
+ },
+ "order: problem content type": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/problem+json"
+  },
+  "body": "{\"email\": \"ada@example.com\", \"lines\": [{\"sku\": \"A-1\", \"quantity\": 2}, {\"sku\": \"B-2\", \"quantity\": 1}, {\"sku\": \"C-3\", \"quantity\": 4}], \"note\": \"Bonjour\"}"
+ },
+ "order: x-json content type": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/x-json"
+  },
+  "body": "{\"email\": \"ada@example.com\", \"lines\": [{\"sku\": \"A-1\", \"quantity\": 2}, {\"sku\": \"B-2\", \"quantity\": 1}, {\"sku\": \"C-3\", \"quantity\": 4}], \"note\": \"Bonjour\"}"
+ },
+ "order: upper content type": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "Application/JSON"
+  },
+  "body": "{\"email\": \"ada@example.com\", \"lines\": [{\"sku\": \"A-1\", \"quantity\": 2}, {\"sku\": \"B-2\", \"quantity\": 1}, {\"sku\": \"C-3\", \"quantity\": 4}], \"note\": \"Bonjour\"}"
+ },
+ "order: form": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/x-www-form-urlencoded"
+  },
+  "body": "email=a%40b.c&lines[0][sku]=a&lines[0][quantity]=2&note=x+y"
+ },
+ "order: invalid form": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/x-www-form-urlencoded"
+  },
+  "body": "email=a&lines[0][sku]=&lines[0][quantity]=x&lines[1]=2"
+ },
+ "order: form without index": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/x-www-form-urlencoded"
+  },
+  "body": "email=a%40b.c&lines[][sku]=a&lines[][quantity]=2"
+ },
+ "order: empty form": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/x-www-form-urlencoded"
+  },
+  "body": ""
+ },
+ "order: invalid, html": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "text/html",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a\", \"lines\": [{\"sku\": \"a\", \"quantity\": 1}]}"
+ },
+ "order: invalid, no accept": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a\", \"lines\": [{\"sku\": \"a\", \"quantity\": 1}]}"
+ },
+ "order: no token": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"ada@example.com\", \"lines\": [{\"sku\": \"A-1\", \"quantity\": 2}, {\"sku\": \"B-2\", \"quantity\": 1}, {\"sku\": \"C-3\", \"quantity\": 4}], \"note\": \"Bonjour\"}"
+ },
+ "order: emails": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"a@b\", \"lines\": [{\"sku\": \"a\", \"quantity\": 1}]}"
+ },
+ "check: valid": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": 0.5, \"active\": true, \"tags\": [\"a\"]}"
+ },
+ "check: all": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"<&'\\\">\", \"ratio\": 0.5, \"active\": true, \"tags\": [\"a\"], \"title\": \"\\u00e9/\", \"rank\": 3, \"short\": \"a@c.d\", \"price\": {\"amount\": 1, \"currency\": \"EUR\"}, \"pair\": [1, 2], \"one\": \"\\u00e9\", \"level\": 2}"
+ },
+ "check: several at once": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"ab\", \"name\": \"a\", \"ratio\": 2, \"active\": true, \"tags\": [], \"title\": \"\", \"rank\": 0, \"short\": \"a\", \"pair\": [1], \"one\": \"ab\", \"level\": 3}"
+ },
+ "check: other limits": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abcd\", \"name\": \"ab\", \"ratio\": -0.1, \"active\": true, \"tags\": [\"a\", \"b\", \"c\"], \"title\": null, \"short\": \"abcde\", \"pair\": [1, 2, 3], \"one\": \"\\u00e9\\u00e9\"}"
+ },
+ "check: types": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": [], \"name\": {}, \"ratio\": \"1\", \"active\": 1, \"tags\": [1, \"a\", null], \"title\": 1, \"rank\": \"1\", \"short\": null, \"price\": \"a\", \"pair\": \"x\", \"level\": null}"
+ },
+ "check: nothing": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{}"
+ },
+ "check: integer ratio": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": 1, \"active\": true, \"tags\": [\"a\"]}"
+ },
+ "check: nested types": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": 0.5, \"active\": true, \"tags\": [\"a\"], \"price\": {\"amount\": \"1\"}}"
+ },
+ "check: null of non nullable": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": 0.5, \"active\": true, \"tags\": [\"a\"], \"level\": null}"
+ },
+ "check: large ratio": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": 1e+20, \"active\": true, \"tags\": [\"a\"]}"
+ },
+ "check: small ratio": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": -1.5e-07, \"active\": true, \"tags\": [\"a\"]}"
+ },
+ "check: emoji": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"\\ud83d\\ude00\\u00e91\", \"name\": \"e\\u0301\", \"ratio\": 0.5, \"active\": true, \"tags\": [\"a\"]}"
+ },
+ "check: nested list": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": 0.5, \"active\": true, \"tags\": [[\"a\"]]}"
+ },
+ "check: object as list": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": 0.5, \"active\": true, \"tags\": {\"k\": \"v\"}}"
+ },
+ "check: put": {
+  "method": "PUT",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": 0.5, \"active\": true, \"tags\": [\"a\"]}"
+ },
+ "check: wrong method": {
+  "method": "DELETE",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: code=abc&name=ab&ratio=1.25&active=1&tags[]=a": {
+  "method": "GET",
+  "uri": "/check/query?code=abc&name=ab&ratio=1.25&active=1&tags[]=a",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: code=abc&name=ab&ratio=1&active=on&tags[]=a&tags[]=b&rank=4&title=": {
+  "method": "GET",
+  "uri": "/check/query?code=abc&name=ab&ratio=1&active=on&tags[]=a&tags[]=b&rank=4&title=",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: code=a&name=a&ratio=x&active=maybe&tags=a": {
+  "method": "GET",
+  "uri": "/check/query?code=a&name=a&ratio=x&active=maybe&tags=a",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: code=abc&name=ab&ratio=2&active=false&tags[x]=1&price[amount]=5&price[currency]=EUR": {
+  "method": "GET",
+  "uri": "/check/query?code=abc&name=ab&ratio=2&active=false&tags[x]=1&price[amount]=5&price[currency]=EUR",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: code=abc&name=ab&ratio=.5&active=&tags[]=&rank=": {
+  "method": "GET",
+  "uri": "/check/query?code=abc&name=ab&ratio=.5&active=&tags[]=&rank=",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: code=abc&name=ab&ratio=1e0&active=no&tags[]=1&level=2": {
+  "method": "GET",
+  "uri": "/check/query?code=abc&name=ab&ratio=1e0&active=no&tags[]=1&level=2",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: code=abc&name=ab&ratio=%201&active=TRUE&tags[]=a&price[amount]=x": {
+  "method": "GET",
+  "uri": "/check/query?code=abc&name=ab&ratio=%201&active=TRUE&tags[]=a&price[amount]=x",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: ": {
+  "method": "GET",
+  "uri": "/check/query",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: caf%C3%A9": {
+  "method": "GET",
+  "uri": "/check/words/caf%C3%A9",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: a%20b": {
+  "method": "GET",
+  "uri": "/check/words/a%20b",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: a%2Fb": {
+  "method": "GET",
+  "uri": "/check/words/a%2Fb",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: a.txt": {
+  "method": "GET",
+  "uri": "/check/words/a.txt",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: a.csv": {
+  "method": "GET",
+  "uri": "/check/words/a.csv",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: a.b.txt": {
+  "method": "GET",
+  "uri": "/check/words/a.b.txt",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: a.pdf": {
+  "method": "GET",
+  "uri": "/check/words/a.pdf",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: %2E%2E": {
+  "method": "GET",
+  "uri": "/check/words/%2E%2E",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: a+b": {
+  "method": "GET",
+  "uri": "/check/words/a+b",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: a%26b=c": {
+  "method": "GET",
+  "uri": "/check/words/a%26b=c",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: a%3Fb%23c": {
+  "method": "GET",
+  "uri": "/check/words/a%3Fb%23c",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: %25": {
+  "method": "GET",
+  "uri": "/check/words/%25",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: %22%3C%3E%27": {
+  "method": "GET",
+  "uri": "/check/words/%22%3C%3E%27",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: a:@!;,*=|~": {
+  "method": "GET",
+  "uri": "/check/words/a:@!;,*=|~",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: %F0%9F%98%80": {
+  "method": "GET",
+  "uri": "/check/words/%F0%9F%98%80",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: a%2Ftxt.txt": {
+  "method": "GET",
+  "uri": "/check/words/a%2Ftxt.txt",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "path: several segments": {
+  "method": "GET",
+  "uri": "/check/paths/a/b/end",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "path: repeated end": {
+  "method": "GET",
+  "uri": "/check/paths/a/end/end",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "path: no segment": {
+  "method": "GET",
+  "uri": "/check/paths/end",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "floats": {
+  "method": "GET",
+  "uri": "/check/floats",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "failure": {
+  "method": "GET",
+  "uri": "/check/failure",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "failure, html": {
+  "method": "GET",
+  "uri": "/check/failure",
+  "headers": {}
+ },
+ "cached": {
+  "method": "GET",
+  "uri": "/check/cached",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "missing role": {
+  "method": "GET",
+  "uri": "/api/products/42",
+  "headers": {
+   "Accept": "application/json",
+   "Authorization": "Bearer jeton-lecteur"
+  }
+ },
+ "missing role and invalid order": {
+  "method": "POST",
+  "uri": "/api/orders",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json",
+   "Authorization": "Bearer jeton-lecteur"
+  },
+  "body": "{}"
+ },
+ "path: slash with the method of another route": {
+  "method": "GET",
+  "uri": "/api/orders/",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: slash alone after a variable": {
+  "method": "GET",
+  "uri": "/check/words/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "path: two slashes at the end": {
+  "method": "GET",
+  "uri": "/api/products//",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "path: two slashes after a variable": {
+  "method": "GET",
+  "uri": "/api/products/42//",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "check: null list": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": 0.5, \"active\": true, \"tags\": null}"
+ },
+ "check: huge level": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": 0.5, \"active\": true, \"tags\": [\"a\"], \"level\": 99999999999999999999}"
+ },
+ "check: negative zero": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"active\": true, \"tags\": [\"a\"], \"ratio\": -0}"
+ },
+ "check: integer as text": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": 0.5, \"active\": true, \"tags\": [\"a\"], \"level\": \"2\"}"
+ },
+ "check: float text": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": \"x\", \"active\": true, \"tags\": [\"a\"]}"
+ },
+ "check: true as integer": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"ab\", \"ratio\": 0.5, \"active\": true, \"tags\": [\"a\"], \"level\": true}"
+ },
+ "check: digits in a name": {
+  "method": "POST",
+  "uri": "/check",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"code\": \"abc\", \"name\": \"12\", \"ratio\": 0.5, \"active\": true, \"tags\": [\"a\"], \"title\": \"0\"}"
+ },
+ "check query: huge level": {
+  "method": "GET",
+  "uri": "/check/query?code=abc&name=ab&ratio=1&active=1&tags[]=a&level=99999999999999999999",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: minus": {
+  "method": "GET",
+  "uri": "/check/query?code=abc&name=ab&ratio=-0&active=1&tags[]=a&level=-",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: nested keys": {
+  "method": "GET",
+  "uri": "/check/query?code=abc&name=ab&ratio=1&active=1&tags[3]=a&tags[]=b&tags[3]=c",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: odd names": {
+  "method": "GET",
+  "uri": "/check/query?+code=abc&name=ab&ratio=1&active=1&tags[=a&tags[a]b=c",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "holder: null": {
+  "method": "POST",
+  "uri": "/check/holder",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"price\": null}"
+ },
+ "holder: missing": {
+  "method": "POST",
+  "uri": "/check/holder",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{}"
+ },
+ "holder: text": {
+  "method": "POST",
+  "uri": "/check/holder",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"price\": \"a\"}"
+ },
+ "holder: valid": {
+  "method": "POST",
+  "uri": "/check/holder",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"price\": {\"amount\": 1, \"currency\": \"EUR\"}}"
+ },
+ "holder: list": {
+  "method": "POST",
+  "uri": "/check/holder",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"price\": []}"
+ },
+ "path: encoded path without token": {
+  "method": "GET",
+  "uri": "/%61pi/products/42",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "path: slash without token": {
+  "method": "GET",
+  "uri": "/api/products/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: wrong nullable integer": {
+  "method": "GET",
+  "uri": "/check/query?code=abc&name=ab&ratio=1&active=%E2%80%A8&tags[]=a&rank=x&pair=x",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "check query: empty list": {
+  "method": "GET",
+  "uri": "/check/query?code=abc&name=ab&ratio=1&active=%201&tags[]=a&pair=&price=&rank=",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "word: encoded slash at the end": {
+  "method": "GET",
+  "uri": "/check/words/a%2F",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "path: encoded slash kept in a redirection": {
+  "method": "GET",
+  "uri": "/check/words%2Fa/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ }
+}

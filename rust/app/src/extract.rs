@@ -1,0 +1,174 @@
+//! What a controller can ask for in its arguments.
+
+use std::ops::Deref;
+use std::sync::Arc;
+
+use http::StatusCode;
+use http::header::CONTENT_TYPE;
+
+use crate::app::Services;
+use crate::error::Error;
+use crate::input::Input;
+use crate::payload::{Payload, Reader};
+use crate::request::{Request, User};
+use crate::router::Router;
+use crate::validator::Path as Place;
+
+/// An argument of a controller, like an argument value resolver.
+pub trait FromRequest<S>: Sized {
+    fn from_request(request: &Request, services: &Services<S>) -> Result<Self, Error>;
+}
+
+/// The state given to the application: its services and its configuration.
+pub struct State<S>(pub Arc<S>);
+
+impl<S> Deref for State<S> {
+    type Target = S;
+
+    fn deref(&self) -> &S {
+        &self.0
+    }
+}
+
+impl<S> FromRequest<S> for State<S> {
+    fn from_request(_: &Request, services: &Services<S>) -> Result<Self, Error> {
+        Ok(Self(services.state.clone()))
+    }
+}
+
+/// The routes, to generate URLs.
+pub struct Urls(Arc<Router>);
+
+impl Deref for Urls {
+    type Target = Router;
+
+    fn deref(&self) -> &Router {
+        &self.0
+    }
+}
+
+impl<S> FromRequest<S> for Urls {
+    fn from_request(_: &Request, services: &Services<S>) -> Result<Self, Error> {
+        Ok(Self(services.router.clone()))
+    }
+}
+
+/// The user of the token. A route without a token refuses this argument.
+pub struct CurrentUser(pub User);
+
+impl<S> FromRequest<S> for CurrentUser {
+    fn from_request(request: &Request, _: &Services<S>) -> Result<Self, Error> {
+        let user = request.user.clone();
+        user.map(Self).ok_or_else(Error::access_denied)
+    }
+}
+
+/// The parameters of the path, in their order: `Path<i64>` for one of them,
+/// `Path<(String, i64)>` for two. A value of another type is a 404.
+pub struct Path<T>(pub T);
+
+pub trait PathValue: Sized {
+    fn parse(text: &str) -> Option<Self>;
+}
+
+impl PathValue for i64 {
+    fn parse(text: &str) -> Option<Self> {
+        symfony_shared::integer(text)
+    }
+}
+
+impl PathValue for String {
+    fn parse(text: &str) -> Option<Self> {
+        Some(text.to_owned())
+    }
+}
+
+pub trait PathValues: Sized {
+    /// None if the route has another number of parameters.
+    fn parse(parameters: &[String]) -> Option<Option<Self>>;
+}
+
+impl<T: PathValue> PathValues for T {
+    fn parse(parameters: &[String]) -> Option<Option<Self>> {
+        match parameters {
+            [value] => Some(T::parse(value)),
+            _ => None,
+        }
+    }
+}
+
+impl<A: PathValue, B: PathValue> PathValues for (A, B) {
+    fn parse(parameters: &[String]) -> Option<Option<Self>> {
+        match parameters {
+            [a, b] => Some(A::parse(a).zip(B::parse(b))),
+            _ => None,
+        }
+    }
+}
+
+impl<S, T: PathValues> FromRequest<S> for Path<T> {
+    fn from_request(request: &Request, _: &Services<S>) -> Result<Self, Error> {
+        match T::parse(&request.parameters) {
+            Some(value) => value.map(Self).ok_or_else(Error::not_found),
+            None => Err(Error::from(std::io::Error::other(
+                "The controller expects another number of parameters in the path",
+            ))),
+        }
+    }
+}
+
+/// `#[MapQueryString]`: the query string as an object, or a 404.
+pub struct MapQueryString<T>(pub T);
+
+impl<S, T: Payload> FromRequest<S> for MapQueryString<T> {
+    fn from_request(request: &Request, _: &Services<S>) -> Result<Self, Error> {
+        let input = Input::from_form(&request.query);
+        read(input, true, StatusCode::NOT_FOUND).map(Self)
+    }
+}
+
+/// `#[MapRequestPayload]`: the JSON or the form of the body as an object, a 415
+/// for another format, a 400 if it cannot be read, or a 422 if it is not valid.
+pub struct MapRequestPayload<T>(pub T);
+
+impl<S, T: Payload> FromRequest<S> for MapRequestPayload<T> {
+    fn from_request(request: &Request, _: &Services<S>) -> Result<Self, Error> {
+        let content_type = request.header(CONTENT_TYPE);
+        let content_type = content_type.split(';').next().unwrap_or_default().trim();
+        let (input, converts) = match content_type {
+            "application/x-www-form-urlencoded" => {
+                let form = std::str::from_utf8(&request.body).ok();
+                (
+                    form.filter(|form| !form.is_empty()).map(Input::from_form),
+                    true,
+                )
+            }
+            _ if is_json(content_type) => (Input::from_json(&request.body).ok(), false),
+            _ => return Err(Error::http(StatusCode::UNSUPPORTED_MEDIA_TYPE)),
+        };
+        let input = input.ok_or_else(|| Error::http(StatusCode::BAD_REQUEST))?;
+        read(input, converts, StatusCode::UNPROCESSABLE_ENTITY).map(Self)
+    }
+}
+
+fn is_json(content_type: &str) -> bool {
+    let name = content_type.strip_prefix("application/");
+    name.is_some_and(|name| matches!(name, "json" | "x-json") || name.ends_with("+json"))
+}
+
+fn read<T: Payload>(input: Input<'_>, converts: bool, refused: StatusCode) -> Result<T, Error> {
+    let mut reader = Reader {
+        converts,
+        violations: Vec::new(),
+    };
+    let value = T::read(input, Place::Root, &mut reader);
+    let mut violations = reader.violations;
+    if let Some(value) = value {
+        // The constraints only see an object whose types are right.
+        value.validate(Place::Root, &mut violations);
+        if violations.is_empty() {
+            return Ok(value);
+        }
+    }
+    Err(Error::validation(refused, violations))
+}
