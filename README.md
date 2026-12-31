@@ -46,26 +46,26 @@ The [API Platform demo](https://github.com/api-platform/demo):
 
 | Request | Original Symfony | This fork, no extension | This fork, with the extension | Instructions saved |
 | --- | ---: | ---: | ---: | ---: |
-| 30 books, JSON-LD | 42.9 | 42.5 | **38.4** | 10% |
-| 30 books, JSON | 59.5 | 59.0 | **53.4** | 10% |
-| 30 reviews | 50.8 | 50.3 | **44.0** | 13% |
-| Search | 50.4 | 50.1 | **45.8** | 9% |
-| One book | 3.55 | 3.55 | **2.74** | 23% |
-| New review | 16.8 | 16.7 | **15.1** | 10% |
-| Invalid review (422) | 6.65 | 6.62 | **5.57** | 16% |
-| Unknown book (404) | 2.54 | 2.53 | **1.70** | 33% |
+| 30 books, JSON-LD | 42.8 | 42.6 | **37.4** | 13% |
+| 30 books, JSON | 59.5 | 59.0 | **52.4** | 12% |
+| 30 reviews | 50.8 | 50.4 | **43.0** | 15% |
+| Search | 50.4 | 50.0 | **44.9** | 11% |
+| One book | 3.55 | 3.54 | **2.70** | 24% |
+| New review | 16.7 | 16.7 | **15.0** | 10% |
+| Invalid review (422) | 6.65 | 6.62 | **5.53** | 17% |
+| Unknown book (404) | 2.54 | 2.53 | **1.67** | 34% |
 
 [Symfony Demo](https://github.com/symfony/demo), whose pages are HTML:
 
 | Request | Original Symfony | This fork, no extension | This fork, with the extension | Instructions saved |
 | --- | ---: | ---: | ---: | ---: |
-| Home | 4.96 | 4.96 | **4.32** | 13% |
+| Home | 4.96 | 4.96 | **4.31** | 13% |
 | List of posts | 17.2 | 17.2 | **15.8** | 8% |
 | One post | 16.1 | 16.1 | **15.4** | 5% |
 | Search | 7.81 | 7.80 | **7.10** | 9% |
-| Admin, form | 16.7 | 16.7 | **16.0** | 5% |
-| New comment | 15.2 | 15.1 | **15.0** | 1% |
-| Unknown page (404) | 5.29 | 5.28 | **4.68** | 12% |
+| Admin, form | 16.7 | 16.7 | **16.0** | 4% |
+| New comment | 15.2 | 15.2 | **15.0** | 1% |
+| Unknown page (404) | 5.30 | 5.28 | **4.68** | 12% |
 
 These applications gain less than the small API above, because Doctrine, Twig, API Platform and the code of the application stay in PHP.
 
@@ -75,25 +75,25 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 
 | Component | Call | Original Symfony | Fork, no extension | Fork, with the extension | Time saved |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Serializer | Serialize a list of 20 objects to JSON | 228 | 230 | 22.4 | 90% |
-| Serializer | Create an object from JSON | 24.3 | 24.8 | 4.07 | 83% |
-| Serializer | Create 20 objects of two types from an array | 289 | 285 | 29.9 | 90% |
-| Serializer | Turn 20 objects with `#[SerializedPath]` into arrays | 163 | 159 | 5.85 | 96% |
+| Serializer | Serialize a list of 20 objects to JSON | 222 | 220 | 6.42 | 97% |
+| Serializer | Create an object from JSON | 23.8 | 23.6 | 3.99 | 83% |
+| Serializer | Create 20 objects of two types from an array | 279 | 275 | 29.2 | 90% |
+| Serializer | Turn 20 objects with `#[SerializedPath]` into arrays | 156 | 153 | 5.77 | 96% |
 | Validator | Validate 20 nested objects | 197 | 193 | 6.26 | 97% |
 | Validator | Validate an object with errors | 15.1 | 15.3 | 4.04 | 73% |
 | Validator | Validate a basket of 50 lines and its callback | 275 | 262 | 12.7 | 95% |
 | Validator | Validate an array with `Collection` | 21.5 | 19.8 | 1.25 | 94% |
-| ObjectMapper | Map 100 objects | 1,226 | 1,101 | 165 | 86% |
-| PropertyAccess | Read a nested property | 1.00 | 0.95 | 0.16 | 84% |
-| Yaml | Parse a file of 20 services | 574 | 571 | 22.7 | 96% |
+| ObjectMapper | Map 100 objects | 1,178 | 1,064 | 157 | 87% |
+| PropertyAccess | Read a nested property | 0.94 | 0.90 | 0.15 | 84% |
+| Yaml | Parse a file of 20 services | 605 | 602 | 17.7 | 97% |
 | JsonPath | Filter 100 items | 434 | 433 | 82.2 | 81% |
 | JsonStreamer | Read a list of 1,000 objects | 11,631 | 12,208 | 5,271 | 55% |
 | JsonStreamer | Write a list of 1,000 objects | 411 | 413 | 130 | 68% |
 | Uid | Convert a UUID to base 58 | 1.72 | 1.68 | 0.15 | 91% |
 | Mime | Write mail headers with accents | 34.2 | 34.2 | 14.2 | 58% |
 | ErrorHandler | Prepare an exception for the log | 1.98 | 2.00 | 0.74 | 62% |
-| HttpFoundation | First request behind two private proxies | 8.49 | 8.20 | 2.73 | 68% |
-| EventDispatcher | Dispatch to one listener | 0.14 | 0.19 | 0.12 | 17% |
+| HttpFoundation | First request behind two private proxies | 8.45 | 8.42 | 2.59 | 69% |
+| EventDispatcher | Dispatch to one listener | 0.14 | 0.20 | 0.12 | 16% |
 | DependencyInjection | Get a shared service | 0.06 | 0.06 | 0.04 | 22% |
 | HttpKernel | Resolve a boolean controller argument | 0.23 | – | 0.12 | 49% |
 | Routing | Match a route in a deep tree | 3.36 | – | 0.30 | 91% |
@@ -103,15 +103,15 @@ These calls were chosen as common uses. All 2,696 measured cases, including the 
 
 | Component | Faster cases | Slower cases | Median time saved |
 | --- | ---: | ---: | ---: |
-| [EventDispatcher](rust/PERFORMANCE.md#event-dispatcher) | 27 of 29 | 2 | 28% |
-| [HttpFoundation](rust/PERFORMANCE.md#http-foundation) | 784 of 787 | 3 | 35% |
+| [EventDispatcher](rust/PERFORMANCE.md#event-dispatcher) | 29 of 29 | 0 | 28% |
+| [HttpFoundation](rust/PERFORMANCE.md#http-foundation) | 786 of 787 | 1 | 35% |
 | [Routing](rust/PERFORMANCE.md#routing) | 1101 of 1102 | 1 | 43% |
 | [HttpKernel](rust/PERFORMANCE.md#kernel-events) | 119 of 121 | 2 | 29% |
 | [Config](rust/PERFORMANCE.md#config-resources) | 80 of 81 | 1 | 51% |
 | [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 39% |
-| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 20 of 20 | 0 | 86% |
+| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 20 of 20 | 0 | 87% |
 | [Validator](rust/PERFORMANCE.md#validator-calls) | 10 of 11 | 1 | 94% |
-| [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 3 of 4 | 1 | 69% |
+| [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 3 of 4 | 1 | 68% |
 | [Yaml](rust/PERFORMANCE.md#yaml-calls) | 3 of 4 | 1 | 48% |
 | [JsonPath](rust/PERFORMANCE.md#json-path-calls) | 8 of 8 | 0 | 69% |
 | [JsonStreamer](rust/PERFORMANCE.md#json-streamer-calls) | 9 of 9 | 0 | 51% |
@@ -120,27 +120,26 @@ These calls were chosen as common uses. All 2,696 measured cases, including the 
 | [ObjectMapper](rust/PERFORMANCE.md#object-mapper-calls) | 7 of 7 | 0 | 86% |
 | [Uid](rust/PERFORMANCE.md#uid-calls) | 8 of 8 | 0 | 80% |
 
-The slowest results are a YAML text that the original parser must read (4% more time), a controller without arguments (4%, or 4 ns), an empty list of headers (3%, or 3 ns) and writing the metadata of configuration resources (3%). Starting a kernel takes 1% more time with PHP-FPM and 7% more on the command line.
+The slowest results are a controller without arguments (4% more time, or 4 ns), a YAML text that the original parser must read (3%) and writing the metadata of configuration resources (3%). Starting a kernel with PHP-FPM took between 3% less and 10% more time in three runs of the same code, on a busy computer. Rare calls outside this table are also slower: a listener that throws, and a child of `Request` or `HeaderBag` that overrides a method that Rust reads.
 
 ### Latest changes
 
 | Case | Original Symfony | Extension before | Extension now |
 | --- | ---: | ---: | ---: |
-| Order with 50 lines and a validation callback | 330 | 327 | **15.5** |
-| Array validated with `Collection` | 34.0 | 33.7 | **2.0** |
-| 20 objects with `#[SerializedPath]`, to JSON | 636 | 412 | **31** |
-| 20 objects of several types, from JSON | 739 | 761 | **83** |
-| 20 products written by JsonStreamer | 17.6 | 17.6 | **6.2** |
-| URL with a fixed host | 0.75 | 0.78 | **0.20** |
-| URL with an explicit `_query` | 1.38 | 1.55 | **0.38** |
+| Long YAML document that ends with `1e3` | 13,365 | 13,921 | **530** |
+| `getUri()`, child of `Request` | 31.9 | 32.0 | **11.1** |
+| `getSchemeAndHttpHost()`, same child | 19.1 | 21.9 | **3.4** |
+| Construction, child of `ResponseHeaderBag` | 12.0 | 17.0 | **6.2** |
+| `ScopedEventDispatcher`, one listener | 4.6 | 10.9 | **3.5** |
+| Listener that takes the event by reference | 2.3 | 11.7 | **3.0** |
 
-Times are in µs, in a process that has already made the same call. These changes are in this branch and not in release 0.2.0.
+The figures are thousands of processor instructions per call. The last case is still slower than PHP. The same changes fix results that differed from PHP: lists of the Serializer in fibers, `exit()` during a normalization, and two invalid YAML documents that Rust accepted. These changes are in this branch and not in release 0.2.0.
 
 ### Try it
 
 [Packages](rust/PACKAGE.md#install) explains how to install the Linux binaries for PHP 8.5, and [taciclei/symfony-rust](https://github.com/taciclei/symfony-rust) how to install them with PIE. The extension does nothing with the official Symfony packages: the application must use those of this fork.
 
-Measured from 27 to 30 December 2026 with PHP 8.5.6 and OPcache on an Apple M1 Max, while other programs were running. Whole requests of the small API are medians of 9 runs in memory and of 9 rounds over HTTP, where the load generator shared the machine. Those of the two applications are medians of 50 and of twice 40 requests. The HTTP figures predate the latest changes. [Performance by component](rust/PERFORMANCE.md) gives every measurement of the components with its samples, and [Symfony Rust core](rust/README.md) describes the implementation.
+Measured from 27 to 31 December 2026 with PHP 8.5.6 and OPcache on an Apple M1 Max, while other programs were running. Whole requests of the small API are medians of 9 runs in memory and of 9 rounds over HTTP, where the load generator shared the machine. Those of the two applications are medians of 50 and of twice 40 requests. The HTTP figures predate the latest changes. [Performance by component](rust/PERFORMANCE.md) gives every measurement of the components with its samples, and [Symfony Rust core](rust/README.md) describes the implementation.
 
 Installation
 ------------
