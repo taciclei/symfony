@@ -551,7 +551,9 @@ impl Writer<'_> {
     fn value(&mut self, value: &Zval) -> PhpResult<bool> {
         let result = if let Some(kind) = kind(value) {
             if self.run.deep(value) {
-                Some(self.run.php(copy(value))?)
+                let result = self.run.php(copy(value))?;
+                self.run.direct.check();
+                Some(result)
             } else {
                 self.run.supported(kind, value)?
             }
@@ -559,7 +561,7 @@ impl Writer<'_> {
             if self.known(value)? {
                 return Ok(false);
             }
-            match self.run.choose(value)? {
+            let result = match self.run.choose(value)? {
                 Choice::Date(normalizer, format, text) => {
                     self.date(&text);
                     if self.run.own_options().next().is_none() {
@@ -573,15 +575,17 @@ impl Writer<'_> {
                     }
                     return Ok(false);
                 }
-                Choice::Result(result) => Some(result),
+                Choice::Result(result) => result,
                 Choice::Plan(normalizer) => match self.run.applicable(value)? {
                     Some((id, plan)) => {
                         self.learn(value, |object| Fields::find(object, copy(&plan)));
                         return self.object(value, id, &plan, &[]).map(|()| false);
                     }
-                    None => Some(self.run.delegate(&normalizer, copy(value))?),
+                    None => self.run.delegate(&normalizer, copy(value))?,
                 },
-            }
+            };
+            self.run.direct.check();
+            Some(result)
         };
         if let Some(result) = result {
             let null = result.is_null();
@@ -638,7 +642,7 @@ impl Writer<'_> {
             }
             let null = if let Some(kind) = kind(value)
                 && kind != ARRAY
-                && self.run.scalars[kind]
+                && self.run.direct.has(kind)
             {
                 self.scalar(value);
                 kind == 0
@@ -665,6 +669,8 @@ impl Writer<'_> {
             self.text.push(b']');
         }
         values.clear();
+        // The end of a value can run a destructor.
+        self.run.direct.check();
         self.spare.push(values);
         Ok(())
     }

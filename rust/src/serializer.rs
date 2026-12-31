@@ -18,6 +18,7 @@ mod attributes;
 mod csv;
 mod date;
 mod denormalize;
+mod direct;
 pub(crate) mod getter;
 mod inherited;
 mod json;
@@ -30,6 +31,7 @@ const METADATA: &str = r"Symfony\Component\Serializer\Mapping\AttributeMetadata"
 const ACCESSOR: &str = r"Symfony\Component\PropertyAccess\PropertyAccessor";
 const DISCRIMINATOR: &str = r"Symfony\Component\Serializer\Mapping\ClassDiscriminatorMapping";
 const DATES: &str = r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer";
+const ENUMS: &str = r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer";
 const PROPERTY_PATH: &str = r"Symfony\Component\PropertyAccess\PropertyPath";
 const COUNTERS: &str = "circular_reference_limit_counters";
 // Leave deeper graphs to PHP, which checks its own stack limit.
@@ -499,7 +501,7 @@ struct Run {
     // options of each attribute and the cache key of these options.
     path: Vec<(i64, Option<Zval>, Zval)>,
     // The kinds of values that no normalizer supports.
-    scalars: [bool; KINDS.len()],
+    direct: direct::Direct,
     // The cache key of the context, before the attributes of the path.
     cache_key: OnceCell<Zval>,
     // The buffer for the keys of plans.
@@ -524,7 +526,7 @@ impl Run {
             options,
             planned: true,
             path: Vec::new(),
-            scalars: [false; KINDS.len()],
+            direct: direct::Direct::default(),
             cache_key: OnceCell::new(),
             key: Vec::new(),
             depth: 0,
@@ -547,7 +549,7 @@ impl Run {
             planned: options.is_some(),
             options: options.unwrap_or_default(),
             path: Vec::new(),
-            scalars: [false; KINDS.len()],
+            direct: direct::Direct::default(),
             cache_key: OnceCell::new(),
             key: Vec::new(),
             depth: 0,
@@ -656,6 +658,7 @@ impl Run {
         let key = format!("{name}\0{}", self.options.groups).into_zval(false)?;
         let plan = self.build(data, &name)?.unwrap_or_else(Zval::null);
         self.store(&key, copy(&plan))?;
+        self.direct.check();
         Ok(plan)
     }
 
@@ -754,6 +757,7 @@ impl Run {
         if name == "stdClass" || !self.known()? {
             return Ok(None);
         }
+        self.hold();
         let (mut type_property, mut type_reading) = (Zval::null(), Zval::null());
         if let Some(resolver) = self.resolver() {
             let mapping = call(&resolver, c"getmappingformappedobject", [copy(data)])?;
@@ -946,6 +950,23 @@ impl Run {
         found
     }
 
+    // Call it before PHP code that can teach something to the serializer, and
+    // check what the list knows after it.
+    #[inline]
+    fn hold(&self) {
+        if self.direct.is_open() {
+            self.hold_answers();
+        }
+    }
+
+    #[cold]
+    fn hold_answers(&self) {
+        if let Some(serializer) = self.serializer.object() {
+            let [_, answers, ..] = SERIALIZER_LAYOUT.get().offsets();
+            self.direct.hold(serializer, answers);
+        }
+    }
+
     // The items of a list have the context of the list.
     fn current_context(&self) -> PhpResult<Zval> {
         if self.path.is_empty() {
@@ -955,12 +976,14 @@ impl Run {
         }
     }
 
+    // The caller checks what the list knows after these two.
     fn php(&self, value: Zval) -> PhpResult<Zval> {
         self.delegate(&self.serializer, value)
     }
 
     fn delegate(&self, normalizer: &Zval, value: Zval) -> PhpResult<Zval> {
         let context = self.current_context()?;
+        self.hold();
         call(
             normalizer,
             c"normalize",
@@ -993,15 +1016,18 @@ impl Run {
             return Ok(Answer::Nobody);
         }
         let context = self.current_context()?;
-        for (normalizer, supported) in candidates {
-            if supported
-                || call(
+        for (normalizer, mut supported) in candidates {
+            if !supported {
+                self.hold();
+                supported = call(
                     &normalizer,
                     c"supportsnormalization",
                     [copy(value), copy(&self.format), copy(&context)],
                 )?
-                .coerce_to_bool()
-            {
+                .coerce_to_bool();
+                self.direct.check();
+            }
+            if supported {
                 return Ok(Answer::Normalizer(normalizer));
             }
         }
@@ -1011,19 +1037,21 @@ impl Run {
     /// The result of the normalizer of a value that is not an object, if one
     /// supports it.
     fn supported(&mut self, kind: usize, value: &Zval) -> PhpResult<Option<Zval>> {
-        if self.scalars[kind] {
+        if self.direct.has(kind) {
             return Ok(None);
         }
         let name = KINDS[kind];
         if matches!(self.selected(name), Some(None)) {
-            self.scalars[kind] = true;
+            self.direct.add(kind);
             return Ok(None);
         }
-        match self.ask(name.as_bytes(), value)? {
-            Answer::Unknown => self.php(copy(value)).map(Some),
-            Answer::Normalizer(normalizer) => self.delegate(&normalizer, copy(value)).map(Some),
-            Answer::Nobody => Ok(None),
-        }
+        let result = match self.ask(name.as_bytes(), value)? {
+            Answer::Unknown => self.php(copy(value)),
+            Answer::Normalizer(normalizer) => self.delegate(&normalizer, copy(value)),
+            Answer::Nobody => return Ok(None),
+        };
+        self.direct.check();
+        result.map(Some)
     }
 
     // PHP continues deeper arrays, because it does not use the native stack. It
@@ -1037,7 +1065,9 @@ impl Run {
             return self.object(value);
         };
         if self.deep(&value) {
-            return self.php(value);
+            let result = self.php(value);
+            self.direct.check();
+            return result;
         }
         if let Some(result) = self.supported(kind, &value)? {
             return Ok(result);
@@ -1087,9 +1117,9 @@ impl Run {
         error.map(|()| result)
     }
 
-    // The format of a date whose normalizer has no other option to apply.
+    // The format of a date whose DateTimeNormalizer has no other option to apply.
     fn date_format(&self, normalizer: &Zval, value: &Zval) -> Option<Zval> {
-        if !is(normalizer, &[DATES]) || !is(value, &["DateTimeImmutable", "DateTime"]) {
+        if !is(value, &["DateTimeImmutable", "DateTime"]) {
             return None;
         }
         let defaults = date_defaults(normalizer)?.array()?;
@@ -1112,15 +1142,27 @@ impl Run {
 
     fn object(&mut self, value: Zval) -> PhpResult<Zval> {
         match self.choose(&value)? {
-            Choice::Result(result) => Ok(result),
+            Choice::Result(result) => {
+                self.direct.check();
+                Ok(result)
+            }
             Choice::Date(_, _, text) => {
                 let mut result = Zval::new();
                 result.set_zend_string(ZendStr::new(text, false));
                 Ok(result)
             }
             Choice::Plan(normalizer) => match self.apply(&value)? {
-                Some(result) => Ok(result),
-                None => self.delegate(&normalizer, value),
+                Some(result) => {
+                    // The end of the object can run a destructor.
+                    drop(value);
+                    self.direct.check();
+                    Ok(result)
+                }
+                None => {
+                    let result = self.delegate(&normalizer, value);
+                    self.direct.check();
+                    result
+                }
             },
         }
     }
@@ -1144,6 +1186,7 @@ impl Run {
     }
 
     // Normalize an object, unless its normalizer may have a plan for it.
+    // The caller also checks what the list knows after a result.
     fn choose(&mut self, value: &Zval) -> PhpResult<Choice> {
         let normalizer = match self.known_normalizer(value) {
             Some(normalizer) => normalizer,
@@ -1157,22 +1200,20 @@ impl Run {
                 }
             },
         };
-        if let Some(format) = self.date_format(&normalizer, value) {
+        let name = class_name(&normalizer).map_or(&b""[..], ZendStr::as_bytes);
+        let dates = name == DATES.as_bytes();
+        let cases = name == ENUMS.as_bytes();
+        if dates && let Some(format) = self.date_format(&normalizer, value) {
             return match date::write(value, &format) {
                 Some(text) => Ok(Choice::Date(normalizer, format, text)),
                 None => call(value, c"format", [format]).map(Choice::Result),
             };
         }
-        if is(
-            &normalizer,
-            &[
-                DATES,
-                r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer",
-            ],
-        ) {
+        if dates || cases {
             // These two only read the options of the caller and the attributes.
             let mut context = copy(&self.context);
             self.inherit(&mut context)?;
+            self.hold();
             return call(
                 &normalizer,
                 c"normalize",
@@ -1183,7 +1224,7 @@ impl Run {
         if !self.planned {
             return self.delegate(&normalizer, copy(value)).map(Choice::Result);
         }
-        if self.normalizer.is_null() {
+        if self.normalizer.is_null() && is(&normalizer, &[OBJECT]) {
             self.adopt(&normalizer);
         }
         if same(&normalizer, &self.normalizer) {
@@ -1266,7 +1307,10 @@ impl Run {
                 copy(slot)
             } else {
                 undecided |= row[2].bool() == Some(false);
-                match call(&self.accessor, c"getvalue", [copy(data), copy(&row[0])]) {
+                self.hold();
+                let value = call(&self.accessor, c"getvalue", [copy(data), copy(&row[0])]);
+                self.direct.check();
+                match value {
                     Ok(value) => value,
                     Err(error) => {
                         if !uninitialized() {
@@ -1316,6 +1360,7 @@ impl Run {
             return place(result, path, value);
         }
         // PHP writes to objects, and reports a value in the way.
+        self.hold();
         let class = copy(data)
             .object()
             .map(ZendObject::get_class_name)
@@ -1348,6 +1393,7 @@ impl Run {
             ],
         )?;
         *result = copy(&target);
+        self.direct.check();
         Ok(())
     }
 
@@ -1360,7 +1406,10 @@ impl Run {
             .is_some_and(|object| object.properties.is_null() && object.extra_flags & LAZY == 0);
         match self.resolver() {
             Some(resolver) if !plain || !reading.is_string() => {
-                call(&resolver, c"gettypeformappedobject", [copy(data)])
+                self.hold();
+                let result = call(&resolver, c"gettypeformappedobject", [copy(data)]);
+                self.direct.check();
+                result
             }
             _ => Ok(copy(reading)),
         }
