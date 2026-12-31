@@ -14,7 +14,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use tokio::net::TcpListener;
 
-use crate::app::App;
+use crate::app::{App, log};
 use crate::error::Error;
 use crate::request::Request;
 use crate::response::Response;
@@ -41,7 +41,7 @@ impl<S: Send + Sync + 'static> App<S> {
                     Ok((stream, _)) => stream,
                     Err(error) => {
                         // Too many open files, for example: let some of them close.
-                        eprintln!("[error] Cannot accept a connection: {error}");
+                        log(&format!("[error] Cannot accept a connection: {error}"));
                         tokio::time::sleep(Duration::from_millis(100)).await;
                         continue;
                     }

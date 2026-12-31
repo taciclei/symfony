@@ -1,5 +1,6 @@
 //! The application: its routes, its listeners and what a request goes through.
 
+use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
@@ -204,10 +205,17 @@ impl<S: Send + Sync + 'static> App<S> {
     }
 
     pub(crate) fn finish(&self, request: &Request, result: Result<Response, Error>) -> Response {
-        let mut response = result.unwrap_or_else(|error| self.fail(request, error));
-        for listener in &self.on_response {
-            listener(request, &mut response);
-        }
+        let finish = || {
+            let mut response = result.unwrap_or_else(|error| self.fail(request, error));
+            for listener in &self.on_response {
+                listener(request, &mut response);
+            }
+            response
+        };
+        // A listener can panic too.
+        let response = catch_unwind(AssertUnwindSafe(finish));
+        let mut response = response
+            .unwrap_or_else(|_| Error::http(StatusCode::INTERNAL_SERVER_ERROR).into_response());
         response.protect();
         response
     }
@@ -219,7 +227,7 @@ impl<S: Send + Sync + 'static> App<S> {
         }
         if let Some(source) = error.source() {
             // Like the default logger of Symfony. The client never sees it.
-            eprintln!("[critical] Uncaught error: {source}");
+            log(&format!("[critical] Uncaught error: {source}"));
         }
         error.into_response()
     }
@@ -304,6 +312,11 @@ fn move_to(path: &str, query: &str) -> Result<Response, Error> {
     let location = HeaderValue::from_bytes(location.as_bytes())?;
     response.headers.insert(LOCATION, location);
     Ok(response)
+}
+
+/// Unlike `eprintln!`, do not panic if the output is closed.
+pub(crate) fn log(message: &str) {
+    let _ = writeln!(std::io::stderr(), "{message}");
 }
 
 /// A panic is an error 500 of its request, like an uncaught `\Error` of PHP.

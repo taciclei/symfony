@@ -194,6 +194,19 @@ async fn a_small_request_does_not_make_a_huge_answer() {
     }
 }
 
+#[tokio::test]
+async fn a_panic_of_a_listener_is_an_error_of_its_request() {
+    let app = App::new(())
+        .route(Route::get("home", "/", async || Json("home")))
+        .on_response(|request, _| assert_ne!(request.path, "/"))
+        .on_exception(|request, _| panic!("{}", request.path));
+    for path in ["/", "/other"] {
+        let response = app.handle(get(path)).await;
+        assert_eq!(response.status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+        assert_eq!(response.headers["cache-control"], "no-cache, private");
+    }
+}
+
 #[test]
 #[should_panic(expected = "Two routes have the name a.")]
 fn a_name_belongs_to_one_route() {
