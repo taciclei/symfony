@@ -100,7 +100,7 @@ class EventDispatcher implements EventDispatcherInterface
 
     private function getListenersScoped(?string $eventName = null): array
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
+        if (null !== $eventName && \defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_get_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName);
         }
 
@@ -167,10 +167,6 @@ class EventDispatcher implements EventDispatcherInterface
 
     private function hasListenersScoped(?string $eventName = null): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_has_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $this);
-        }
-
         if (null !== $eventName) {
             if (empty($this->listeners[$eventName])) {
                 return false;
@@ -200,19 +196,19 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function removeListener(string $eventName, callable|array $listener): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_remove_listener([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener, function () use ($eventName): void {
-                unset($this->sorted[$eventName], $this->optimized[$eventName]);
-            });
-
-            return;
-        }
-
         if (empty($this->listeners[$eventName])) {
             return;
         }
 
         if (($isArray = \is_array($listener) && isset($listener[0]) && 2 >= \count($listener)) && $listener[0] instanceof \Closure) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
+                symfony_rust_remove_listener([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener, function () use ($eventName): void {
+                    unset($this->sorted[$eventName], $this->optimized[$eventName]);
+                });
+
+                return;
+            }
+
             $listener[0] = $listener[0]();
             $listener[1] ??= '__invoke';
         }

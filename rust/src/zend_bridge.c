@@ -5170,24 +5170,22 @@ extern bool symfony_event_sort(zval *registry, zval *sorted, const zval *removed
 
 static zend_always_inline void event_method(INTERNAL_FUNCTION_PARAMETERS, bool presence)
 {
-    zval *name = NULL;
-    if (UNEXPECTED(!ZEND_NUM_ARGS())) {
-        goto scoped;
-    }
-    name = ZEND_CALL_ARG(execute_data, 1);
-    if (UNEXPECTED(Z_ISREF_P(name))) {
-        zend_unwrap_reference(name);
-    }
-    if (UNEXPECTED(Z_TYPE_P(name) == IS_NULL)) {
-        goto scoped;
-    }
-    if (UNEXPECTED(Z_TYPE_P(name) != IS_STRING) && !http_coerce_string(execute_data, name, true, 1)) {
-        return;
+    zval *name = EXPECTED(ZEND_NUM_ARGS()) ? ZEND_CALL_ARG(execute_data, 1) : NULL;
+    if (name && UNEXPECTED(Z_TYPE_P(name) != IS_STRING)) {
+        if (Z_ISREF_P(name)) {
+            zend_unwrap_reference(name);
+        }
+        if (Z_TYPE_P(name) == IS_NULL) {
+            name = NULL;
+        } else if (Z_TYPE_P(name) != IS_STRING && !http_coerce_string(execute_data, name, true, 1)) {
+            return;
+        }
     }
     zend_object *object = Z_OBJ_P(ZEND_THIS);
-    /* A subclass inherits these private slots at the same offsets. */
+    /* A subclass inherits these private slots at the same offsets. Without a
+     * name, hasListeners() calls itself, which a subclass can override. */
     zend_class_entry *scope = execute_data->func->common.scope;
-    if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
+    if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal || (!name && object->ce != scope)
         || (scope != event_slots.owner && !event_layout(scope)))) {
         goto scoped;
     }
@@ -5943,6 +5941,7 @@ ZEND_END_ARG_INFO()
 typedef struct {
     zval *services, *optimized, *dispatcher, *locator;
 } symfony_compiled_slots;
+extern bool symfony_compiled_layout(zend_object *receiver, zval **slots);
 extern bool symfony_compiled_first(const symfony_compiled_slots *slots, const zval *map, zval *arguments,
     zend_function *check, uint32_t offset);
 
@@ -5977,18 +5976,12 @@ static bool compiled_first(zval *receiver, zval *event, zval *name)
 {
     zend_object *object = Z_OBJ_P(receiver);
     zend_class_entry *ce = object->ce;
-    if (UNEXPECTED(ce->type != ZEND_USER_CLASS || zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
-        || !zend_string_equals_literal(ce->name, "Symfony\\Component\\EventDispatcher\\CompiledEventDispatcher"))) {
+    if (UNEXPECTED(ce->type != ZEND_USER_CLASS || zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal)) {
         return false;
     }
-    static const char *const names[] = {"services", "optimized", "dispatcher", "locator", "listeners"};
     zval *slots[5];
-    for (size_t i = 0; i < 5; ++i) {
-        const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, names[i], strlen(names[i]));
-        if (!info || info->hooks || (info->flags & ZEND_ACC_STATIC) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
-            return false;
-        }
-        slots[i] = OBJ_PROP(object, info->offset);
+    if (UNEXPECTED(!symfony_compiled_layout(object, slots))) {
+        return false;
     }
     const symfony_propagation *propagation = event_propagation(Z_OBJCE_P(event));
     if (UNEXPECTED(!propagation)) {
@@ -6162,8 +6155,9 @@ static PHP_METHOD(ListenerPriority, priorityNative)
     zval name;
     ZVAL_STR(&name, event_name);
     zend_object *object = Z_OBJ_P(ZEND_THIS);
+    zend_class_entry *scope = execute_data->func->common.scope;
     if (EXPECTED(!zend_object_is_lazy(object) && !ZEND_OBSERVER_ENABLED && !zend_execute_internal
-        && (object->ce == event_slots.owner || event_layout(object->ce)))) {
+        && (scope == event_slots.owner || event_layout(scope)))) {
         zval *registry = OBJ_PROP(object, event_slots.listeners);
         zval *removed = OBJ_PROP(object, event_slots.removed);
         ZVAL_DEREF(registry);
@@ -6174,7 +6168,6 @@ static PHP_METHOD(ListenerPriority, priorityNative)
             return;
         }
     }
-    zend_class_entry *scope = execute_data->func->common.scope;
     zend_function *read = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("priorityscoped"));
     if (!read || read->common.scope != scope || !(read->common.fn_flags & ZEND_ACC_PRIVATE)
         || (read->common.fn_flags & ZEND_ACC_STATIC)

@@ -5,12 +5,14 @@
 //! and called in one pass, and the resolved list is stored at the end.
 
 use std::cell::Cell;
-use std::mem::MaybeUninit;
+use std::mem::{MaybeUninit, offset_of};
+use std::ptr;
 
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
-use ext_php_rs::ffi::zend_function;
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::ffi::{ZEND_ACC_STATIC, zend_function, zend_hash_str_find, zend_property_info};
+use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
+use ext_php_rs::zend::ClassEntry;
 
 use super::{
     execution_observed, lazy, symfony_zend_event_callable, symfony_zend_event_invoke,
@@ -19,14 +21,84 @@ use super::{
 use crate::registry::{array, contains, copy, get, insert, pending_exception, remove};
 use crate::values::{lookup_string, visit};
 
+const DISPATCHER: &[u8] = br"Symfony\Component\EventDispatcher\CompiledEventDispatcher";
+const PROPERTIES: [&str; 5] = [
+    "services",
+    "optimized",
+    "dispatcher",
+    "locator",
+    "listeners",
+];
+
+/// Where the class of a dispatcher keeps its properties.
+type Layout = (*const ClassEntry, [usize; PROPERTIES.len()]);
+
 thread_local! {
     // The first dispatches in progress.
     static DEPTH: Cell<u32> = const { Cell::new(0) };
+    static FAILED: Cell<*const ZendStr> = const { Cell::new(ptr::null()) };
+    static LAYOUT: Cell<Option<Layout>> = const { Cell::new(None) };
 }
 
-/// A fatal error leaves the count of its request.
+/// A fatal error leaves the count of its request. Classes live as long as it.
 pub(crate) fn reset() {
     DEPTH.set(0);
+    FAILED.set(ptr::null());
+    LAYOUT.set(None);
+}
+
+#[cold]
+fn layout(class: *const ClassEntry) -> Option<Layout> {
+    // SAFETY: A live class owns its name and its property descriptors.
+    unsafe {
+        if (*class).name.as_ref()?.as_bytes() != DISPATCHER {
+            return None;
+        }
+        let mut offsets = [0; PROPERTIES.len()];
+        for (offset, name) in offsets.iter_mut().zip(PROPERTIES) {
+            let value =
+                zend_hash_str_find(&(*class).properties_info, name.as_ptr().cast(), name.len());
+            let info = value
+                .as_ref()?
+                .value
+                .ptr
+                .cast::<zend_property_info>()
+                .as_ref()?;
+            *offset = info.offset as usize;
+            if !info.hooks.is_null()
+                || info.flags & ZEND_ACC_STATIC != 0
+                || *offset < offset_of!(ZendObject, properties_table)
+            {
+                return None;
+            }
+        }
+        Some((class, offsets))
+    }
+}
+
+/// Fills the slots in the order of `PROPERTIES`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_compiled_layout(
+    receiver: *mut ZendObject,
+    slots: &mut [MaybeUninit<*mut Zval>; PROPERTIES.len()],
+) -> bool {
+    // SAFETY: Zend roots the receiver, which is not lazy. The offsets come
+    // from its own class.
+    unsafe {
+        let class = (*receiver).ce;
+        let known = LAYOUT
+            .get()
+            .filter(|known| ptr::eq(known.0, class))
+            .or_else(|| layout(class));
+        let Some((_, offsets)) = known else {
+            return false;
+        };
+        LAYOUT.set(known);
+        for (slot, offset) in slots.iter_mut().zip(offsets) {
+            slot.write(receiver.byte_add(offset).cast());
+        }
+    }
+    true
 }
 
 unsafe extern "C" {
@@ -251,6 +323,22 @@ impl Pass<'_> {
         insert(optimized, self.name(), Zval::null())
     }
 
+    // An event that fails again, in a long process or a test, runs its wrappers
+    // from the next dispatch, since they stay warm. A single failure costs
+    // nothing more. The name is only compared, never read.
+    fn interrupt(self) -> PhpResult {
+        let name = self.name().zend_str().map_or(ptr::null(), ptr::from_ref);
+        if FAILED.replace(name) != name {
+            return Ok(());
+        }
+        // SAFETY: See Slots.
+        let optimized = unsafe { self.slots.optimized() };
+        if self.released || DEPTH.get() > 1 || contains(optimized, self.name())? {
+            return Ok(());
+        }
+        insert(optimized, self.name(), Zval::null())
+    }
+
     fn finish(mut self, last: &Zval) -> PhpResult {
         // SAFETY: See Slots.
         unsafe {
@@ -307,7 +395,7 @@ fn run(
                         && symfony_zend_event_invoke(arguments, run.assume_init_ref())
                 };
                 if !done {
-                    return Ok(());
+                    return pass.interrupt();
                 }
             }
             Target::Scoped => {

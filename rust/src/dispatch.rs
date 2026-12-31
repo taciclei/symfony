@@ -10,7 +10,7 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendEmptyArray, ZendHashTable, Zval};
 
 use crate::registry::{array, copy, get, nonempty};
-use crate::values::{CheckedCall, lookup_string};
+use crate::values::{CheckedCall, lookup_string, visit};
 
 mod compiled;
 mod direct;
@@ -23,10 +23,13 @@ pub(crate) use direct::{symfony_event_add as add, symfony_event_remove as remove
 #[unsafe(no_mangle)]
 extern "C" fn symfony_event_snapshot<'a>(
     registry: &'a ZendHashTable,
-    name: &Zval,
+    name: Option<&Zval>,
     cache: &'a ZendHashTable,
     empty: &'a Zval,
 ) -> Option<&'a Zval> {
+    let Some(name) = name else {
+        return registry.is_empty().then_some(empty);
+    };
     let Some(groups) = lookup_string(registry, name) else {
         return Some(empty);
     };
@@ -34,6 +37,22 @@ extern "C" fn symfony_event_snapshot<'a>(
         return Some(empty);
     }
     lookup_string(cache, name).filter(|value| value.is_array())
+}
+
+// The first event with a listener answers for all of them.
+#[cold]
+#[inline(never)]
+fn any_present(registry: &ZendHashTable, removed: &ZendHashTable) -> Presence {
+    let mut found = Presence::Missing;
+    visit(registry, |entry| {
+        found = match entry.value.dereference().array() {
+            Some(groups) if groups.is_empty() => return true,
+            Some(_) if removed.is_empty() => Presence::Present,
+            _ => Presence::Scoped,
+        };
+        false
+    });
+    found
 }
 
 // Only answer from the registry when there is no deferred removal to resolve.
@@ -47,9 +66,12 @@ enum Presence {
 #[unsafe(no_mangle)]
 extern "C" fn symfony_event_present(
     registry: &ZendHashTable,
-    name: &Zval,
+    name: Option<&Zval>,
     removed: &ZendHashTable,
 ) -> Presence {
+    let Some(name) = name else {
+        return any_present(registry, removed);
+    };
     let Some(groups) = lookup_string(registry, name) else {
         return Presence::Missing;
     };

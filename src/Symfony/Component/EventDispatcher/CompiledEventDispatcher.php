@@ -52,14 +52,7 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
         }
 
         // Rust runs the first dispatch, except after an event that was stopped.
-        if (null === $listeners = $this->optimized[$eventName] ?? null) {
-            if (\defined('SYMFONY_RUST_COMPILED_FRAME') && dispatchFirst($this, $event, $eventName)) {
-                return $event;
-            }
-            $listeners = $this->optimize($eventName);
-        }
-
-        if (!$listeners) {
+        if (!$listeners = $this->optimized[$eventName] ?? (\defined('SYMFONY_RUST_COMPILED_FRAME') && !empty($this->listeners[$eventName]) && dispatchFirst($this, $event, $eventName) ? [] : $this->optimize($eventName))) {
             return $event;
         }
 
@@ -103,12 +96,6 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
         trigger_deprecation('symfony/event-dispatcher', '8.2', 'Calling "%s()" is deprecated, declare the listener in the container or add it to a "%s" wrapping this one instead.', __METHOD__, ScopedEventDispatcher::class);
         // throw new \BadMethodCallException('Compiled event dispatchers must not be modified.');
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_compiled_delegate([&$this->dispatcher], 'addListener', [$eventName, $listener, $priority], $this->thaw(...));
-
-            return;
-        }
-
         ($this->dispatcher ?? $this->thaw())->addListener($eventName, $listener, $priority);
     }
 
@@ -119,12 +106,6 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
     {
         trigger_deprecation('symfony/event-dispatcher', '8.2', 'Calling "%s()" is deprecated, declare the subscriber in the container or add it to a "%s" wrapping this one instead.', __METHOD__, ScopedEventDispatcher::class);
         // throw new \BadMethodCallException('Compiled event dispatchers must not be modified.');
-
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_compiled_delegate([&$this->dispatcher], 'addSubscriber', [$subscriber], $this->thaw(...));
-
-            return;
-        }
 
         ($this->dispatcher ?? $this->thaw())->addSubscriber($subscriber);
     }
@@ -137,12 +118,6 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
         trigger_deprecation('symfony/event-dispatcher', '8.2', 'Calling "%s()" is deprecated, add the listener to a "%s" wrapping this one instead.', __METHOD__, ScopedEventDispatcher::class);
         // throw new \BadMethodCallException('Compiled event dispatchers must not be modified.');
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_compiled_delegate([&$this->dispatcher], 'removeListener', [$eventName, $listener], $this->thaw(...));
-
-            return;
-        }
-
         ($this->dispatcher ?? $this->thaw())->removeListener($eventName, $listener);
     }
 
@@ -154,39 +129,21 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
         trigger_deprecation('symfony/event-dispatcher', '8.2', 'Calling "%s()" is deprecated, add the subscriber to a "%s" wrapping this one instead.', __METHOD__, ScopedEventDispatcher::class);
         // throw new \BadMethodCallException('Compiled event dispatchers must not be modified.');
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_compiled_delegate([&$this->dispatcher], 'removeSubscriber', [$subscriber], $this->thaw(...));
-
-            return;
-        }
-
         ($this->dispatcher ?? $this->thaw())->removeSubscriber($subscriber);
     }
 
     public function getListeners(?string $eventName = null): array
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_compiled_delegate([&$this->dispatcher], 'getListeners', [$eventName], $this->thaw(...));
-        }
-
         return ($this->dispatcher ?? $this->thaw())->getListeners($eventName);
     }
 
     public function getListenerPriority(string $eventName, callable $listener): ?int
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_compiled_delegate([&$this->dispatcher], 'getListenerPriority', [$eventName, $listener], $this->thaw(...));
-        }
-
         return ($this->dispatcher ?? $this->thaw())->getListenerPriority($eventName, $listener);
     }
 
     public function hasListeners(?string $eventName = null): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_compiled_has([&$this->dispatcher], $this->listeners, $eventName);
-        }
-
         if ($this->dispatcher) {
             return $this->dispatcher->hasListeners($eventName);
         }
@@ -201,12 +158,6 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
      */
     public function shutdown(): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_compiled_shutdown([&$this->services, &$this->optimized, &$this->dispatcher]);
-
-            return;
-        }
-
         $this->services = $this->optimized = [];
         $this->dispatcher = null;
     }
