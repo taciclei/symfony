@@ -14,6 +14,7 @@
 
 namespace Symfony\Component\HttpKernel\HttpCache;
 
+use Symfony\Component\HttpFoundation\HeaderBag;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -149,7 +150,8 @@ class Store implements StoreInterface
         $key = $this->getCacheKey($request);
         $match = null;
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
+        // a child of the bag may override all(), which PHP calls once per entry
+        if (\defined('SYMFONY_RUST_ABI_1') && HeaderBag::class === $request->headers::class) {
             if (!$entries = $this->load($key)) {
                 return null;
             }
