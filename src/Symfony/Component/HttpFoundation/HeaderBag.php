@@ -180,7 +180,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
             $list = \is_array($values);
-            if ($replace && self::class === static::class && null !== $name = headerWriteKey($key)) {
+            if ($replace && 'Cache-Control' !== $key && null !== $name = headerWriteKey($key)) {
                 $this->headers[$name] = $list ? array_values($values) : [$values];
 
                 return;

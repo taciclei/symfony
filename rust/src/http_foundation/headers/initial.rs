@@ -30,6 +30,7 @@ unsafe extern "C" {
     fn symfony_zend_initial_cache(bag: &Zval) -> bool;
     fn symfony_zend_header_insert(
         result: *mut ZendHashTable,
+        source: *mut ZendStr,
         name: *const u8,
         length: usize,
         value: *const Zval,
@@ -75,13 +76,42 @@ pub(in crate::http_foundation) fn insert(
 ) {
     // SAFETY: Zend copies the bytes and value into a fresh table. All input
     // values remain rooted, so replacing a duplicate cannot run user code.
-    unsafe { symfony_zend_header_insert(result, name.as_ptr(), name.len(), value, as_list) };
+    unsafe {
+        symfony_zend_header_insert(
+            result,
+            std::ptr::null_mut(),
+            name.as_ptr(),
+            name.len(),
+            value,
+            as_list,
+        );
+    }
+}
+
+/// Insert under a name that may already be the one of a string.
+fn insert_field(
+    result: &mut ZendHashTable,
+    source: *mut ZendStr,
+    name: &[u8],
+    value: &Zval,
+    as_list: bool,
+) {
+    // SAFETY: As above. A live array owns the source and Zend only retains it.
+    unsafe {
+        symfony_zend_header_insert(result, source, name.as_ptr(), name.len(), value, as_list);
+    }
 }
 
 #[php_function]
 #[php(sensitive(headers))]
 pub fn symfony_rust_header_map(headers: &ZendHashTable) -> Zval {
     normalize(headers, None).map_or_else(Zval::null, |map| map.headers)
+}
+
+#[php_function]
+#[php(sensitive(bag, headers))]
+pub fn symfony_rust_header_initial(bag: &Zval, headers: &ZendHashTable) -> Zval {
+    normalize(headers, Some(bag.dereference())).map_or_else(Zval::null, |map| map.headers)
 }
 
 // Zend roots both arguments through the whole normalization. Publish the
@@ -191,7 +221,13 @@ fn normalize(headers: &ZendHashTable, bag: Option<&Zval>) -> Option<InitialHeade
                 return None;
             }
         }
-        insert(&mut result, normalized, value, list.is_none());
+        insert_field(
+            &mut result,
+            entry.key.cast(),
+            normalized,
+            value,
+            list.is_none(),
+        );
     }
     let mut output = Zval::null();
     output.set_hashtable(result);
@@ -381,6 +417,7 @@ pub fn symfony_rust_server_extract(parameters: &ZendHashTable) -> Zval {
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_header_map))
+        .function(wrap_function!(symfony_rust_header_initial))
         .function(wrap_function!(symfony_rust_server_extract))
 }
 

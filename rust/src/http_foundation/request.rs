@@ -226,6 +226,13 @@ pub fn symfony_rust_request_factory(
     Ok(request)
 }
 
+pub(super) fn register_direct(kind: u32) -> i32 {
+    match method::register_direct(kind) {
+        0 => assembly::register_direct(kind),
+        failure => failure,
+    }
+}
+
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = bags::register(module);
     let module = prepare::register(uri::register(module));
