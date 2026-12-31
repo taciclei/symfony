@@ -41,7 +41,15 @@ final class ScopedEventDispatcher extends EventDispatcher
     {
         $eventName ??= $event::class;
 
-        return isset($this->merged[$eventName]) ? parent::dispatch($event, $eventName) : $this->dispatcher->dispatch($event, $eventName);
+        if (!isset($this->merged[$eventName])) {
+            return $this->dispatcher->dispatch($event, $eventName);
+        }
+
+        if ($listeners = parent::getListeners($eventName)) {
+            $this->callListeners($listeners, $eventName, $event);
+        }
+
+        return $event;
     }
 
     public function addListener(string $eventName, callable|array $listener, int $priority = 0): void

@@ -4,9 +4,10 @@
 //! replaces itself and calls the listener. Here the listeners are fetched
 //! and called in one pass, and the resolved list is stored at the end.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::mem::{MaybeUninit, offset_of};
 use std::ptr;
+use std::rc::Rc;
 
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
@@ -30,19 +31,26 @@ const PROPERTIES: [&str; 5] = [
     "listeners",
 ];
 
+const MARKER: i64 = i64::MIN;
+
 /// Where the class of a dispatcher keeps its properties.
 type Layout = (*const ClassEntry, [usize; PROPERTIES.len()]);
 
 thread_local! {
-    // The first dispatches in progress.
-    static DEPTH: Cell<u32> = const { Cell::new(0) };
+    // The first dispatches in progress. A fiber can end them in any order. A
+    // fatal error drops their frames, but shutdown functions still read this.
+    static ACTIVE: RefCell<Vec<Rc<State>>> = const { RefCell::new(Vec::new()) };
+    // An unused state, with an empty list.
+    static SPARE: Cell<Option<Rc<State>>> = const { Cell::new(None) };
+    static GENERATION: Cell<i64> = const { Cell::new(0) };
     static FAILED: Cell<*const ZendStr> = const { Cell::new(ptr::null()) };
     static LAYOUT: Cell<Option<Layout>> = const { Cell::new(None) };
 }
 
-/// A fatal error leaves the count of its request. Classes live as long as it.
+/// A fatal error leaves the states of its request. Zend frees their values
+/// with its heap. Classes live as long as the request.
 pub(crate) fn reset() {
-    DEPTH.set(0);
+    ACTIVE.take().into_iter().for_each(std::mem::forget);
     FAILED.set(ptr::null());
     LAYOUT.set(None);
 }
@@ -134,12 +142,25 @@ impl Slots {
         unsafe { dereference(self.optimized) }
     }
 
-    // shutdown() drops the services. Their entry is written before each
-    // callback, so a missing key means that the state was released.
-    unsafe fn released(&self, id: &Zval) -> PhpResult<bool> {
+    // shutdown() empties the services. A number at a key that no service has
+    // tells whether that happened, even if the services were fetched again.
+    fn generation(&self) -> Option<i64> {
         // SAFETY: The borrow ends with this lookup.
-        let services = unsafe { self.services() };
-        Ok(array(services)?.get(crate::registry::key(id)?).is_none())
+        unsafe { self.services() }
+            .array()?
+            .get_index(MARKER)?
+            .long()
+    }
+
+    fn mark(&self) -> PhpResult<i64> {
+        if let Some(generation) = self.generation() {
+            return Ok(generation);
+        }
+        let generation = GENERATION.get() + 1;
+        GENERATION.set(generation);
+        // SAFETY: The borrow ends with this insertion.
+        crate::listener_array(unsafe { self.services() })?.insert_at_index(MARKER, generation)?;
+        Ok(generation)
     }
 }
 
@@ -178,15 +199,12 @@ fn rows(groups: &ZendHashTable) -> Option<Vec<Row<'_>>> {
     .then_some(rows)
 }
 
-// The flag tells whether shutdown() ran while the locator was working.
-fn service(slots: &Slots, id: &Zval) -> PhpResult<(Zval, bool)> {
+fn service(slots: &Slots, id: &Zval) -> PhpResult<Zval> {
     // SAFETY: See Slots. The locator handle is owned during its call.
     unsafe {
         if let Some(service) = get(slots.services(), id)?.filter(|value| !value.is_null()) {
-            return Ok((service, false));
+            return Ok(service);
         }
-        // Null reads as a missing service. It only marks this array.
-        insert(slots.services(), id, Zval::null())?;
         let mut locator = copy(&*slots.locator);
         let (mut argument, mut service) = (copy(id), Zval::null());
         if !symfony_zend_compiled_fetch(&mut locator, &mut argument, &mut service) {
@@ -196,17 +214,65 @@ fn service(slots: &Slots, id: &Zval) -> PhpResult<(Zval, bool)> {
         if service.is_reference() {
             service = copy(&service);
         }
-        let released = slots.released(id)?;
         insert(slots.services(), id, copy(&service))?;
-        Ok((service, released))
+        Ok(service)
     }
+}
+
+/// What a nested dispatch of the same event shares with the one in progress.
+struct State {
+    // Only compared. The generation tells whether this object is still alive.
+    receiver: *const ZendObject,
+    name: Zval,
+    generation: i64,
+    resolved: RefCell<Vec<Zval>>,
+    // The list in the property is up to date, or was dropped by shutdown().
+    released: Cell<bool>,
+    // The list in the property holds every listener.
+    complete: Cell<bool>,
 }
 
 struct Pass<'a> {
     slots: &'a Slots,
+    state: &'a State,
     arguments: *mut Zval,
-    resolved: Vec<Zval>,
-    released: bool,
+    // Another dispatch of this event stores the list.
+    nested: bool,
+}
+
+fn depth() -> usize {
+    ACTIVE.with_borrow(Vec::len)
+}
+
+/// The dispatch of the same event that has not stored its list yet.
+fn outer(slots: &Slots, arguments: *mut Zval) -> Option<Rc<State>> {
+    if depth() == 0 {
+        return None;
+    }
+    let generation = slots.generation()?;
+    // SAFETY: Zend roots the three arguments for the whole call.
+    let (receiver, name) = unsafe { (receiver(arguments), &*arguments.add(1)) };
+    ACTIVE.with_borrow(|active| {
+        active
+            .iter()
+            .rev()
+            .find(|state| {
+                !state.released.get()
+                    && state.generation == generation
+                    && state.receiver == receiver
+                    && state.name.is_identical(name)
+            })
+            .cloned()
+    })
+}
+
+unsafe fn receiver(arguments: *mut Zval) -> *const ZendObject {
+    // SAFETY: The caller provides the three arguments of a listener.
+    unsafe {
+        (*arguments.add(2))
+            .object()
+            .map_or(ptr::null(), ptr::from_ref)
+    }
 }
 
 enum Target {
@@ -220,9 +286,16 @@ impl Pass<'_> {
         unsafe { &*self.arguments.add(1) }
     }
 
-    fn resolve(&mut self, index: usize, (id, method): Row<'_>) -> PhpResult<Target> {
-        let (service, released) = service(self.slots, id)?;
-        self.released |= released;
+    fn sync(&self) {
+        if self.slots.generation() != Some(self.state.generation) {
+            self.state.released.set(true);
+            self.state.complete.set(false);
+        }
+    }
+
+    fn resolve(&self, index: usize, (id, method): Row<'_>) -> PhpResult<Target> {
+        let service = service(self.slots, id)?;
+        self.sync();
         if service.is_null() {
             // The wrapper would ask the locator a second time.
             let method = String::from_utf8_lossy(
@@ -253,10 +326,18 @@ impl Pass<'_> {
         if !unsafe { symfony_zend_event_callable(&closure, run.as_mut_ptr()) } {
             return Ok(Target::Scoped);
         }
-        if self.released {
+        if self.state.released.get() && !self.state.complete.get() {
             self.publish(index, copy(&closure))?;
         }
         Ok(Target::Direct(closure))
+    }
+
+    // A nested dispatch may have kept this listener already.
+    fn keep(&self, index: usize, closure: &Zval) {
+        let mut resolved = self.state.resolved.borrow_mut();
+        if !self.state.released.get() && resolved.len() == index {
+            resolved.push(copy(closure));
+        }
     }
 
     // After shutdown() PHP starts a new list at the current position.
@@ -271,7 +352,7 @@ impl Pass<'_> {
     }
 
     // References, magic methods and errors use the wrappers of PHP.
-    fn wrappers(&mut self, index: usize) -> PhpResult<Zval> {
+    fn wrappers(&self) -> PhpResult<Zval> {
         // SAFETY: See Slots.
         let previous = get(unsafe { self.slots.optimized() }, self.name())?;
         let mut list = Zval::null();
@@ -283,7 +364,7 @@ impl Pass<'_> {
         if !built {
             return Err(PhpException::from("Missing compiled listeners."));
         }
-        if self.released || previous.is_some() {
+        if self.state.released.get() || previous.is_some() {
             // Only the listeners that ran after shutdown() are stored, and
             // a nested dispatch may already have resolved this list.
             // SAFETY: See Slots.
@@ -296,7 +377,8 @@ impl Pass<'_> {
         }
         // SAFETY: Zend roots the three arguments for the whole call.
         let name = unsafe { &*self.arguments.add(1) };
-        for (position, closure) in self.resolved.drain(..).enumerate().take(index) {
+        let resolved = self.state.resolved.take();
+        for (position, closure) in resolved.into_iter().enumerate() {
             // SAFETY: See Slots.
             let optimized = unsafe { self.slots.optimized() };
             let mut current = get(optimized, name)?
@@ -304,21 +386,21 @@ impl Pass<'_> {
             insert(&mut current, &(position as i64).into_zval(false)?, closure)?;
             insert(optimized, name, current)?;
         }
-        self.released = true;
+        self.state.released.set(true);
         Ok(list)
     }
 
     // The null entry leaves the next dispatch to the wrappers of PHP, so an
     // event stopped each time stays warm. An outer dispatch can write to the
     // list as soon as this one returns, so it needs the wrappers now.
-    fn postpone(mut self, index: usize) -> PhpResult {
+    fn postpone(self) -> PhpResult {
         // SAFETY: See Slots.
         let optimized = unsafe { self.slots.optimized() };
-        if self.released || contains(optimized, self.name())? {
+        if self.state.released.get() || contains(optimized, self.name())? {
             return Ok(());
         }
-        if DEPTH.get() > 1 {
-            return self.wrappers(index).map(drop);
+        if self.nested || depth() > 1 {
+            return self.wrappers().map(drop);
         }
         insert(optimized, self.name(), Zval::null())
     }
@@ -327,38 +409,48 @@ impl Pass<'_> {
     // from the next dispatch, since they stay warm. A single failure costs
     // nothing more. The name is only compared, never read.
     fn interrupt(self) -> PhpResult {
+        if self.nested {
+            return Ok(());
+        }
         let name = self.name().zend_str().map_or(ptr::null(), ptr::from_ref);
         if FAILED.replace(name) != name {
             return Ok(());
         }
         // SAFETY: See Slots.
         let optimized = unsafe { self.slots.optimized() };
-        if self.released || DEPTH.get() > 1 || contains(optimized, self.name())? {
+        if self.state.released.get() || depth() > 1 || contains(optimized, self.name())? {
             return Ok(());
         }
         insert(optimized, self.name(), Zval::null())
     }
 
-    fn finish(mut self, last: &Zval) -> PhpResult {
+    fn finish(self, count: usize) -> PhpResult {
         // SAFETY: See Slots.
         unsafe {
-            if self.released
+            if self.state.released.get()
                 || !(*self.slots.dispatcher).dereference().is_null()
-                || self.slots.released(last)?
+                || self.slots.generation() != Some(self.state.generation)
                 || contains(self.slots.optimized(), self.name())?
             {
                 return Ok(());
             }
-            let list = if self.resolved.len() == 1 {
-                self.resolved.remove(0)
+            let mut resolved = self.state.resolved.borrow_mut();
+            if resolved.len() != count {
+                return Ok(());
+            }
+            let list = if count == 1 {
+                resolved.remove(0)
             } else {
                 let mut list = Zval::new_array();
                 let table = crate::listener_array(&mut list)?;
-                for closure in std::mem::take(&mut self.resolved) {
+                for closure in resolved.drain(..) {
                     table.push(closure)?;
                 }
                 list
             };
+            drop(resolved);
+            self.state.released.set(true);
+            self.state.complete.set(true);
             insert(self.slots.optimized(), self.name(), list)
         }
     }
@@ -370,53 +462,153 @@ fn run(
     arguments: *mut Zval,
     stopped: impl Fn() -> bool,
 ) -> PhpResult {
-    let mut pass = Pass {
-        slots,
-        arguments,
-        resolved: Vec::with_capacity(rows.len()),
-        released: false,
-    };
-    for (index, &row) in rows.iter().enumerate() {
-        if stopped() {
-            return pass.postpone(index);
-        }
+    let halted = stopped();
+    if halted && depth() == 0 {
+        // As in postpone(), without a state to keep.
         // SAFETY: See Slots.
-        if index > 0 && !pass.released && unsafe { slots.released(rows[index - 1].0)? } {
-            pass.released = true;
+        let (optimized, name) = unsafe { (slots.optimized(), &*arguments.add(1)) };
+        if !contains(optimized, name)? {
+            insert(optimized, name, Zval::null())?;
+        }
+        return Ok(());
+    }
+    let state = state(slots, arguments, rows.len())?;
+    ACTIVE.with_borrow_mut(|active| active.push(Rc::clone(&state)));
+    let pass = Pass {
+        slots,
+        state: &state,
+        arguments,
+        nested: false,
+    };
+    let result = traverse(pass, rows, &[], halted, stopped);
+    ACTIVE.with_borrow_mut(|active| active.retain(|entry| !Rc::ptr_eq(entry, &state)));
+    release(state);
+    result
+}
+
+fn state(slots: &Slots, arguments: *mut Zval, count: usize) -> PhpResult<Rc<State>> {
+    let generation = slots.mark()?;
+    // SAFETY: Zend roots the three arguments for the whole call.
+    let (receiver, name) = unsafe { (receiver(arguments), copy(&*arguments.add(1))) };
+    let mut state = SPARE.take().unwrap_or_else(|| {
+        Rc::new(State {
+            receiver: ptr::null(),
+            name: Zval::null(),
+            generation: 0,
+            resolved: RefCell::default(),
+            released: Cell::new(false),
+            complete: Cell::new(false),
+        })
+    });
+    if let Some(state) = Rc::get_mut(&mut state) {
+        state.receiver = receiver;
+        state.name = name;
+        state.generation = generation;
+        state.resolved.get_mut().reserve(count);
+        state.released.set(false);
+        state.complete.set(false);
+    }
+    Ok(state)
+}
+
+// A listener can be destroyed here and dispatch again. This state is neither
+// active nor spare at that time.
+fn release(mut state: Rc<State>) {
+    if let Some(values) = Rc::get_mut(&mut state) {
+        values.resolved.get_mut().clear();
+        values.name = Zval::null();
+        SPARE.set(Some(state));
+    }
+}
+
+fn invoke(closure: &Zval, arguments: *mut Zval) -> bool {
+    let mut run = MaybeUninit::uninit();
+    // SAFETY: resolve() accepted this closure. The caller owns a handle that
+    // keeps it alive during its frame.
+    unsafe {
+        symfony_zend_event_callable(closure, run.as_mut_ptr())
+            && symfony_zend_event_invoke(arguments, run.assume_init_ref())
+    }
+}
+
+/// `known` holds the first listeners, resolved before this dispatch.
+fn traverse(
+    pass: Pass<'_>,
+    rows: &[Row<'_>],
+    known: &[Zval],
+    halted: bool,
+    stopped: impl Fn() -> bool,
+) -> PhpResult {
+    let arguments = pass.arguments;
+    for (index, &row) in rows.iter().enumerate() {
+        if if index == 0 { halted } else { stopped() } {
+            return pass.postpone();
+        }
+        if let Some(closure) = known.get(index) {
+            if !invoke(closure, arguments) {
+                return Ok(());
+            }
+            continue;
+        }
+        if index > 0 {
+            pass.sync();
         }
         match pass.resolve(index, row)? {
             Target::Direct(closure) => {
-                let mut run = MaybeUninit::uninit();
-                pass.resolved.push(copy(&closure));
-                // SAFETY: resolve() accepted this closure. The local handle
-                // and the list keep it alive during its frame.
-                let done = unsafe {
-                    symfony_zend_event_callable(&closure, run.as_mut_ptr())
-                        && symfony_zend_event_invoke(arguments, run.assume_init_ref())
-                };
-                if !done {
+                pass.keep(index, &closure);
+                if !invoke(&closure, arguments) {
                     return pass.interrupt();
                 }
             }
             Target::Scoped => {
-                let list = pass.wrappers(index)?;
-                let list = array(&list)?;
-                for position in index..rows.len() {
-                    if position > index && stopped() {
-                        return Ok(());
-                    }
-                    let Some(wrapper) = list.get_index(position as i64) else {
-                        return Ok(());
-                    };
-                    if !lazy::invoke(wrapper, arguments) {
-                        return Ok(());
-                    }
-                }
-                return Ok(());
+                let list = pass.wrappers()?;
+                return follow(&list, index, arguments, stopped);
             }
         }
     }
-    pass.finish(rows[rows.len() - 1].0)
+    pass.finish(rows.len())
+}
+
+// Run the wrappers of PHP from this position, which has passed its check.
+fn follow(
+    list: &Zval,
+    first: usize,
+    arguments: *mut Zval,
+    stopped: impl Fn() -> bool,
+) -> PhpResult {
+    let list = array(list)?;
+    for position in first..list.len() {
+        if position > first && stopped() {
+            return Ok(());
+        }
+        let Some(wrapper) = list.get_index(position as i64) else {
+            return Ok(());
+        };
+        if !lazy::invoke(wrapper, arguments) {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+// A nested dispatch of the same event goes through the listeners that are
+// already resolved, as in PHP, and shares the ones it resolves.
+fn nested(
+    slots: &Slots,
+    rows: &[Row<'_>],
+    state: &State,
+    arguments: *mut Zval,
+    stopped: impl Fn() -> bool,
+) -> PhpResult {
+    let known: Vec<_> = state.resolved.borrow().iter().map(copy).collect();
+    let pass = Pass {
+        slots,
+        state,
+        arguments,
+        nested: true,
+    };
+    let halted = stopped();
+    traverse(pass, rows, &known, halted, stopped)
 }
 
 /// Run the resolved listeners of dispatch(). The result is negative at the end,
@@ -492,15 +684,13 @@ unsafe extern "C" fn symfony_compiled_first(
         let Some(rows) = groups.array().and_then(rows) else {
             return false;
         };
+        let stopped = || !check.is_null() && symfony_zend_event_stopped(arguments, check, offset);
         let result = if rows.is_empty() {
             insert(slots.optimized(), name, Zval::new_array())
+        } else if let Some(state) = outer(slots, arguments) {
+            nested(slots, &rows, &state, arguments, stopped)
         } else {
-            DEPTH.set(DEPTH.get() + 1);
-            let result = run(slots, &rows, arguments, || {
-                !check.is_null() && symfony_zend_event_stopped(arguments, check, offset)
-            });
-            DEPTH.set(DEPTH.get() - 1);
-            result
+            run(slots, &rows, arguments, stopped)
         };
         if let Err(error) = result
             && pending_exception().is_ok()

@@ -209,9 +209,11 @@ PHP-FPM builds the dispatcher again for each request, so the first dispatch of a
 
 These are the lowest of 22 rounds on PHP 8.5.6 with CLI OPcache, macOS arm64, with a small locator written in PHP.
 
+A nested dispatch of the same event runs the listeners that are already resolved, as in PHP. The two dispatches share the listeners that they resolve, and the first one to finish stores the list. A shutdown is detected by a number that Rust writes next to the services, because the services may be fetched again before the dispatch continues. Before, Rust could ask the locator twice for a service, or keep a listener that PHP forgets. The state of a first dispatch lives on the heap: after a [fatal error](tests/CompiledFatalErrorTest.php), a shutdown function can dispatch the same event while the frame and the fiber that ran it are gone.
+
 A by-reference parameter, a magic, static or inaccessible method and a generator in the map use the wrappers of PHP from that listener on. An exception stores nothing, and the next dispatch starts again with the services already fetched. After a stopped event, the next dispatch uses the wrappers of PHP, so that an event stopped each time does not repeat the first dispatch. A nested dispatch that is stopped builds these wrappers at once, for the outer dispatch. The dispatcher no longer raises a warning when a listener declares its third parameter by reference.
 
-The tests of the [first](tests/CompiledFirstDispatchTest.php) and [following](tests/CompiledRepeatedDispatchTest.php) dispatches run on both backends. A local comparison of 100,000 random dispatchers, with nested dispatches, exceptions and shutdowns, found 8 differences, against 6,900 with the previous extension. PHP forgets some listeners when the locator, or a nested dispatch of the same event, shuts the dispatcher down in the middle of a first dispatch. Rust can run them all.
+The tests of the [first](tests/CompiledFirstDispatchTest.php) and [following](tests/CompiledRepeatedDispatchTest.php) dispatches run on both backends. The [shutdown tests](tests/CompiledShutdownTest.php) cover the nested cases. A local comparison of 50,000 random dispatchers, with nested dispatches, exceptions and shutdowns, found 5 differences, against about 200 before. They need an event that was stopped or failed, then a listener of the same event that shuts the dispatcher down: Rust then asks for a service that PHP still has in its list. A clone made during a first dispatch can also ask for a service again. Scenarios that combine shutdowns, clones, failures and listeners that replace the event with null differ in 0.5% of cases, against 3% before.
 
 ## Uncommon calls
 
@@ -232,6 +234,15 @@ Instructions per call on macOS with PHP 8.5, against the original PHP and the pr
 | Compiled event that fails again | 8,502 | 15,329 | 9,375 |
 
 A listener that throws keeps 10% to 21% more instructions than PHP: the native frame is part of the trace. A listener that takes the event by reference also stays slower.
+
+When Rust refuses a list that is already resolved, `EventDispatcher` now calls these listeners in PHP instead of trying again through three adapters. `ScopedEventDispatcher` reads its own list and calls it without the generic path for subclasses. The [tests](tests/ResolvedReferenceListenerTest.php) run on both backends.
+
+| Instructions per call | PHP | Before | Now |
+| --- | ---: | ---: | ---: |
+| Listener by reference | 2,313 | 11,709 | 3,003 |
+| Scoped dispatcher, one listener | 4,575 | 10,870 | 3,488 |
+| First compiled dispatch, one listener | 10,291 | 9,921 | 9,331 |
+| First compiled dispatch, event already stopped | 5,192 | 5,104 | 4,724 |
 
 ## Repeated listeners
 

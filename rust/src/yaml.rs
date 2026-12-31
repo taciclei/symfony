@@ -1,6 +1,8 @@
 //! Common YAML documents, read in one pass. Returns null to PHP for all other
 //! documents and for each error, so the original parser keeps its messages.
 
+use std::borrow::Cow;
+
 use ext_php_rs::boxed::ZBox;
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::prelude::*;
@@ -95,34 +97,85 @@ fn evaluate(text: &str) -> Option<Zval> {
 
 fn number(text: &str) -> Option<Zval> {
     let mut value = Zval::new();
+    match numeric(text)? {
+        Number::Integer(number) => value.set_long(number),
+        Number::Float(number) => value.set_double(number),
+        Number::Text(text) => return Some(string(text.as_bytes())),
+    }
+    Some(value)
+}
+
+#[derive(Debug, PartialEq)]
+enum Number<'a> {
+    Integer(ZendLong),
+    Float(f64),
+    Text(Cow<'a, str>),
+}
+
+/// Reads a scalar that starts with a digit, a sign or a dot, in the order of
+/// Inline::evaluateScalar(). Dates and large integers are left to PHP.
+fn numeric(text: &str) -> Option<Number<'_>> {
     if let Some(number) = integer(text) {
-        value.set_long(number);
-        return Some(value);
+        return Some(Number::Integer(number));
     }
-    let unsigned = text.strip_prefix('-').unwrap_or(text);
-    if let Some((whole, fraction)) = unsigned.split_once('.')
-        && !whole.is_empty()
-        && !fraction.is_empty()
-        && text.len() < 18
-        && unsigned.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-        && !fraction.contains('.')
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    if let Some(digits) = unsigned.strip_prefix("0o")
+        && let Some(number) = radix(digits, 8, 20)
     {
-        value.set_double(text.parse::<f64>().ok()?);
-        return Some(value);
+        return Some(Number::Integer(if text.starts_with('-') {
+            -number
+        } else {
+            number
+        }));
     }
-    // Exponents and separators, dates, other bases, then special floats.
-    let all = |more: &[u8]| {
-        text.bytes()
-            .all(|b| b.is_ascii_digit() || more.contains(&b))
-    };
-    let digits = text.trim_start_matches(['+', '-']);
-    let special = all(b"+-._eE")
-        || all(b"+-.: tTzZ")
-        || digits.starts_with(['0'])
-            && matches!(digits.as_bytes().get(1), Some(b'x' | b'X' | b'o' | b'O'))
-        || digits.eq_ignore_ascii_case(".inf")
-        || digits.eq_ignore_ascii_case(".nan");
-    (!special).then(|| string(text.as_bytes()))
+    let first = unsigned.bytes().next().is_some_and(|b| b.is_ascii_digit());
+    if first && unsigned.bytes().all(|b| b.is_ascii_digit() || b == b'_') {
+        let digits = text.strip_prefix('+').unwrap_or(text).replace('_', "");
+        // PHP keeps a string that the integer does not give back.
+        return (digits.len() <= 18).then(|| match integer(&digits) {
+            Some(number) => Number::Integer(number),
+            None => Number::Text(digits.into()),
+        });
+    }
+    if let Some(digits) = text.strip_prefix("0x")
+        && let Some(number) = radix(digits, 16, 15)
+    {
+        return Some(Number::Integer(number));
+    }
+    let float = |b: u8| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-');
+    if text.bytes().all(float)
+        && let Ok(number) = text.parse()
+    {
+        return Some(Number::Float(number));
+    }
+    if text.eq_ignore_ascii_case(".inf") {
+        return Some(Number::Float(f64::INFINITY));
+    }
+    if text.eq_ignore_ascii_case("-.inf") {
+        return Some(Number::Float(f64::NEG_INFINITY));
+    }
+    if text.eq_ignore_ascii_case(".nan") {
+        return Some(Number::Float(f64::NAN));
+    }
+    let bytes = text.as_bytes();
+    let date = bytes.get(4) == Some(&b'-') && bytes[..4].iter().all(u8::is_ascii_digit);
+    // Without a separator, no other form of a number is left.
+    let other = text.starts_with("0x") || unsigned.starts_with("0o") || first && text.contains('_');
+    (!date && !other).then(|| Number::Text(text.into()))
+}
+
+/// Digits with separators. PHP converts a longer number to a float.
+fn radix(digits: &str, base: u32, limit: usize) -> Option<ZendLong> {
+    let mut number = 0;
+    let mut count = 0;
+    for byte in digits.bytes().filter(|byte| *byte != b'_') {
+        number = number * ZendLong::from(base) + ZendLong::from(char::from(byte).to_digit(base)?);
+        count += 1;
+        if count > limit {
+            return None;
+        }
+    }
+    (count > 0).then_some(number)
 }
 
 /// Reports the characters that give a plain scalar another meaning.
@@ -158,7 +211,7 @@ fn starts_plain(text: &str) -> bool {
     text.bytes().next().is_some_and(|first| !reserved(first)) && !item(text)
 }
 
-fn quoted(text: &str) -> Option<(std::borrow::Cow<'_, str>, &str)> {
+fn quoted(text: &str) -> Option<(Cow<'_, str>, &str)> {
     let quote = text.as_bytes()[0];
     let inner = &text[1..];
     if quote == b'\'' {
@@ -195,8 +248,9 @@ fn ends(rest: &str) -> Option<()> {
     (text.is_empty() || (text.len() < rest.len() && text.starts_with('#'))).then_some(())
 }
 
-/// Reads a key and its colon. The remaining text starts after the colon.
-fn name(text: &str) -> Option<(std::borrow::Cow<'_, str>, bool, &str)> {
+/// Reads a key and its colon. The remaining text starts after the colon. PHP
+/// ends a plain key at its first colon in a flow mapping, and rejects "a:b: 1".
+fn name(text: &str, flow: bool) -> Option<(Cow<'_, str>, bool, &str)> {
     if matches!(text.as_bytes().first()?, b'"' | b'\'') {
         let (name, rest) = quoted(text)?;
         return Some((name, true, rest.strip_prefix(':')?));
@@ -205,9 +259,12 @@ fn name(text: &str) -> Option<(std::borrow::Cow<'_, str>, bool, &str)> {
         return None;
     }
     let bytes = text.as_bytes();
-    let end = (0..bytes.len()).find(|at| {
-        bytes[*at] == b' ' || (bytes[*at] == b':' && bytes.get(at + 1).is_none_or(|b| *b == b' '))
-    })?;
+    let last = |at: usize| bytes.get(at + 1).is_none_or(|b| *b == b' ');
+    let end = (0..bytes.len())
+        .find(|at| bytes[*at] == b' ' || (bytes[*at] == b':' && (flow || last(*at))))?;
+    if flow && !last(end) {
+        return None;
+    }
     let plain = &text[..end];
     let odd = |b| {
         matches!(
@@ -223,11 +280,15 @@ fn name(text: &str) -> Option<(std::borrow::Cow<'_, str>, bool, &str)> {
 /// A plain key must keep its text, or be an integer.
 fn plain_key(text: &str) -> Option<Key<'_>> {
     let value = evaluate(text)?;
-    if value.is_string() || value.is_long() {
-        key(text)
-    } else {
-        None
+    if text.as_bytes()[0].is_ascii_alphabetic() {
+        return value.is_string().then_some(Key::Name(text));
     }
+    // PHP writes some numbers in another way, such as 0x10 or 1_000.
+    let same = value.is_long() && integer(text).is_some()
+        || value
+            .zend_str()
+            .is_some_and(|value| value.as_bytes() == text.as_bytes());
+    same.then(|| key(text))?
 }
 
 /// Splits a custom tag from its value. PHP handles the built-in tags.
@@ -262,7 +323,7 @@ fn flow(text: &str, depth: usize, tags: bool) -> Option<Read<'_>> {
         }
         let mut entry = None;
         if mapping {
-            let (text, quoted, after) = name(rest)?;
+            let (text, quoted, after) = name(rest, true)?;
             entry = Some((text, quoted));
             rest = after.trim_start_matches(' ');
         }
@@ -286,9 +347,10 @@ fn flow(text: &str, depth: usize, tags: bool) -> Option<Read<'_>> {
                     || text.ends_with(':')
                     || text.contains(": ")
                     || text.contains(['"', '\'', '[', ']', '{', '}'])
-                    || [" #", " !", " &", " *"]
-                        .iter()
-                        .any(|mark| text.contains(mark))
+                    // PHP rejects ":#", where it does not see a comment.
+                    || text.contains('#') && (text.contains(" #") || text.contains(":#"))
+                    || text.contains(' ')
+                        && [" !", " &", " *"].iter().any(|mark| text.contains(mark))
                 {
                     return None;
                 }
@@ -402,7 +464,7 @@ impl<'a> Document<'a> {
                 return None;
             }
             self.advance()?;
-            let value = if name(text).is_some() {
+            let value = if name(text, false).is_some() {
                 let inner = indent + line.text.len() - text.len();
                 self.mapping(inner, text, depth + 1)?
             } else {
@@ -426,7 +488,7 @@ impl<'a> Document<'a> {
         let mut values = ZendHashTable::new();
         let mut text = text;
         loop {
-            let (label, quoted, rest) = name(text)?;
+            let (label, quoted, rest) = name(text, false)?;
             let value = rest.trim_start_matches(' ');
             if !value.is_empty() && value.len() == rest.len() {
                 return None;
@@ -583,7 +645,7 @@ pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
 
 #[cfg(test)]
 mod tests {
-    use super::elsewhere;
+    use super::{Number, elsewhere, numeric};
 
     #[test]
     fn values_of_the_original_parser_are_found() {
@@ -600,6 +662,45 @@ mod tests {
         ] {
             assert!(elsewhere(text), "{text}");
         }
+    }
+
+    #[test]
+    fn numbers_follow_the_order_of_the_original_parser() {
+        let text = |text: &str| Some(Number::Text(text.to_owned().into()));
+        for (source, expected) in [
+            ("12", Some(Number::Integer(12))),
+            ("+12", Some(Number::Integer(12))),
+            ("-1_000", Some(Number::Integer(-1000))),
+            ("0644", text("0644")),
+            ("-0", text("-0")),
+            ("0_7", text("07")),
+            ("0o644", Some(Number::Integer(420))),
+            ("-0o1_0", Some(Number::Integer(-8))),
+            ("0x1F", Some(Number::Integer(31))),
+            ("-0x1F", text("-0x1F")),
+            ("1.5", Some(Number::Float(1.5))),
+            ("1.", Some(Number::Float(1.0))),
+            ("+.5", Some(Number::Float(0.5))),
+            ("1e3", Some(Number::Float(1000.0))),
+            ("1e999", Some(Number::Float(f64::INFINITY))),
+            ("-.INF", Some(Number::Float(f64::NEG_INFINITY))),
+            ("+.inf", text("+.inf")),
+            ("1.2.3", text("1.2.3")),
+            ("127.0.0.1", text("127.0.0.1")),
+            ("12:30", text("12:30")),
+            ("5e", text("5e")),
+            (".", text(".")),
+            ("+inf", text("+inf")),
+            ("2020-01-01", None),
+            ("2020-1", None),
+            ("1_0.5", None),
+            ("0x", None),
+            ("0o8", None),
+            ("1234567890123456789", None),
+        ] {
+            assert_eq!(numeric(source), expected, "{source}");
+        }
+        assert!(matches!(numeric(".NaN"), Some(Number::Float(value)) if value.is_nan()));
     }
 
     #[test]
