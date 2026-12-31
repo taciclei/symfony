@@ -1939,5 +1939,21 @@
    "Content-Type": "application/x-www-form-urlencoded"
   },
   "body": "=1"
+ },
+ "query: page=9223372036854775807": {
+  "method": "GET",
+  "uri": "/api/products?page=9223372036854775807",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
+ },
+ "query: page=9223372036854775806&limit=1": {
+  "method": "GET",
+  "uri": "/api/products?page=9223372036854775806&limit=1",
+  "headers": {
+   "Authorization": "Bearer jeton-essai",
+   "Accept": "application/json"
+  }
  }
 }

@@ -35,9 +35,11 @@ impl Products {
         (id <= 1000).then(|| Self::make(id))
     }
 
-    fn page(&self, filter: &Filter) -> Vec<Product> {
-        let first = (filter.page - 1) * filter.limit + 1;
-        (first..first + filter.limit).map(Self::make).collect()
+    /// Nothing if the numbers are too large for the identifiers and the prices.
+    fn page(&self, filter: &Filter) -> Option<Vec<Product>> {
+        let last = filter.page.checked_mul(filter.limit)?;
+        last.checked_mul(100)?;
+        Some((last - filter.limit + 1..=last).map(Self::make).collect())
     }
 
     fn make(id: i64) -> Product {
@@ -97,12 +99,14 @@ async fn list(
     urls: Urls,
     MapQueryString(filter): MapQueryString<Filter>,
 ) -> Result<Json<Page>, Error> {
+    let error = || Error::http(StatusCode::INTERNAL_SERVER_ERROR);
+    let items = products.page(&filter).ok_or_else(error)?;
     let next = [
         ("page", &(filter.page + 1) as _),
         ("sort", &filter.sort as _),
     ];
     Ok(Json(Page {
-        items: products.page(&filter),
+        items,
         next: urls.generate("api_products", &next)?,
     }))
 }
