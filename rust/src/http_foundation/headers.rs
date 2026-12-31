@@ -1,8 +1,10 @@
 use ext_php_rs::convert::{IntoZval, IntoZvalDyn};
 use ext_php_rs::exception::{PhpException, PhpResult};
+use ext_php_rs::ffi::{IS_FALSE, IS_NULL, IS_STRING, IS_TRUE, IS_VOID, MAY_BE_ANY};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
+use super::internal::dispatch;
 use crate::registry::{array, copy, entry_reference, get, key_value, pending_exception};
 use crate::subscriber::read;
 use crate::values::{CheckedCall, assign_key, each};
@@ -66,8 +68,7 @@ fn normalize_byte(byte: &u8) -> u8 {
 // Normalize the key before a single scalar replacement. PHP keeps the
 // actual assignment so numeric offsets, references and destructors retain
 // their normal Zend behavior. Cache-Control also needs the scoped parser.
-#[unsafe(no_mangle)]
-extern "C" fn symfony_header_write_key(result: &mut std::mem::MaybeUninit<Zval>, key: &Zval) {
+fn write_key(key: &Zval) -> Zval {
     let normalized = key.zend_str().and_then(|name| {
         let bytes = name.as_bytes();
         let mut buffer = [0; 128];
@@ -82,7 +83,28 @@ extern "C" fn symfony_header_write_key(result: &mut std::mem::MaybeUninit<Zval>,
         name.set_zend_string(ext_php_rs::types::ZendStr::new(key, false));
         Some(name)
     });
-    result.write(normalized.unwrap_or_else(Zval::null));
+    normalized.unwrap_or_else(Zval::null)
+}
+
+crate::frameless::frameless!(
+    WRITE_KEY,
+    c"symfony_rust_header_write_key",
+    1 << IS_STRING | 1 << IS_NULL,
+    write_key,
+    key: c"key"
+);
+
+pub(super) fn register_direct(kind: u32) -> i32 {
+    [
+        WRITE_KEY.register_for(kind),
+        ADD.register_for(kind),
+        FIRST.register_for(kind),
+        HAS.register_for(kind),
+        CONTAINS.register_for(kind),
+    ]
+    .into_iter()
+    .find(|result| *result != 0)
+    .unwrap_or(0)
 }
 
 fn list(values: Vec<Zval>) -> PhpResult<Zval> {
@@ -111,17 +133,17 @@ fn at(values: &Zval, index: i64) -> PhpResult<Zval> {
     read(values, index.into_zval(false)?, false)
 }
 
-#[php_function]
-pub fn symfony_rust_header_add(bag: &Zval, headers: &Zval) -> PhpResult {
+fn add(bag: &Zval, headers: &Zval) -> PhpResult<Zval> {
     let headers = copy(headers);
     let mut item = Zval::null();
     for (name, value) in array(&headers)?.iter() {
         drop(std::mem::replace(&mut item, copy(value)));
         pending_exception()?;
-        bag.call_method("set", vec![&key_value(name)?, &item])?;
+        dispatch(bag, "set", [&key_value(name)?, &item])?;
     }
     drop(item);
-    pending_exception()
+    pending_exception()?;
+    Ok(Zval::null())
 }
 
 #[php_function]
@@ -142,9 +164,8 @@ pub fn symfony_rust_header_keys(bag: &Zval) -> PhpResult<Zval> {
     Ok(result)
 }
 
-#[php_function]
-pub fn symfony_rust_header_get(bag: &Zval, name: &Zval, default: &Zval) -> PhpResult<Zval> {
-    let values = bag.call_method("all", vec![name])?;
+fn first(bag: &Zval, name: &Zval, default: &Zval) -> PhpResult<Zval> {
+    let values = dispatch(bag, "all", [name])?;
     if array(&values)?.is_empty() {
         return Ok(copy(default));
     }
@@ -154,20 +175,54 @@ pub fn symfony_rust_header_get(bag: &Zval, name: &Zval, default: &Zval) -> PhpRe
     at(&values, 0)
 }
 
-#[php_function]
-pub fn symfony_rust_header_has(bag: &Zval, name: &Zval) -> PhpResult<bool> {
+fn has(bag: &Zval, name: &Zval) -> PhpResult<Zval> {
     let name = normalize(name)?;
-    let headers = bag.call_method("all", vec![])?;
-    Ok(get(&headers, &name)?.is_some())
+    let headers = dispatch(bag, "all", [])?;
+    flag(get(&headers, &name)?.is_some())
 }
 
-#[php_function]
-pub fn symfony_rust_header_contains(bag: &Zval, name: &Zval, needle: &Zval) -> PhpResult<bool> {
-    let values = bag.call_method("all", vec![name])?;
-    Ok(array(&values)?
-        .iter()
-        .any(|(_, value)| value.dereference().is_identical(needle.dereference())))
+fn flag(value: bool) -> PhpResult<Zval> {
+    let mut result = Zval::null();
+    result.set_bool(value);
+    Ok(result)
 }
+
+fn contains(bag: &Zval, name: &Zval, needle: &Zval) -> PhpResult<Zval> {
+    let values = dispatch(bag, "all", [name])?;
+    flag(
+        array(&values)?
+            .iter()
+            .any(|(_, value)| value.dereference().is_identical(needle)),
+    )
+}
+
+crate::frameless::framed!(ADD, c"symfony_rust_header_add", 1 << IS_VOID, add, bag: c"bag", headers: c"headers");
+crate::frameless::framed!(
+    FIRST,
+    c"symfony_rust_header_get",
+    MAY_BE_ANY,
+    first,
+    bag: c"bag",
+    name: c"name",
+    default: c"default"
+);
+crate::frameless::framed!(
+    HAS,
+    c"symfony_rust_header_has",
+    1 << IS_TRUE | 1 << IS_FALSE,
+    has,
+    bag: c"bag",
+    name: c"name"
+);
+crate::frameless::framed!(
+    CONTAINS,
+    c"symfony_rust_header_contains",
+    1 << IS_TRUE | 1 << IS_FALSE,
+    contains,
+    bag: c"bag",
+    name: c"name",
+    needle: c"needle"
+);
 
 #[php_function]
 pub fn symfony_rust_header_set(
@@ -305,12 +360,8 @@ pub fn symfony_rust_header_string(bag: &Zval, iterate: &Zval) -> PhpResult<Zval>
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = initial::register(targeted::register(module))
-        .function(wrap_function!(symfony_rust_header_add))
         .function(wrap_function!(symfony_rust_header_all))
         .function(wrap_function!(symfony_rust_header_keys))
-        .function(wrap_function!(symfony_rust_header_get))
-        .function(wrap_function!(symfony_rust_header_has))
-        .function(wrap_function!(symfony_rust_header_contains))
         .function(wrap_function!(symfony_rust_header_set))
         .function(wrap_function!(symfony_rust_header_replace))
         .function(wrap_function!(symfony_rust_header_remove))

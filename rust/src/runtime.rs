@@ -117,6 +117,10 @@ unsafe extern "C" fn startup(kind: i32, number: i32) -> i32 {
             }
         }
     }
+    let result = crate::http_foundation::register_direct(kind as u32);
+    if result != 0 {
+        return result;
+    }
     // SAFETY: Forward the unmodified module arguments from Zend's MINIT.
     let result = unsafe { symfony_zend_http_startup(kind, number) };
     if result != 0 || kind as u32 != MODULE_PERSISTENT {

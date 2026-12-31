@@ -23,6 +23,7 @@ mod checks;
 mod direct;
 mod factories;
 mod loading;
+pub(crate) use loading::retained_key;
 mod maker;
 mod reference;
 mod scoped;

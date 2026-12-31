@@ -6,6 +6,7 @@ mod file_bag;
 mod filter;
 mod header_utils;
 mod headers;
+mod inherited;
 mod input_bag;
 mod internal;
 mod ip;
@@ -105,6 +106,7 @@ unsafe extern "C" fn reset_resolution(_kind: i32, _number: i32) -> i32 {
     RESOLVED.set(0);
     request_stack::reset_stack_resolution();
     headers::initial::reset();
+    inherited::reset();
     request::prepare::reset();
     // SAFETY: Zend runs this hook on the current request's executor.
     unsafe { crate::dependency_injection::lookup::reset() };
@@ -123,6 +125,7 @@ unsafe extern "C" fn reset_resolution(_kind: i32, _number: i32) -> i32 {
 unsafe extern "C" fn finish_request() -> i32 {
     // SAFETY: Zend runs this hook on the current request's executor.
     unsafe { crate::dependency_injection::lookup::reset() };
+    inherited::reset();
     request::reset_bag_layouts();
     parameter_bag::reset();
     response::reset_json_bindings();
@@ -133,6 +136,19 @@ unsafe extern "C" fn finish_request() -> i32 {
     // SAFETY: PHP invokes this hook before freeing request memory. The
     // reset routine ignores both arguments and calls no userland code.
     unsafe { symfony_zend_reset_read_slots(0, 0) }
+}
+
+/// Register the functions that need no parameter parsing.
+pub(crate) fn register_direct(kind: u32) -> i32 {
+    [
+        request::register_direct,
+        headers::register_direct,
+        input_bag::register_direct,
+    ]
+    .into_iter()
+    .map(|register| register(kind))
+    .find(|result| *result != 0)
+    .unwrap_or(0)
 }
 
 /// Add the traits of this component that the bridge does not declare.

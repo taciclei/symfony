@@ -4,11 +4,7 @@ use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use std::{mem::MaybeUninit, ptr};
 
 unsafe extern "C" {
-    fn symfony_zend_http_policy(
-        request: &Zval,
-        allowed: &mut *const Zval,
-        enabled: &mut *const Zval,
-    ) -> bool;
+    fn symfony_zend_http_policy(allowed: &mut *const Zval, enabled: &mut *const Zval) -> bool;
     fn symfony_zend_http_input(request: &Zval, body: bool) -> *const Zval;
 }
 
@@ -35,7 +31,7 @@ fn post(request: &Zval, real: Zval) -> Option<Zval> {
     // SAFETY: Both pointers refer to entries in the verified, request-local
     // static member table. No callback or mutation occurs while borrowed.
     let (allowed, enabled) = unsafe {
-        if !symfony_zend_http_policy(request, &mut allowed, &mut enabled) {
+        if !symfony_zend_http_policy(&mut allowed, &mut enabled) {
             return None;
         }
         (

@@ -139,6 +139,7 @@ unsafe extern "C" {
     ) -> bool;
     fn symfony_zend_header_insert(
         output: *mut ZendHashTable,
+        source: *mut ZendStr,
         key: *const u8,
         length: usize,
         value: *const Zval,
@@ -194,6 +195,7 @@ fn insert(source: &ZendHashTable, out: &mut ZendHashTable, entry: &Entry<'_>, ca
         if zend_hash_str_find(source, candidate.as_ptr().cast(), candidate.len()).is_null() {
             symfony_zend_header_insert(
                 out,
+                std::ptr::null_mut(),
                 candidate.as_ptr(),
                 candidate.len(),
                 entry.value.dereference(),

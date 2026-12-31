@@ -1,9 +1,12 @@
+use std::mem::ManuallyDrop;
 use std::ptr::{self, NonNull};
 
 use crate::registry::pending_exception;
 pub(super) use crate::values::call_closure;
-use ext_php_rs::exception::PhpResult;
-use ext_php_rs::ffi::{zend_call_known_function, zend_execute_data, zend_fetch_function_str};
+use ext_php_rs::exception::{PhpException, PhpResult};
+use ext_php_rs::ffi::{
+    zend_call_known_function, zend_execute_data, zend_fetch_function_str, zend_hash_str_find,
+};
 use ext_php_rs::flags::FunctionType;
 use ext_php_rs::types::Zval;
 use ext_php_rs::zend::Function;
@@ -20,6 +23,44 @@ unsafe extern "C" {
 pub(super) fn normal_executor() -> bool {
     // SAFETY: Only inspect the active PHP thread's executor and observer state.
     unsafe { !execution_observed() && ptr::fn_addr_eq(zend_execute_ex, execute_ex as Executor) }
+}
+
+/// Call a public method by its name in lower case, like a call in PHP code.
+pub(super) fn dispatch<const N: usize>(
+    receiver: &Zval,
+    method: &str,
+    arguments: [&Zval; N],
+) -> PhpResult<Zval> {
+    let mut result = Zval::null();
+    // SAFETY: The caller roots the object and the arguments. Zend copies the
+    // arguments, so these ones keep no reference of their own.
+    unsafe {
+        let mut arguments = ManuallyDrop::new(arguments.map(|argument| ptr::read(argument)));
+        let object = receiver.object().ok_or_else(unknown)?;
+        let function = zend_hash_str_find(
+            &raw const (*object.ce).function_table,
+            method.as_ptr().cast(),
+            method.len(),
+        )
+        .as_ref()
+        .ok_or_else(unknown)?;
+        zend_call_known_function(
+            function.value.func,
+            ptr::from_ref(object).cast_mut(),
+            object.ce,
+            &raw mut result,
+            N as u32,
+            arguments.as_mut_ptr(),
+            ptr::null_mut(),
+        );
+    }
+    pending_exception()?;
+    Ok(result)
+}
+
+#[cold]
+fn unknown() -> PhpException {
+    PhpException::from("Expected an object with this method.")
 }
 
 // Resolve PHP's internal functions only for the current operation.

@@ -1,6 +1,9 @@
-use super::{insert, key, normalize_byte, plain, refused, scalar, string};
+use super::{insert, insert_field, key, normalize_byte, plain, refused, scalar, string};
+use crate::dependency_injection::lookup::retained_key;
 use crate::http_foundation::{dense_buckets, packed};
+use ext_php_rs::ffi::Bucket;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::mem::MaybeUninit;
@@ -177,8 +180,20 @@ fn initial(input: &ZendHashTable, token: &ZendHashTable) -> Option<Zval> {
             };
             cache = Some(explicit(&raw)?);
         } else {
-            insert(&mut headers, normalized, value, list.is_none());
-            insert(&mut names, normalized, &string(name), false);
+            insert_field(
+                &mut headers,
+                entry.key.cast(),
+                normalized,
+                value,
+                list.is_none(),
+            );
+            insert_field(
+                &mut names,
+                entry.key.cast(),
+                normalized,
+                &written(entry),
+                false,
+            );
         }
         let expires = matches!(&*normalized, b"last-modified" | b"expires");
         revalidate |= expires;
@@ -238,6 +253,12 @@ extern "C" fn symfony_initial_response(
     }
 }
 
+// The names keep the string of the input, like an assignment in PHP.
+fn written(entry: &Bucket) -> Zval {
+    // SAFETY: The live input array owns the key of its entry.
+    unsafe { retained_key(entry.key.cast(), entry.h) }
+}
+
 fn preserve(headers: &ZendHashTable, names: &ZendHashTable, without: bool) -> Option<Zval> {
     if headers.nNumUsed > 256 || (without && names.get("set-cookie").is_some()) {
         return None;
@@ -246,14 +267,15 @@ fn preserve(headers: &ZendHashTable, names: &ZendHashTable, without: bool) -> Op
     for entry in dense_buckets(headers)? {
         // SAFETY: The live header array owns the key throughout this read.
         let key = unsafe { entry.key.as_ref()? };
-        let name = match names.get(key) {
-            Some(original) => original.zend_str()?.as_bytes(),
-            None => key.as_bytes(),
+        let (name, source) = match names.get(key) {
+            // SAFETY: A string holds this pointer.
+            Some(original) => (original.zend_str()?, unsafe { original.value.str_ }.cast()),
+            None => (key, entry.key.cast()),
         };
         if !entry.val.is_array() {
             return None;
         }
-        insert(&mut result, name, &entry.val, false);
+        insert_field(&mut result, source, name.as_bytes(), &entry.val, false);
     }
     Some(array(result))
 }

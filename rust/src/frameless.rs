@@ -83,6 +83,13 @@ impl<const INFO: usize> Function<INFO> {
         self
     }
 
+    /// Declare another type than mixed for the parameter at this position.
+    /// PHP does not check it: the function does.
+    pub(crate) const fn typed(mut self, position: usize, mask: u32) -> Self {
+        self.info[position].type_.type_mask = mask;
+        self
+    }
+
     /// A function that PHP always calls with a frame, because it can run PHP
     /// code or throw.
     pub(crate) const fn framed(
@@ -97,6 +104,12 @@ impl<const INFO: usize> Function<INFO> {
     }
 
     pub(crate) fn register(&'static self) -> i32 {
+        self.register_for(MODULE_PERSISTENT)
+    }
+
+    /// Register for a module that dl() may load. PHP must not keep its direct
+    /// handlers in cached code.
+    pub(crate) fn register_for(&'static self, kind: u32) -> i32 {
         let entries = [
             zend_function_entry {
                 fname: self.name.as_ptr(),
@@ -104,7 +117,11 @@ impl<const INFO: usize> Function<INFO> {
                 arg_info: self.info.as_ptr(),
                 num_args: INFO as u32 - 1,
                 flags: 0,
-                frameless_function_infos: self.direct.as_ptr(),
+                frameless_function_infos: if kind == MODULE_PERSISTENT {
+                    self.direct.as_ptr()
+                } else {
+                    ptr::null()
+                },
                 doc_comment: ptr::null(),
             },
             zend_function_entry {
@@ -124,7 +141,7 @@ impl<const INFO: usize> Function<INFO> {
                 ptr::null_mut(),
                 entries.as_ptr(),
                 ptr::null_mut(),
-                MODULE_PERSISTENT as i32,
+                kind as i32,
             )
         }
     }
@@ -195,3 +212,39 @@ macro_rules! frameless {
     };
 }
 pub(crate) use frameless;
+
+/// Declare a function that can run PHP code. $read returns a PhpResult.
+macro_rules! framed {
+    ($function:ident, $name:literal, $returns:expr, $read:path, $($argument:ident: $parameter:literal),+
+        $(; $position:literal: $mask:expr)?) => {
+        static $function: crate::frameless::Function<{ [$($parameter),+].len() + 1 }> = {
+            unsafe extern "C" fn regular(
+                call: *mut ext_php_rs::ffi::zend_execute_data,
+                result: *mut Zval,
+            ) {
+                // SAFETY: Zend supplies the frame and an empty result.
+                unsafe {
+                    let Some([$($argument),+]) = crate::frameless::arguments(call) else {
+                        return;
+                    };
+                    match $read($($argument),+) {
+                        Ok(value) => result.write(value),
+                        Err(error) => {
+                            if !ext_php_rs::zend::ExecutorGlobals::has_exception() {
+                                let _ = error.throw();
+                            }
+                        }
+                    }
+                }
+            }
+            crate::frameless::Function::framed(
+                $name,
+                $returns,
+                [c"", $($parameter),+],
+                regular,
+            )
+            $(.typed($position, $mask))?
+        };
+    };
+}
+pub(crate) use framed;

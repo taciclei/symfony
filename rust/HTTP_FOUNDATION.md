@@ -4715,7 +4715,40 @@ Instructions per call on macOS with PHP 8.5, against the original PHP and the pr
 | Signature of a reserved parameter | 14,086 | 33,397 | 17,621 |
 | Invalid upload | 9,861 | 11,088 | 10,283 |
 
-Subclasses of `Request` and `HeaderBag`, and parameter bags with a hook that hold no error, keep their previous cost.
+Parameter bags with a hook that hold no error keep their previous cost. The section below replaces the cost of the subclasses and of the reserved parameters.
+
+## Subclasses of the HTTP classes
+
+The native readers used to accept only the exact class. A child of `Request`, `HeaderBag` or `ResponseHeaderBag` paid for the refusal, then for the PHP code.
+
+`inherited.rs` now looks once per class and per request at what a child overrides. A child that redeclares no property and overrides no replaced method keeps the native path. The answer depends on the use: a child that only overrides `set()` keeps the readers, and a child that only overrides `get()` keeps the writers. An overridden method that is in no list refuses everything. The table is emptied at the end of each request, because Zend can then give the address of a class to another one. Four slots per use in the bridge remember the last refused classes. The table holds 128 classes. Beyond that, a class can be looked at again.
+
+`ksort()` leaves a reference in the cache directives when PHP writes them. A removal reads through it, so a child that only overrides `set()` still removes its other headers natively.
+
+A child that overrides a method still goes through PHP. The functions that dispatch the virtual call now use a plain frame and find the method in its class directly. Each overridden method runs once, in the same order and with the same arguments.
+
+`UriSigner` checks the reserved parameters before the direct signature and before it builds its callbacks.
+
+Instructions per call on macOS with PHP 8.5, against the original PHP and the previous extension:
+
+| Call | PHP | Before | Now |
+| --- | ---: | ---: | ---: |
+| `get()`, child of `HeaderBag` without override | 2,553 | 4,890 | 2,115 |
+| Construction of the same child | 3,197 | 6,127 | 2,447 |
+| `set('ETag')`, child of `ResponseHeaderBag` | 6,038 | 6,769 | 3,358 |
+| Construction of the same child | 12,004 | 17,013 | 6,218 |
+| `getClientIp()`, child of `Request` | 3,472 | 3,965 | 2,200 |
+| `getSchemeAndHttpHost()` | 19,070 | 21,890 | 3,367 |
+| `getUri()` | 31,900 | 32,012 | 11,066 |
+| `getContent()` | 1,562 | 2,123 | 1,342 |
+| `get()`, child that overrides `all()` | 2,875 | 5,056 | 4,060 |
+| `has()`, same child | 2,599 | 4,311 | 3,771 |
+| `isMethodSafe()`, child that overrides `getMethod()` | 1,863 | 4,465 | 2,594 |
+| `isMethod()`, same child | 1,862 | 4,755 | 2,257 |
+| `getUriForPath()`, child that overrides `getHost()` | 21,083 | 26,484 | 25,162 |
+| `sign()` with a reserved parameter, after a first signature | 8,980 | 15,029 | 9,050 |
+
+A child that overrides a reader stays slower than PHP, but costs less than before. The virtual call needs the PHP method, the native function and the overridden method, where PHP needs two of the three.
 
 ## CI findings
 

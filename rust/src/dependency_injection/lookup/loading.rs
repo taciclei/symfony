@@ -78,7 +78,7 @@ fn builtins() -> bool {
 // A raw bucket key can be retained without turning its mutable reference
 // count into a shared Rust reference. The loading map owns the original.
 #[inline(always)]
-unsafe fn retained_key(name: *mut ZendStr, index: u64) -> Zval {
+pub(crate) unsafe fn retained_key(name: *mut ZendStr, index: u64) -> Zval {
     if name.is_null() {
         let mut value = Zval::new();
         value.value.lval = index as i64;

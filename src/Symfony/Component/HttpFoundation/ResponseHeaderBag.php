@@ -15,6 +15,7 @@ use Symfony\Component\HttpFoundation\Internal\CacheControlMethods;
 
 use function symfony_rust_header_drop as dropHeader;
 use function symfony_rust_header_values as headerValues;
+use function symfony_rust_header_write_key as headerWriteKey;
 use function symfony_rust_parameter_contains as containsDirective;
 use function symfony_rust_response_case as preserveCase;
 use function symfony_rust_response_initial as initialHeaders;
@@ -166,7 +167,8 @@ class ResponseHeaderBag extends HeaderBag
     public function set(string $key, string|array|null $values, bool $replace = true): void
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            if (self::class === $this::class && null !== $field = symfony_rust_response_field($key, true)) {
+            if (($replace || self::class === $this::class) && null !== ($field = headerWriteKey($key))
+                && !\in_array($field, ['etag', 'expires', 'last-modified', 'set-cookie'], true)) {
                 $this->headerNames[$field] = $key;
                 $values = \is_array($values) ? array_values($values) : [$values];
                 if ($replace || !isset($this->headers[$field])) {

@@ -1,7 +1,9 @@
 use ext_php_rs::exception::{PhpException, PhpResult};
+use ext_php_rs::ffi::{IS_STRING, MAY_BE_ANY};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::Zval;
 
+use super::super::internal::dispatch;
 use crate::registry::copy;
 use crate::values::CheckedCall;
 
@@ -106,29 +108,25 @@ pub fn symfony_rust_request_direct_authority(host: &Zval, https: &Zval) -> PhpRe
     Ok(binary(result))
 }
 
-#[php_function]
-pub fn symfony_rust_request_assemble_uri(
-    request: &Zval,
-    kind: &str,
-    path: &Zval,
-) -> PhpResult<Zval> {
-    if kind == "authority" {
-        let mut result = bytes(&request.call_method("getScheme", vec![])?)?.to_vec();
+fn assemble(request: &Zval, kind: &Zval, path: &Zval) -> PhpResult<Zval> {
+    let kind = bytes(kind)?;
+    if kind == b"authority" {
+        let mut result = bytes(&dispatch(request, "getscheme", [])?)?.to_vec();
         result.extend_from_slice(b"://");
-        result.extend_from_slice(bytes(&request.call_method("getHttpHost", vec![])?)?);
+        result.extend_from_slice(bytes(&dispatch(request, "gethttphost", [])?)?);
         return Ok(binary(result));
     }
-    let query = if kind == "full" {
-        copy(&request.call_method("getQueryString", vec![])?)
+    let query = if kind == b"full" {
+        copy(&dispatch(request, "getquerystring", [])?)
     } else {
         Zval::null()
     };
-    let authority = request.call_method("getSchemeAndHttpHost", vec![])?;
-    let base = request.call_method("getBaseUrl", vec![])?;
+    let authority = dispatch(request, "getschemeandhttphost", [])?;
+    let base = dispatch(request, "getbaseurl", [])?;
     let mut result = bytes(&authority)?.to_vec();
     result.extend_from_slice(bytes(&base)?);
-    if kind == "full" {
-        result.extend_from_slice(bytes(&request.call_method("getPathInfo", vec![])?)?);
+    if kind == b"full" {
+        result.extend_from_slice(bytes(&dispatch(request, "getpathinfo", [])?)?);
         if !query.is_null() {
             result.push(b'?');
             result.extend_from_slice(bytes(&query)?);
@@ -137,6 +135,21 @@ pub fn symfony_rust_request_assemble_uri(
         result.extend_from_slice(bytes(path)?);
     }
     Ok(binary(result))
+}
+
+crate::frameless::framed!(
+    ASSEMBLE,
+    c"symfony_rust_request_assemble_uri",
+    MAY_BE_ANY,
+    assemble,
+    request: c"request",
+    kind: c"kind",
+    path: c"path";
+    2: 1 << IS_STRING
+);
+
+pub(super) fn register_direct(kind: u32) -> i32 {
+    ASSEMBLE.register_for(kind)
 }
 
 #[php_function]
@@ -151,8 +164,8 @@ pub fn symfony_rust_request_query(normalize: &Zval) -> PhpResult<Zval> {
 
 #[php_function]
 pub fn symfony_rust_request_user_info(request: &Zval) -> PhpResult<Zval> {
-    let user = copy(&request.call_method("getUser", vec![])?);
-    let password = copy(&request.call_method("getPassword", vec![])?);
+    let user = copy(&dispatch(request, "getuser", [])?);
+    let password = copy(&dispatch(request, "getpassword", [])?);
     if password.is_null() || password.str() == Some("") {
         return Ok(user);
     }
@@ -171,7 +184,6 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_request_relative_uri))
         .function(wrap_function!(symfony_rust_request_direct_host))
         .function(wrap_function!(symfony_rust_request_direct_authority))
-        .function(wrap_function!(symfony_rust_request_assemble_uri))
         .function(wrap_function!(symfony_rust_request_query))
         .function(wrap_function!(symfony_rust_request_user_info))
 }

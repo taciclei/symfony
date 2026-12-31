@@ -570,7 +570,7 @@ Each round used 54 sequences with the PHP container, Doctrine ORM, SQLite and Tw
 
 ## HTTP cache variants
 
-[Store](../src/Symfony/Component/HttpKernel/HttpCache/Store.php) keeps every variant of a page in one serialized list. [Rust](src/http_kernel/cache_store.rs) reads this list without building PHP arrays, applies the `Vary` header of each entry and returns only the matching entry for PHP to restore. It reads the whole list, so damaged metadata stays a miss. Numeric names, null `Vary` lines and any other format go to the PHP loop.
+[Store](../src/Symfony/Component/HttpKernel/HttpCache/Store.php) keeps every variant of a page in one serialized list. [Rust](src/http_kernel/cache_store.rs) reads this list without building PHP arrays, applies the `Vary` header of each entry and returns only the matching entry for PHP to restore. It reads the whole list, so damaged metadata stays a miss. Numeric names, null `Vary` lines and any other format go to the PHP loop. A child of `HeaderBag` also uses this loop, because PHP reads its headers once for each entry.
 
 The [added tests](tests/HttpCacheEntriesTest.php) run on both backends. A local comparison of 600,000 random lists, some of them damaged, found no difference in the 208,000 cases that Rust decided.
 

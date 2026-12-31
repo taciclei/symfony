@@ -1,5 +1,6 @@
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::PhpResult;
+use ext_php_rs::ffi::{IS_ARRAY, IS_FALSE, IS_TRUE};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
@@ -25,10 +26,24 @@ extern "C" fn symfony_input_scalar<'a>(
 
 // Only plain writes can skip PHP's Stringable check and diagnostics.
 // PHP still owns array separation, typed references and destructors.
-#[unsafe(no_mangle)]
-extern "C" fn symfony_input_plain(value: &Zval) -> bool {
-    let value = value.dereference();
-    value.is_null() || value.is_scalar() || value.is_array()
+fn plain(value: &Zval) -> Zval {
+    // SAFETY: Every value has a type, and the plain ones come first.
+    let kind = unsafe { value.u1.type_info } & 0xff;
+    let mut result = Zval::new();
+    result.u1.type_info = if kind <= IS_ARRAY { IS_TRUE } else { IS_FALSE };
+    result
+}
+
+crate::frameless::frameless!(
+    PLAIN,
+    c"symfony_rust_input_plain",
+    1 << IS_TRUE | 1 << IS_FALSE,
+    plain,
+    value: c"value"
+);
+
+pub(super) fn register_direct(kind: u32) -> i32 {
+    PLAIN.register_for(kind)
 }
 
 fn scalar_input(value: &Zval) -> PhpResult<bool> {
