@@ -12,6 +12,7 @@ use std::ffi::{CStr, c_char, c_int};
 
 pub(crate) mod encode;
 mod plan;
+pub(crate) mod word;
 pub(crate) mod writer;
 pub(crate) use writer::reset;
 
