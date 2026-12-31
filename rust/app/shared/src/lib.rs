@@ -26,7 +26,20 @@ pub fn write_json_string(output: &mut Vec<u8>, text: &str, options: i64) {
 
 /// `EmailValidator` in its HTML 5 mode.
 pub fn is_email(text: &str) -> bool {
-    constraint::email(text.as_bytes(), false)
+    if text.len() <= constraint::EMAIL {
+        return constraint::email(text.as_bytes(), false);
+    }
+    // The extension leaves a longer text to PCRE. Read its parts one by one.
+    let Some((local, domain)) = text.split_once('@') else {
+        return false;
+    };
+    let valid =
+        |local: &[u8], domain: &[u8]| constraint::email(&[local, b"@", domain].concat(), true);
+    let mut labels = domain.split('.');
+    !local.is_empty()
+        && domain.contains('.')
+        && local.as_bytes().chunks(500).all(|part| valid(part, b"a"))
+        && labels.all(|label| label.len() <= 63 && valid(b"a", label.as_bytes()))
 }
 
 /// Read the value of an `int` argument of a controller.
