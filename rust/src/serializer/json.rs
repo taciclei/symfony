@@ -475,7 +475,8 @@ impl Writer<'_> {
         self.text.push(b':');
     }
 
-    /// Write the items of an array, each with a comma.
+    /// Write the items of an array, each with a comma. An item can be a
+    /// reference.
     fn items(
         &mut self,
         array: &ZendHashTable,
@@ -493,7 +494,7 @@ impl Writer<'_> {
             if !list {
                 self.key(key, index);
             }
-            error = write(self, value.dereference());
+            error = write(self, value);
             self.text.push(b',');
             error.is_ok()
         });
@@ -604,8 +605,13 @@ impl Writer<'_> {
             self.run.depth += 1;
             self.items(array, |writer, item| {
                 // A reference can lose its value while PHP code runs.
+                let reference = item.is_reference();
                 let item = copy(item);
-                writer.value(&item).map(|_| ())
+                writer.value(&item)?;
+                if reference {
+                    writer.run.release(item);
+                }
+                Ok(())
             })?;
             self.run.depth -= 1;
         }

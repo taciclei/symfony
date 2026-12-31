@@ -966,10 +966,22 @@ impl Run {
 
     #[cold]
     fn hold_answers(&self) {
-        if let Some(serializer) = self.serializer.object() {
+        // This read also finds the offsets of the class.
+        if self.services().is_some()
+            && let Some(serializer) = self.serializer.object()
+        {
             let [_, answers, ..] = SERIALIZER_LAYOUT.get().offsets();
             self.direct.hold(serializer, answers);
         }
+    }
+
+    // End a value. The end of its last reference can run a destructor.
+    #[cold]
+    #[inline(never)]
+    fn release(&self, value: Zval) {
+        self.hold();
+        drop(value);
+        self.direct.check();
     }
 
     // The items of a list have the context of the list.
@@ -1095,6 +1107,11 @@ impl Run {
         self.depth += 1;
         let result = self.items(array);
         self.depth -= 1;
+        if array.gc.refcount == 1 {
+            self.release(value);
+        } else {
+            drop(value);
+        }
         result
     }
 
@@ -1148,6 +1165,7 @@ impl Run {
     fn object(&mut self, value: Zval) -> PhpResult<Zval> {
         match self.choose(&value)? {
             Choice::Result(result) => {
+                drop(value);
                 self.direct.check();
                 Ok(result)
             }
@@ -1158,9 +1176,9 @@ impl Run {
             }
             Choice::Plan(normalizer) => match self.apply(&value)? {
                 Some(result) => {
-                    // The end of the object can run a destructor.
-                    drop(value);
-                    self.direct.check();
+                    if value.object().is_some_and(|object| object.gc.refcount == 1) {
+                        self.release(value);
+                    }
                     Ok(result)
                 }
                 None => {
@@ -1318,7 +1336,14 @@ impl Run {
                 let value = call(&self.accessor, c"getvalue", [copy(data), copy(&row[0])]);
                 self.direct.check();
                 match value {
-                    Ok(value) => value,
+                    Ok(value) => {
+                        // It can be a new object, which ends before the list.
+                        // SAFETY: Every value has its type.
+                        if u32::from(unsafe { value.u1.v.type_ }) >= IS_ARRAY {
+                            self.hold_answers();
+                        }
+                        value
+                    }
                     Err(error) => {
                         if !uninitialized() {
                             return Err(error);
