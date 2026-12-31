@@ -10,7 +10,9 @@ use symfony_app::http::header::{
     AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HeaderName, HeaderValue,
 };
 use symfony_app::http::{Method, StatusCode};
-use symfony_app::{App, CurrentUser, Error, Json, Path, Request, Response, Route, State};
+use symfony_app::{
+    App, CurrentUser, Error, Json, Path, Request, Response, Route, State, hash_equals,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -230,6 +232,22 @@ async fn a_response_is_prepared_like_the_ones_of_symfony() {
     ] {
         let response = app.handle(get(&format!("/cached/{value}"))).await;
         assert_eq!(response.headers[CACHE_CONTROL], expected);
+    }
+}
+
+#[test]
+fn secrets_are_compared() {
+    for (known, given, expected) in [
+        ("secret", "secret", true),
+        ("", "", true),
+        ("secret", "secreT", false),
+        ("secret", "Secret", false),
+        ("secret", "secre", false),
+        ("secret", "secrets", false),
+        ("secret", "", false),
+        ("", "a", false),
+    ] {
+        assert_eq!(hash_equals(known, given), expected, "{known} {given}");
     }
 }
 

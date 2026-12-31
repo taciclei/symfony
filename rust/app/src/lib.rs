@@ -27,7 +27,7 @@ pub use payload::{Payload, Reader};
 pub use request::{Request, User};
 pub use response::{IntoResponse, Json, Response};
 pub use router::Router;
-pub use security::AccessToken;
+pub use security::{AccessToken, hash_equals};
 
 /// What `payload!` needs, not for the applications.
 #[doc(hidden)]

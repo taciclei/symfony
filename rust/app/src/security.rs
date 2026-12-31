@@ -1,5 +1,6 @@
 //! The access tokens of a firewall.
 
+use std::hint::black_box;
 use std::sync::Arc;
 
 use http::StatusCode;
@@ -23,7 +24,8 @@ pub struct AccessToken<S> {
 }
 
 impl<S> AccessToken<S> {
-    /// The function returns the user of a token, or nothing if it is wrong.
+    /// The function returns the user of a token, or nothing if it is wrong. Use
+    /// [`hash_equals`] to compare the token with a secret.
     pub fn new<F, R>(prefix: &'static str, find: F) -> Self
     where
         F: Fn(Arc<S>, String) -> R + Send + Sync + 'static,
@@ -75,6 +77,14 @@ impl<S> AccessToken<S> {
             Err(Error::access_denied())
         }
     }
+}
+
+/// Compare a secret with the text of a client, in a time that does not tell how
+/// many characters are right, as `hash_equals()` does.
+pub fn hash_equals(known: &str, given: &str) -> bool {
+    let pairs = known.bytes().zip(given.bytes());
+    let difference = pairs.fold(0, |all, (known, given)| black_box(all | (known ^ given)));
+    known.len() == given.len() && difference == 0
 }
 
 /// `HeaderAccessTokenExtractor`

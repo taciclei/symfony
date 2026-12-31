@@ -15,7 +15,7 @@ answer some of its routes in Rust. This is a first prototype.
 use std::sync::Arc;
 use symfony_app::http::{StatusCode, header::LOCATION};
 use symfony_app::validator::{Count, Email, Length, NotBlank, Positive, Valid};
-use symfony_app::{AccessToken, App, Error, MapRequestPayload, Path, Response, Route, Urls, User, payload};
+use symfony_app::{AccessToken, App, Error, MapRequestPayload, Path, Response, Route, Urls, User, hash_equals, payload};
 
 payload! {
     struct Line {
@@ -48,7 +48,7 @@ async fn show(Path(id): Path<i64>) -> Result<Response, Error> {
 }
 
 async fn user(_: Arc<Services>, token: String) -> Result<Option<User>, Error> {
-    Ok((token == "secret").then(|| User::new("ada", &["ROLE_API"])))
+    Ok(hash_equals("secret", &token).then(|| User::new("ada", &["ROLE_API"])))
 }
 
 #[tokio::main]

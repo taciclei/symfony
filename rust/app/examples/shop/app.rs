@@ -8,7 +8,7 @@ use symfony_app::http::header::LOCATION;
 use symfony_app::validator::{Choice, Count, Email, Length, NotBlank, Positive, Range, Valid};
 use symfony_app::{
     AccessToken, App, Error, Json, MapQueryString, MapRequestPayload, Path, Response, Route, State,
-    Urls, User, payload,
+    Urls, User, hash_equals, payload,
 };
 
 #[derive(Serialize)]
@@ -141,10 +141,12 @@ async fn order(
 }
 
 async fn user(_: Arc<Products>, token: String) -> Result<Option<User>, Error> {
-    Ok(match token.as_str() {
-        "jeton-essai" => Some(User::new("ada", &["ROLE_API"])),
-        "jeton-lecteur" => Some(User::new("bob", &["ROLE_USER"])),
-        _ => None,
+    Ok(if hash_equals("jeton-essai", &token) {
+        Some(User::new("ada", &["ROLE_API"]))
+    } else if hash_equals("jeton-lecteur", &token) {
+        Some(User::new("bob", &["ROLE_USER"]))
+    } else {
+        None
     })
 }
 
