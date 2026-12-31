@@ -185,6 +185,14 @@ enum Known {
 
 fn known(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) -> Option<Known> {
     {
+        let [cache, fallback] = LAYOUT.with(|layout| {
+            Layout::read(
+                layout,
+                converter,
+                CONVERTER,
+                ["normalizeCache", "fallbackNameConverter"],
+            )
+        })?;
         let options = context.array()?;
         // PHP serializes the objects.
         let groups = find_bytes(options, b"groups").filter(|groups| !groups.is_null());
@@ -198,14 +206,6 @@ fn known(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) -> Opt
         if !acceptable {
             return None;
         }
-        let [cache, fallback] = LAYOUT.with(|layout| {
-            Layout::read(
-                layout,
-                converter,
-                CONVERTER,
-                ["normalizeCache", "fallbackNameConverter"],
-            )
-        })?;
         let property_name = property.zend_str()?;
         let name = KEY.with_borrow_mut(|key| {
             let key = key.build(class.zend_str()?.as_bytes(), groups, options)?;
@@ -236,7 +236,7 @@ fn known(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) -> Opt
 
 /// The name of a property that the converter already resolved, or false if
 /// its fallback converter decides. Null leaves the call to PHP.
-fn converted(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) -> Zval {
+pub(super) fn converted(converter: &Zval, property: &Zval, class: &Zval, context: &Zval) -> Zval {
     match known(converter, property, class, context) {
         Some(Known::Name(name)) => name,
         _ => Zval::null(),

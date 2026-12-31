@@ -55,45 +55,55 @@ A random comparison of 440,000 calls with inherited, shadowed, hooked, lazy and 
 
 ## Normalizers that extend AbstractObjectNormalizer
 
-The plans above need an exact `ObjectNormalizer`. Other normalizers, such as those of API Platform, extend `AbstractObjectNormalizer` and override some of its methods. PHP keeps their two loops and calls these methods as before. [Rust](src/serializer/inherited.rs) replaces the steps between them:
+The plans above need an exact `ObjectNormalizer`. Other normalizers, such as those of API Platform, extend `AbstractObjectNormalizer` and override some of its methods. [One call to Rust](src/serializer/attributes.rs) per object runs their two loops. It calls `getAttributeValue()`, the normalizers and the name converter in the same order as PHP, with the same arguments. It replaces the steps between them:
 
 - `getAttributeNormalizationContext()` and `applyCallbacks()` are skipped when no attribute has a context, a callback or a path, and when the class does not override the methods that read them;
-- `createChildContext()` is computed in Rust when it is not overridden and the context has a cache key and no `attributes` option;
-- scalars and lists of scalars skip the serializer when it already knows that no normalizer supports them. A normalizer of `*` that is not cacheable is still asked about each value, with the same context. Lists whose internal pointer has moved still go through the serializer, which moves it back;
-- [names](src/serializer/names.rs) that `MetadataAwareNameConverter` already resolved are read without serializing and hashing the groups for each attribute.
+- `createChildContext()` is computed in Rust when it is not overridden and the context has a cache key and no `attributes` option. The contexts of the values of an object only differ by this key. They share one array, and Rust copies it again as soon as a normalizer keeps it;
+- when the serializer is an exact `Serializer` that already knows which normalizers can support a type, Rust asks them itself. A normalizer of `*` that is not cacheable is still asked about each value, with the same context;
+- scalars and lists of scalars that no normalizer supports are not sent to the serializer. Lists whose internal pointer has moved still are, since the serializer moves it back;
+- [names](src/serializer/names.rs) that `MetadataAwareNameConverter` already resolved are read without serializing and hashing the groups for each attribute;
+- the metadata of the class and its discriminator map come from the memory of their factory and resolver.
 
-The maximum depth, callbacks, `#[Context]` and `#[SerializedPath]` keep the PHP code for the whole object. CPU instructions per object, with 5 attributes and OPcache:
+Rust decides before it calls any PHP code. The maximum depth, callbacks, `#[Context]`, `#[SerializedPath]`, other metadata factories and objects nested in more than 64 others keep the PHP loops for the whole object. The normalizer, its options, its serializer and its name converter are read again after each call, because PHP code can change them.
 
-| `normalize()` | Original Symfony | Extension before | Extension now | Without extension |
-| --- | ---: | ---: | ---: | ---: |
-| Normalizer that extends the class | 104,567 | 103,549 | 40,454 | 98,504 |
-| The same, with a normalizer of `*` | 109,765 | 112,330 | 65,520 | 103,564 |
-| It overrides both context methods | 108,699 | 107,201 | 86,306 | 102,386 |
-| `#[Context]` on one attribute | 113,976 | 112,765 | 92,310 | 107,477 |
-| `#[SerializedPath]` on one attribute | 133,966 | 133,818 | 106,328 | 128,313 |
-| Callback on one attribute | 128,981 | 128,213 | 106,921 | 123,105 |
-| First object of a new process | 207,011 | 205,390 | 172,543 | 202,783 |
-| `ObjectNormalizer` | 119,544 | 11,461 | 11,404 | 113,636 |
+`Serializer::normalize()` also asks the normalizers that it already knows without `getNormalizer()`, for objects and scalars that do not come from these loops.
 
-No measured case of this table costs more than the original, with or without the extension. Names of groups that are neither text nor integers are also read in Rust, except enumerations, nested arrays and references, which PHP serializes.
+CPU instructions per object, with 5 attributes and OPcache. "Extension before" is the version of pull request 71, which kept the loops in PHP:
 
-Requests of the unmodified API Platform demo with SQLite and Redis, in one process that stays in memory (medians of 50 requests, mean of two runs, millions of CPU instructions per request). "Extension before" is the version of pull request 68, so the last column also has the forwarded headers of pull request 69:
+| `normalize()` | Original Symfony | Published extension | Extension before | Extension now | Without extension |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Normalizer that extends the class | 104,648 | 103,452 | 40,716 | 31,646 | 99,278 |
+| The same, with a normalizer of `*` | 109,610 | 111,774 | 66,476 | 48,932 | 104,338 |
+| Like API Platform: 9 attributes, 31 options, `*` | 214,283 | 215,804 | 132,424 | 100,660 | 205,126 |
+| Without a serializer, 9 attributes | 127,730 | 128,272 | 48,714 | 37,974 | 119,450 |
+| It overrides both context methods | 108,528 | 107,336 | 86,568 | 84,390 | 103,285 |
+| `#[Context]` on one attribute | 113,636 | 112,436 | 92,562 | 90,244 | 108,249 |
+| `#[SerializedPath]` on one attribute | 133,970 | 133,693 | 106,576 | 104,258 | 129,084 |
+| Callback on one attribute | 129,234 | 127,846 | 107,172 | 105,002 | 123,864 |
+| New serializer, factory and converter | 205,723 | 204,540 | 173,592 | 174,771 | 203,540 |
+| `ObjectNormalizer` | 119,792 | 11,655 | 11,514 | 11,206 | 114,404 |
+| An integer | 2,454 | 2,454 | 2,080 | 1,656 | 2,344 |
+| An integer, with a normalizer of `*` | 3,116 | 3,116 | 2,752 | 2,316 | 3,022 |
 
-| Request | Original Symfony | Without extension | Extension before | Extension now |
-| --- | ---: | ---: | ---: | ---: |
-| 30 books, JSON-LD | 43.2 | 43.0 | 42.1 | 39.3 |
-| 30 books, JSON | 60.0 | 59.8 | 58.5 | 55.2 |
-| Search | 50.8 | 50.6 | 49.5 | 46.6 |
-| One book | 3.59 | 3.60 | 2.99 | 2.83 |
-| 30 reviews | 50.9 | 50.6 | 48.9 | 45.3 |
-| 30 books for an administrator | 32.4 | 32.2 | 31.4 | 29.7 |
-| New review | 17.1 | 17.1 | 16.1 | 15.6 |
-| Invalid review | 6.66 | 6.63 | 5.84 | 5.67 |
-| Unknown book | 2.54 | 2.54 | 1.88 | 1.75 |
+No measured case of this table costs more than the original or the published extension. The first call of new services costs 0.7% more than before, since Rust finds none of the names in the memory of the converter. Names of groups that are neither text nor integers are also read in Rust, except enumerations, nested arrays and references, which PHP serializes.
+
+Requests of the unmodified API Platform demo with SQLite and Redis, in one process that stays in memory (medians of 50 requests, 200 for one book and the new review, millions of CPU instructions per request):
+
+| Request | Original Symfony | Without extension | Published extension | Extension before | Extension now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 30 books, JSON-LD | 43.5 | 43.3 | 42.4 | 39.5 | 38.4 |
+| 30 books, JSON | 60.6 | 60.4 | 59.0 | 55.9 | 55.0 |
+| Search | 51.4 | 50.6 | 49.7 | 46.5 | 45.5 |
+| One book | 3.63 | 3.64 | 3.02 | 2.81 | 2.78 |
+| 30 reviews | 50.9 | 50.7 | 49.0 | 45.3 | 44.2 |
+| 30 books for an administrator | 32.6 | 32.5 | 31.9 | 30.1 | 29.5 |
+| New review | 17.2 | 17.3 | 16.2 | 15.5 | 15.5 |
+| Invalid review | 6.68 | 6.72 | 5.90 | 5.72 | 5.69 |
+| Unknown book | 2.54 | 2.54 | 1.88 | 1.74 | 1.72 |
 
 The responses are identical. The runs of one series differ by up to 2%, so the columns without the extension and of the original are equal. The rest of the time is spent in API Platform and Doctrine.
 
-A random comparison of 280,000 cases, with child classes that override each of these methods, several normalizers of scalars, factories and converters, found no difference with PHP in the values, the errors, or the order and arguments of the calls. The [tests](tests/InheritedNormalizerTest.php) run on both backends.
+Random comparisons of 170,000 and 200,000 cases found no difference with PHP in the values, the errors, or the order and arguments of the calls, except for two cases that are older than these loops: a generated cache key that also differs without the extension, and a [list](#lists-dates-and-getters) read in a fiber while another fiber is paused in the first question to a cacheable normalizer. They have child classes that override each of these methods or change their own services during the loop, several normalizers of scalars that keep or change their context, factories, resolvers and converters, errors in the middle of a loop, and fibers. The tests of the [loops](tests/NormalizedAttributesTest.php), of the [names](tests/NormalizedAttributeNamesTest.php) and of the [steps](tests/InheritedNormalizerTest.php) run on both backends.
 
 `Serializer::serialize()` also asks its encoders fewer questions: when its encoder of JSON is a `JsonEncoder`, or a class that does not depend on the context, and nothing overrides the checks, Rust [knows the answers](src/serializer/json.rs). Values that stay in PHP, such as an object that implements `JsonSerializable`, used to cost up to 25% more than the original and now cost 5 to 17% less. The tests of [encoders](tests/KnownEncoderTest.php) and [known answers](tests/KnownAnswerTest.php) cover the encoders and serializers that must still be asked. The slowest of these cases, an encoder that depends on the context before the `JsonEncoder` and an object that a custom normalizer takes, costs 0.2% more than the original.
 

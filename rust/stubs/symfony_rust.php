@@ -3814,6 +3814,13 @@ function symfony_rust_known_normalizers(array $cache, #[SensitiveParameter] mixe
 }
 
 /**
+ * Reads and normalizes the attributes of an object, or returns null before it calls any PHP code when they need the PHP implementation.
+ */
+function symfony_rust_normalize_attributes(object $normalizer, #[SensitiveParameter] object $data, string $class, ?string $format, array $context, array $attributes): array|ArrayObject|null
+{
+}
+
+/**
  * Returns 0, 1 when the attributes have nothing of their own, or 3 when some values can also skip the serializer.
  */
 function symfony_rust_attribute_steps(object $normalizer, #[SensitiveParameter] object $data, string $class, ?string $format, array $context, ?array $metadata, array $attributes): int
