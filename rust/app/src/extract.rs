@@ -64,7 +64,7 @@ impl<S> FromRequest<S> for CurrentUser {
 }
 
 /// The parameters of the path, in their order: `Path<i64>` for one of them,
-/// `Path<(String, i64)>` for two. A value of another type is a 404.
+/// `Path<(String, i64)>` for two, four at most. A value of another type is a 404.
 pub struct Path<T>(pub T);
 
 pub trait PathValue: Sized {
@@ -97,14 +97,21 @@ impl<T: PathValue> PathValues for T {
     }
 }
 
-impl<A: PathValue, B: PathValue> PathValues for (A, B) {
-    fn parse(parameters: &[String]) -> Option<Option<Self>> {
-        match parameters {
-            [a, b] => Some(A::parse(a).zip(B::parse(b))),
-            _ => None,
+macro_rules! path_values {
+    ($(($($name:ident),*))*) => {$(
+        #[allow(non_snake_case)]
+        impl<$($name: PathValue),*> PathValues for ($($name,)*) {
+            fn parse(parameters: &[String]) -> Option<Option<Self>> {
+                let [$($name),*] = parameters else {
+                    return None;
+                };
+                Some((|| Some(($($name::parse($name)?,)*)))())
+            }
         }
-    }
+    )*};
 }
+
+path_values!((A, B)(A, B, C)(A, B, C, D));
 
 impl<S, T: PathValues> FromRequest<S> for Path<T> {
     fn from_request(request: &Request, _: &Services<S>) -> Result<Self, Error> {

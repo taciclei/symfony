@@ -251,6 +251,19 @@ fn secrets_are_compared() {
     }
 }
 
+#[tokio::test]
+async fn a_path_has_up_to_four_parameters() {
+    let app = App::new(()).route(Route::get(
+        "four",
+        "/{a}/{b}/{c}/{d}",
+        async |Path(all): Path<(String, i64, i64, String)>| Json(all),
+    ));
+    let response = app.handle(get("/a/1/2/b")).await;
+    assert_eq!(text(&response), r#"["a",1,2,"b"]"#);
+    let response = app.handle(get("/a/1/x/b")).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+}
+
 #[test]
 #[should_panic(expected = "Two routes have the name a.")]
 fn a_name_belongs_to_one_route() {
