@@ -87,6 +87,18 @@ pub trait Payload: Sized {
     /// Create the constraints when the application starts: a wrong one, such as
     /// an expression with an error, does not wait for a request to fail.
     fn prepare() {}
+
+    /// What a null of a form becomes in a property with this type: PHP reads it as
+    /// a boolean, which is false.
+    #[doc(hidden)]
+    fn from_null() -> Option<Self> {
+        None
+    }
+
+    #[doc(hidden)]
+    fn filter(self) -> Self {
+        self
+    }
 }
 
 /// The state of the conversion of a request.
@@ -261,11 +273,16 @@ impl Payload for bool {
         let value = match input {
             Input::Bool(value) => Some(value),
             Input::Text(text) if reader.converts => {
-                symfony_shared::boolean(text.trim_matches(BLANK))
+                // filter_var() keeps the form feeds.
+                symfony_shared::boolean(text.trim_matches(&BLANK[..5]))
             }
             _ => None,
         };
         reader.expect(value, path)
+    }
+
+    fn from_null() -> Option<Self> {
+        Some(false)
     }
 
     fn value(&self) -> Option<&Self::Value> {
@@ -322,11 +339,15 @@ impl<T: Payload> Payload for Option<T> {
             _ => {}
         }
         // A text that is not a number has a message of its own.
-        let number = matches!(input, Input::Text(_))
-            && reader.converts
-            && matches!(&*T::name(), "int" | "float");
+        let text = reader.converts && matches!(input, Input::Text(_));
+        let number = text && matches!(&*T::name(), "int" | "float");
         let known = reader.violations.len();
         let value = T::read(input, path, reader);
+        if value.is_none() && text && T::from_null().is_some() {
+            // Symfony gives null for a text that is not a boolean.
+            reader.violations.truncate(known);
+            return Some(None);
+        }
         // The message about this value has all the types that it can have.
         if value.is_none()
             && T::KIND != Kind::Class
@@ -341,6 +362,10 @@ impl<T: Payload> Payload for Option<T> {
 
     fn missing(_: Path<'_>, _: &str, _: &mut Reader) -> Option<Self> {
         Some(None)
+    }
+
+    fn filter(self) -> Self {
+        self.or_else(T::from_null)
     }
 
     fn value(&self) -> Option<&T::Value> {
@@ -484,7 +509,14 @@ impl<'a> Fields<'a> {
         let path = Path::Property(&path, name);
         let value = self.0.as_mut().and_then(|fields| fields.remove(name));
         match (value, default) {
-            (Some(value), _) => T::read(value, path, reader),
+            (Some(value), _) => {
+                let value = T::read(value, path, reader);
+                if reader.converts {
+                    value.map(T::filter)
+                } else {
+                    value
+                }
+            }
             (None, Some(default)) => Some(default()),
             (None, None) => T::missing(path, name, reader),
         }

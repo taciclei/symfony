@@ -4581,5 +4581,68 @@
    "Content-Type": "application/json"
   },
   "body": "{\"route\": \"nothing\", \"names\": [], \"values\": []}"
+ },
+ "bounds query: boolean ": {
+  "method": "GET",
+  "uri": "/check/bounds?accepted=&refused=",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "bounds query: boolean on": {
+  "method": "GET",
+  "uri": "/check/bounds?accepted=on&refused=on",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "bounds query: boolean off": {
+  "method": "GET",
+  "uri": "/check/bounds?accepted=off&refused=off",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "bounds query: boolean 2": {
+  "method": "GET",
+  "uri": "/check/bounds?accepted=2&refused=2",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "bounds query: boolean maybe": {
+  "method": "GET",
+  "uri": "/check/bounds?accepted=maybe&refused=maybe",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "bounds query: boolean 1%0C": {
+  "method": "GET",
+  "uri": "/check/bounds?accepted=1%0C&refused=1%0C",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "bounds query: boolean %0B1": {
+  "method": "GET",
+  "uri": "/check/bounds?accepted=%0B1&refused=%0B1",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "bounds query: boolean TRUE%20": {
+  "method": "GET",
+  "uri": "/check/bounds?accepted=TRUE%20&refused=TRUE%20",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "bounds query: boolean missing": {
+  "method": "GET",
+  "uri": "/check/bounds",
+  "headers": {
+   "Accept": "application/json"
+  }
  }
 }

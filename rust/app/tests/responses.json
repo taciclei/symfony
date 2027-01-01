@@ -4748,5 +4748,85 @@
             "cache-control": "no-cache, private"
         },
         "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "bounds query: boolean ": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":404,\"detail\":\"accepted: This value should be true.\",\"violations\":[{\"propertyPath\":\"accepted\",\"title\":\"This value should be true.\",\"template\":\"This value should be true.\",\"parameters\":{\"{{ value }}\":\"false\"},\"type\":\"urn:uuid:2beabf1c-54c0-4882-a928-05249b26e23b\"}]}"
+    },
+    "bounds query: boolean on": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":404,\"detail\":\"refused: This value should be false.\",\"violations\":[{\"propertyPath\":\"refused\",\"title\":\"This value should be false.\",\"template\":\"This value should be false.\",\"parameters\":{\"{{ value }}\":\"true\"},\"type\":\"urn:uuid:d53a91b0-def3-426a-83d7-269da7ab4200\"}]}"
+    },
+    "bounds query: boolean off": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":404,\"detail\":\"accepted: This value should be true.\",\"violations\":[{\"propertyPath\":\"accepted\",\"title\":\"This value should be true.\",\"template\":\"This value should be true.\",\"parameters\":{\"{{ value }}\":\"false\"},\"type\":\"urn:uuid:2beabf1c-54c0-4882-a928-05249b26e23b\"}]}"
+    },
+    "bounds query: boolean 2": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":404,\"detail\":\"accepted: This value should be true.\",\"violations\":[{\"propertyPath\":\"accepted\",\"title\":\"This value should be true.\",\"template\":\"This value should be true.\",\"parameters\":{\"{{ value }}\":\"false\"},\"type\":\"urn:uuid:2beabf1c-54c0-4882-a928-05249b26e23b\"}]}"
+    },
+    "bounds query: boolean maybe": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":404,\"detail\":\"accepted: This value should be true.\",\"violations\":[{\"propertyPath\":\"accepted\",\"title\":\"This value should be true.\",\"template\":\"This value should be true.\",\"parameters\":{\"{{ value }}\":\"false\"},\"type\":\"urn:uuid:2beabf1c-54c0-4882-a928-05249b26e23b\"}]}"
+    },
+    "bounds query: boolean 1%0C": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":404,\"detail\":\"accepted: This value should be true.\",\"violations\":[{\"propertyPath\":\"accepted\",\"title\":\"This value should be true.\",\"template\":\"This value should be true.\",\"parameters\":{\"{{ value }}\":\"false\"},\"type\":\"urn:uuid:2beabf1c-54c0-4882-a928-05249b26e23b\"}]}"
+    },
+    "bounds query: boolean %0B1": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":404,\"detail\":\"refused: This value should be false.\",\"violations\":[{\"propertyPath\":\"refused\",\"title\":\"This value should be false.\",\"template\":\"This value should be false.\",\"parameters\":{\"{{ value }}\":\"true\"},\"type\":\"urn:uuid:d53a91b0-def3-426a-83d7-269da7ab4200\"}]}"
+    },
+    "bounds query: boolean TRUE%20": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":404,\"detail\":\"refused: This value should be false.\",\"violations\":[{\"propertyPath\":\"refused\",\"title\":\"This value should be false.\",\"template\":\"This value should be false.\",\"parameters\":{\"{{ value }}\":\"true\"},\"type\":\"urn:uuid:d53a91b0-def3-426a-83d7-269da7ab4200\"}]}"
+    },
+    "bounds query: boolean missing": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "{\"after\":null,\"within\":null,\"past\":null,\"future\":null,\"exact\":null,\"other\":null,\"period\":null,\"word\":null,\"version\":null,\"same\":null,\"different\":null,\"three\":null,\"notFive\":null,\"fourth\":null,\"step\":null,\"tenth\":null,\"third\":null,\"accepted\":null,\"refused\":null,\"date\":\"\",\"time\":\"\",\"minutes\":null,\"moment\":\"\",\"written\":null,\"ip\":\"\",\"ipv6\":null,\"anyIp\":null,\"publicIp\":null}"
     }
 }
