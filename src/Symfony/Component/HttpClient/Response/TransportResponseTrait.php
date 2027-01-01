@@ -88,6 +88,14 @@ trait TransportResponseTrait
     }
 
     /**
+     * @return array{http_code: int, url: string, total_time: float, ...}
+     */
+    private function getLoggedInfo(): array
+    {
+        return $this->getInfo();
+    }
+
+    /**
      * Closes the response and all its network handles.
      */
     protected function close(): void
@@ -266,7 +274,7 @@ trait TransportResponseTrait
                             unset($responses[$j]);
                         } elseif ($chunk instanceof FirstChunk) {
                             if ($response->logger) {
-                                $info = $response->getInfo();
+                                $info = $response->getLoggedInfo();
                                 $response->logger->info('Response: "{http_code} {url}" {total_time} seconds', [
                                     'http_code' => $info['http_code'],
                                     'url' => $info['url'],

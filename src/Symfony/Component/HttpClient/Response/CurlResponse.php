@@ -214,6 +214,10 @@ final class CurlResponse implements ResponseInterface, StreamableInterface
 
     public function getInfo(?string $type = null): mixed
     {
+        if (('error' === $type || 'http_code' === $type) && $this->isPending()) {
+            return $this->info[$type];
+        }
+
         if (!$info = $this->finalInfo) {
             $info = array_merge($this->info, curl_getinfo($this->handle));
             $info['redirect_url'] = $this->info['redirect_url'] ?? null;
@@ -243,6 +247,49 @@ final class CurlResponse implements ResponseInterface, StreamableInterface
         }
 
         return null !== $type ? $info[$type] ?? null : $info;
+    }
+
+    /**
+     * Tells whether curl still has to complete the response, so that getInfo() has no final state to keep.
+     *
+     * Reading one field is then much cheaper than collecting everything that curl knows.
+     */
+    private function isPending(): bool
+    {
+        if ($this->finalInfo || !\in_array(curl_getinfo($this->handle, \CURLINFO_PRIVATE)[0] ?? null, ['H', 'C'], true)) {
+            return false;
+        }
+
+        if (false !== curl_getinfo($this->handle, \CURLINFO_HEADER_OUT)) {
+            return false; // The sent headers are one more field, only for the responses that ask for it
+        }
+
+        if (!\array_key_exists('total_time', $this->info)) {
+            // Fields that are set later come after the ones of curl
+            static $fields;
+            $this->info += $fields ??= array_fill_keys(array_keys(curl_getinfo($this->handle)), null) + ['debug' => ''];
+        }
+
+        // curl forgets the status of the previous attempt when it retries
+        $this->info['http_code'] = curl_getinfo($this->handle, \CURLINFO_RESPONSE_CODE);
+
+        return true;
+    }
+
+    private function getLoggedInfo(): array
+    {
+        if (!$this->isPending()) {
+            return $this->getInfo();
+        }
+
+        $totalTime = curl_getinfo($this->handle, \CURLINFO_TOTAL_TIME);
+
+        // Pushed responses need an adjustment of their time
+        return $this->info['start_time'] / 1000 < $totalTime ? $this->getInfo() : [
+            'http_code' => $this->info['http_code'],
+            'url' => curl_getinfo($this->handle, \CURLINFO_EFFECTIVE_URL),
+            'total_time' => $totalTime,
+        ];
     }
 
     public function getContent(bool $throw = true): string
