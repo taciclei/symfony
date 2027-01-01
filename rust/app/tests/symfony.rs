@@ -9,10 +9,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use symfony_app::http::header::{HeaderName, HeaderValue};
 use symfony_app::http::{Method, StatusCode};
-use symfony_app::validator::{Choice, Count, Email, Length, NotBlank, Positive, Range, Valid};
+use symfony_app::validator::{self as assert, *};
 use symfony_app::{
-    App, Error, Json, MapQueryString, MapRequestPayload, Path, Request, Response, Route, Urls,
-    payload,
+    App, BackedEnum, DateTimeImmutable, Error, Json, MapQueryString, MapRequestPayload, Path,
+    Request, Response, Route, Urls, Uuid, backed_enum, payload,
 };
 
 payload! {
@@ -61,6 +61,87 @@ payload! {
     }
 }
 
+backed_enum! {
+    enum Status: string {
+        Draft = "draft",
+        Live = "live",
+    }
+}
+
+backed_enum! {
+    enum Level: int {
+        Low = 1,
+        Zero = 0,
+        Below = -2,
+    }
+}
+
+payload! {
+    /// The types that JSON does not have.
+    #[derive(Serialize)]
+    struct Event {
+        id: Uuid,
+        at: DateTimeImmutable,
+        status: Status,
+        #[assert(NotNull)]
+        end: Option<DateTimeImmutable> = DateTimeImmutable::parse("2026-01-01"),
+        parent: Option<Uuid>,
+        level: Option<Level>,
+        states: Vec<Status> = Vec::new(),
+        days: Vec<DateTimeImmutable> = Vec::new(),
+        links: Option<Vec<Uuid>>,
+        #[assert(NotBlank)]
+        other: Level = Level::Low,
+    }
+}
+
+payload! {
+    /// The constraints that Sample does not have.
+    #[derive(Serialize)]
+    struct Rules {
+        #[assert(NotNull)]
+        set: Option<String> = Some("a".into()),
+        #[assert(Regex::new("/^[a-z&&]+$/"))]
+        word: String = "a".into(),
+        #[assert(Regex::new(r"/^\w[^\W\d]\/?$/iu"))]
+        wide: String = "ab".into(),
+        #[assert(Regex::not(r"#<script|\$#i"))]
+        clean: Option<String>,
+        #[assert(Url::new())]
+        url: String = String::new(),
+        #[assert(Url::new().protocols(&["ftp", "https"]).relative_protocol(true).require_tld(false))]
+        link: Option<String>,
+        #[assert(assert::Uuid::new())]
+        uuid: String = String::new(),
+        #[assert(assert::Uuid::versions(&[4, 8]))]
+        random: String = String::new(),
+        #[assert(assert::Uuid::time_based())]
+        dated: String = String::new(),
+        #[assert(assert::Uuid::loose())]
+        loose: Option<String>,
+        #[assert(GreaterThan::new(0), LessThan::new(10))]
+        count: i64 = 1,
+        #[assert(GreaterThanOrEqual::new(0.5), LessThanOrEqual::new(2))]
+        ratio: f64 = 1.0,
+        #[assert(GreaterThanOrEqual::new(-3), LessThanOrEqual::new(3.5))]
+        offset: Option<i64>,
+    }
+}
+
+async fn id(
+    urls: Urls,
+    Path((id, status, level)): Path<(Uuid, Status, Level)>,
+) -> Result<Json<(Uuid, Status, Level, String)>, Error> {
+    let parameters = (
+        ("id", id),
+        ("status", status.backing()),
+        ("level", level.backing()),
+        ("page", 2),
+    );
+    let url = urls.generate("id", parameters)?;
+    Ok(Json((id, status, level, url)))
+}
+
 #[derive(Serialize)]
 struct Word {
     word: String,
@@ -68,7 +149,7 @@ struct Word {
 }
 
 async fn word(urls: Urls, Path(word): Path<String>) -> Result<Json<Word>, Error> {
-    let url = urls.generate("word", &[("word", &word), ("q", &word)])?;
+    let url = urls.generate("word", [("word", &word), ("q", &word)])?;
     Ok(Json(Word { word, url }))
 }
 
@@ -110,6 +191,47 @@ fn app() -> App<shop::Products> {
             "/check/query",
             async |MapQueryString(sample): MapQueryString<Sample>| Json(sample),
         ))
+        .route(Route::post(
+            "event",
+            "/check/event",
+            async |MapRequestPayload(event): MapRequestPayload<Event>| Json(event),
+        ))
+        .route(Route::get(
+            "event_query",
+            "/check/event",
+            async |MapQueryString(event): MapQueryString<Event>| Json(event),
+        ))
+        .route(Route::post(
+            "rules",
+            "/check/rules",
+            async |MapRequestPayload(rules): MapRequestPayload<Rules>| Json(rules),
+        ))
+        .route(Route::get(
+            "rules_query",
+            "/check/rules",
+            async |MapQueryString(rules): MapQueryString<Rules>| Json(rules),
+        ))
+        .route(Route::get(
+            "item",
+            "/check/items/{number}",
+            async |Path(number): Path<i64>| Json(number),
+        ))
+        .route(Route::put(
+            "item_put",
+            "/check/items/{number}",
+            async |Path(number): Path<i64>| Json(("put", number)),
+        ))
+        .route(Route::patch(
+            "item_patch",
+            "/check/items/{number}",
+            async |Path(number): Path<i64>| Json(("patch", number)),
+        ))
+        .route(Route::delete(
+            "item_delete",
+            "/check/items/{number}",
+            async |Path(_): Path<i64>| Response::new("").with_status(StatusCode::NO_CONTENT),
+        ))
+        .route(Route::get("id", "/check/ids/{id}/{status}/{level}", id))
         .route(
             Route::get(
                 "word_file",
@@ -197,8 +319,6 @@ fn adapt(name: &str, case: &Case, answer: &mut Answer) {
         "order: invalid lines with names" => &[("lines[a]", "lines[0]"), ("lines[5]", "lines[1]")],
         "check: object as list" => &[(r#"{"k":"v"}"#, r#"["v"]"#)],
         "check query: nested keys" => &[(r#"{"3":"c","4":"b"}"#, r#"["c","b"]"#)],
-        // serde_json does not tell -0 from -0.0.
-        "check: negative zero" => &[("\"ratio\":0,", "\"ratio\":-0,")],
         "check query: odd names" => &[(r#"{"a":"c"}"#, r#"["c"]"#)],
         _ => &[],
     };
@@ -214,9 +334,20 @@ fn adapt(name: &str, case: &Case, answer: &mut Answer) {
 
 #[tokio::test]
 async fn answers_are_the_ones_of_symfony() {
-    let cases: BTreeMap<String, Case> = serde_json::from_str(include_str!("cases.json")).unwrap();
-    let mut answers: BTreeMap<String, Answer> =
-        serde_json::from_str(include_str!("responses.json")).unwrap();
+    compare(include_str!("cases.json"), include_str!("responses.json")).await;
+}
+
+/// `symfony/compare.py` runs this test, and gives the names of the two files.
+#[tokio::test]
+#[ignore = "this needs PHP"]
+async fn random_answers_are_the_ones_of_symfony() {
+    let read = |name| std::fs::read_to_string(std::env::var(name).unwrap()).unwrap();
+    compare(&read("CASES"), &read("RESPONSES")).await;
+}
+
+async fn compare(cases: &str, answers: &str) {
+    let cases: BTreeMap<String, Case> = serde_json::from_str(cases).unwrap();
+    let mut answers: BTreeMap<String, Answer> = serde_json::from_str(answers).unwrap();
     assert_eq!(cases.len(), answers.len());
     let app = app();
     let mut wrong = 0;
@@ -224,6 +355,7 @@ async fn answers_are_the_ones_of_symfony() {
         let mut expected = answers.remove(&name).unwrap();
         adapt(&name, &case, &mut expected);
         let head = case.method == "HEAD";
+        let sent = case.body.clone();
         let response = app.handle(request(case)).await;
         let headers = response.headers.iter();
         let headers = headers.map(|(name, value)| {
@@ -241,7 +373,7 @@ async fn answers_are_the_ones_of_symfony() {
         };
         if actual != expected {
             wrong += 1;
-            eprintln!("{name}\n  expected {expected:?}\n  actual   {actual:?}");
+            eprintln!("{name}\n  {sent}\n  expected {expected:?}\n  actual   {actual:?}");
         }
     }
     assert_eq!(wrong, 0, "Different answers");

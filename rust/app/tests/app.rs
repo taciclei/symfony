@@ -5,13 +5,16 @@ mod shop;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use symfony_app::http::header::{
     AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HeaderName, HeaderValue,
 };
 use symfony_app::http::{Method, StatusCode};
+use symfony_app::validator::{Count, NotBlank, Regex, Valid};
 use symfony_app::{
-    App, CurrentUser, Error, Json, Path, Request, Response, Route, State, hash_equals,
+    App, CurrentUser, Error, Json, Limits, MapRequestPayload, Path, Request, Response, Route,
+    State, Urls, hash_equals, payload,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -271,6 +274,87 @@ fn a_name_belongs_to_one_route() {
     let _ = App::new(()).route(route("/a")).route(route("/b"));
 }
 
+payload! {
+    /// A structure that contains itself.
+    struct Folder {
+        #[assert(NotBlank)]
+        name: String,
+        #[assert(Valid, Count::max(2))]
+        folders: Vec<Folder> = Vec::new(),
+    }
+}
+
+payload! {
+    struct Wrong {
+        #[assert(Regex::new("/(/"))]
+        name: String,
+    }
+}
+
+payload! {
+    struct Parent {
+        wrong: Option<Vec<Wrong>>,
+    }
+}
+
+#[test]
+#[should_panic(expected = "The expression /(/ is wrong")]
+fn a_wrong_constraint_fails_before_the_first_request() {
+    let _ = Route::<()>::post(
+        "a",
+        "/",
+        async |MapRequestPayload(parent): MapRequestPayload<Parent>| {
+            let wrong = parent.wrong.unwrap_or_default();
+            Json(wrong.into_iter().map(|one| one.name).collect::<Vec<_>>())
+        },
+    );
+}
+
+#[tokio::test]
+async fn a_structure_can_contain_itself() {
+    fn count(folder: &Folder) -> usize {
+        1 + folder.folders.iter().map(count).sum::<usize>()
+    }
+    let app = App::new(()).route(Route::post(
+        "a",
+        "/",
+        async |MapRequestPayload(folder): MapRequestPayload<Folder>| Json(count(&folder)),
+    ));
+    let send = async |body: String| {
+        let mut request = Request::new(Method::POST, "/");
+        let json = HeaderValue::from_static("application/json");
+        request.headers.insert(CONTENT_TYPE, json);
+        request.body = body.into();
+        app.handle(request).await
+    };
+    let nested = |depth, name| {
+        let start = r#"{"name":"a","folders":["#.repeat(depth);
+        format!(r#"{start}{{"name":"{name}"}}{}"#, "]}".repeat(depth))
+    };
+    assert_eq!(text(&send(nested(3, "a")).await), "4");
+    assert_eq!(text(&send(nested(255, "a")).await), "256");
+    let response = send(nested(1, "")).await;
+    assert!(text(&response).contains(r#""detail":"folders[0].name: This value should not"#));
+    assert_eq!(send(nested(256, "a")).await.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_url_takes_values_of_several_types() {
+    let app = App::new(()).route(Route::get("list", "/list/{page}", async |urls: Urls| {
+        let dynamic: &[(&str, &dyn std::fmt::Display)] = &[("page", &1), ("sort", &"a b")];
+        Ok::<_, Error>(Json([
+            urls.generate("list", ("page", 1))?,
+            urls.generate("list", [("page", 1), ("size", 2)])?,
+            urls.generate("list", (("page", 1), ("sort", "a b"), ("ratio", 0.5)))?,
+            urls.generate("list", dynamic)?,
+        ]))
+    }));
+    assert_eq!(
+        text(&app.handle(get("/list/1")).await),
+        r#"["\/list\/1","\/list\/1?size=2","\/list\/1?sort=a%20b\u0026ratio=0.5","\/list\/1?sort=a%20b"]"#
+    );
+}
+
 /// Send this text and read until the server closes the connection.
 async fn exchange(address: std::net::SocketAddr, request: &str) -> String {
     let mut stream = TcpStream::connect(address).await.unwrap();
@@ -346,4 +430,117 @@ async fn the_server_speaks_http() {
     assert!(slow.await.unwrap().ends_with("\"slow\""));
     server.await.unwrap();
     assert!(TcpStream::connect(address).await.is_err());
+}
+
+/// Serve these limits, with a controller that waits for a time in milliseconds
+/// and another one that counts the bytes of its request.
+async fn limited(limits: Limits) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = App::new(())
+        .route(Route::get(
+            "wait",
+            "/wait/{time}",
+            async |Path(time): Path<i64>| {
+                tokio::time::sleep(Duration::from_millis(time.unsigned_abs())).await;
+                Json("done")
+            },
+        ))
+        .route(Route::post("size", "/size", async || Json("read")))
+        .on_response(|request, response| {
+            response.headers.insert(SEEN, request.body.len().into());
+        });
+    tokio::spawn(app.serve_with(limits, listener, std::future::pending()));
+    address
+}
+
+const END: &str = "Host: a\r\nConnection: close\r\n";
+
+#[tokio::test]
+async fn a_controller_has_a_time_limit() {
+    let address = limited(Limits {
+        controller: Duration::from_millis(200),
+        ..Limits::default()
+    })
+    .await;
+    let slow = exchange(address, &format!("GET /wait/5000 HTTP/1.1\r\n{END}\r\n")).await;
+    assert!(slow.starts_with("HTTP/1.1 503 "), "{slow}");
+    // The listeners and the format of the errors are the usual ones.
+    assert!(slow.contains("\r\nx-seen: 0\r\n") && slow.contains(r#""detail":"Service Unav"#));
+    let fast = exchange(address, &format!("GET /wait/1 HTTP/1.1\r\n{END}\r\n")).await;
+    assert!(fast.ends_with("\"done\""), "{fast}");
+}
+
+#[tokio::test]
+async fn the_connections_have_a_limit() {
+    let address = limited(Limits {
+        connections: 1,
+        ..Limits::default()
+    })
+    .await;
+    let first = TcpStream::connect(address).await.unwrap();
+    let request = format!("GET /wait/0 HTTP/1.1\r\n{END}\r\n");
+    let mut second = tokio::spawn(async move { exchange(address, &request).await });
+    let waiting = tokio::time::timeout(Duration::from_millis(200), &mut second).await;
+    assert!(waiting.is_err(), "The second client does not wait");
+    drop(first);
+    assert!(second.await.unwrap().ends_with("\"done\""));
+}
+
+/// Send a body in parts.
+fn chunks(parts: &[usize]) -> String {
+    let parts = parts.iter();
+    let parts = parts.map(|size| format!("{size:x}\r\n{}\r\n", "a".repeat(*size)));
+    let parts = parts.collect::<String>();
+    format!("POST /size HTTP/1.1\r\n{END}Transfer-Encoding: chunked\r\n\r\n{parts}")
+}
+
+#[tokio::test]
+async fn the_bodies_have_limits() {
+    let address = limited(Limits {
+        body: 1000,
+        bodies: 1500,
+        body_time: Duration::from_secs(2),
+        ..Limits::default()
+    })
+    .await;
+    let last = "0\r\n\r\n";
+    let accepted = exchange(address, &(chunks(&[400, 1, 599]) + last)).await;
+    assert!(accepted.contains("\r\nx-seen: 1000\r\n"), "{accepted}");
+    let large = exchange(address, &(chunks(&[400, 601]) + last)).await;
+    assert!(large.starts_with("HTTP/1.1 413 "), "{large}");
+
+    // This client does not send the end of its body.
+    let slow = tokio::spawn(async move { exchange(address, &chunks(&[900])).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let refused = exchange(address, &(chunks(&[700]) + last)).await;
+    assert!(refused.starts_with("HTTP/1.1 503 "), "{refused}");
+    let accepted = exchange(address, &(chunks(&[500]) + last)).await;
+    assert!(accepted.starts_with("HTTP/1.1 200 "), "{accepted}");
+    let slow = slow.await.unwrap();
+    assert!(slow.starts_with("HTTP/1.1 408 "), "{slow}");
+    // Its bytes are free again.
+    let accepted = exchange(address, &(chunks(&[1000]) + last)).await;
+    assert!(accepted.starts_with("HTTP/1.1 200 "), "{accepted}");
+}
+
+#[tokio::test]
+async fn the_headers_have_a_limit() {
+    let address = limited(Limits {
+        head: 8192,
+        ..Limits::default()
+    })
+    .await;
+    let request = |size| {
+        let value = "a".repeat(size);
+        format!("GET /wait/0 HTTP/1.1\r\n{END}X-Large: {value}\r\n\r\n")
+    };
+    assert!(
+        exchange(address, &request(4000))
+            .await
+            .ends_with("\"done\"")
+    );
+    // The server closes the connection without reading more than this.
+    let refused = exchange(address, &request(9000)[..8192]).await;
+    assert!(refused.starts_with("HTTP/1.1 431 "), "{refused}");
 }

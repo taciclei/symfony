@@ -7,9 +7,10 @@ use http::StatusCode;
 use http::header::CONTENT_TYPE;
 
 use crate::app::Services;
+use crate::document::Document;
 use crate::error::Error;
 use crate::input::Input;
-use crate::payload::{Payload, Reader};
+use crate::payload::{Payload, Reader, integer};
 use crate::request::{Request, User};
 use crate::router::Router;
 use crate::validator::Path as Place;
@@ -17,6 +18,9 @@ use crate::validator::Path as Place;
 /// An argument of a controller, like an argument value resolver.
 pub trait FromRequest<S>: Sized {
     fn from_request(request: &Request, services: &Services<S>) -> Result<Self, Error>;
+
+    /// What can fail when the application starts, instead of at each request.
+    fn prepare() {}
 }
 
 /// The state given to the application: its services and its configuration.
@@ -73,7 +77,7 @@ pub trait PathValue: Sized {
 
 impl PathValue for i64 {
     fn parse(text: &str) -> Option<Self> {
-        symfony_shared::integer(text)
+        integer(text)
     }
 }
 
@@ -129,8 +133,12 @@ pub struct MapQueryString<T>(pub T);
 
 impl<S, T: Payload> FromRequest<S> for MapQueryString<T> {
     fn from_request(request: &Request, _: &Services<S>) -> Result<Self, Error> {
-        let input = Input::from_form(&request.query);
+        let input = Input::from_form(&request.query).unwrap_or_else(Input::empty);
         read(input, true, StatusCode::NOT_FOUND).map(Self)
+    }
+
+    fn prepare() {
+        T::prepare();
     }
 }
 
@@ -142,19 +150,25 @@ impl<S, T: Payload> FromRequest<S> for MapRequestPayload<T> {
     fn from_request(request: &Request, _: &Services<S>) -> Result<Self, Error> {
         let content_type = request.header(CONTENT_TYPE);
         let content_type = content_type.split(';').next().unwrap_or_default().trim();
-        let (input, converts) = match content_type {
+        let refused = StatusCode::UNPROCESSABLE_ENTITY;
+        let wrong = || Error::http(StatusCode::BAD_REQUEST);
+        match content_type {
             "application/x-www-form-urlencoded" => {
                 let form = std::str::from_utf8(&request.body).ok();
-                let form = form.map(Input::from_form);
                 // A form without variables is a request without a body.
-                let empty = |form: &Input<'_>| matches!(form, Input::Map(all) if all.is_empty());
-                (form.filter(|form| !empty(form)), true)
+                let input = form.and_then(Input::from_form).ok_or_else(wrong)?;
+                read(input, true, refused).map(Self)
             }
-            _ if is_json(content_type) => (Input::from_json(&request.body).ok(), false),
-            _ => return Err(Error::http(StatusCode::UNSUPPORTED_MEDIA_TYPE)),
-        };
-        let input = input.ok_or_else(|| Error::http(StatusCode::BAD_REQUEST))?;
-        read(input, converts, StatusCode::UNPROCESSABLE_ENTITY).map(Self)
+            _ if is_json(content_type) => {
+                let document = Document::new(&request.body).ok_or_else(wrong)?;
+                read(document.root(), false, refused).map(Self)
+            }
+            _ => Err(Error::http(StatusCode::UNSUPPORTED_MEDIA_TYPE)),
+        }
+    }
+
+    fn prepare() {
+        T::prepare();
     }
 }
 

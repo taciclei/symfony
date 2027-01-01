@@ -1,72 +1,119 @@
 //! The constraints of Symfony's Validator, with its messages and codes.
 
+use std::cmp::Ordering;
+use std::net::Ipv4Addr;
+use std::sync::LazyLock;
+
 use serde::{Serialize, Serializer};
 use symfony_shared::is_email;
 
 use crate::json::{Precision, float};
 
-/// What a constraint sees of a property.
-#[derive(Clone, Copy, Debug)]
-pub enum Subject<'a> {
-    Null,
-    Bool(bool),
-    Integer(i64),
-    Float(f64),
-    Text(&'a str),
-    /// A list and its number of elements.
-    List(usize),
-    Object,
+/// A value that the constraints see.
+pub trait Subject {
+    /// `ConstraintValidator::formatValue()`
+    fn format(&self) -> String {
+        "object".into()
+    }
+
+    /// Whether `NotBlank` refuses the value.
+    fn is_blank(&self) -> bool {
+        false
+    }
 }
 
-impl From<i64> for Subject<'_> {
+impl Subject for str {
+    fn format(&self) -> String {
+        format!("\"{self}\"")
+    }
+
+    fn is_blank(&self) -> bool {
+        self.is_empty()
+    }
+}
+
+impl Subject for bool {
+    fn format(&self) -> String {
+        self.to_string()
+    }
+
+    fn is_blank(&self) -> bool {
+        !self
+    }
+}
+
+impl Subject for i64 {
+    fn format(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl Subject for f64 {
+    fn format(&self) -> String {
+        if self.is_nan() {
+            "NAN".into()
+        } else if self.is_infinite() {
+            if *self > 0.0 { "INF" } else { "-INF" }.into()
+        } else {
+            float(*self, Precision::Text, 'E')
+        }
+    }
+}
+
+impl<T> Subject for [T] {
+    fn format(&self) -> String {
+        "array".into()
+    }
+
+    fn is_blank(&self) -> bool {
+        self.is_empty()
+    }
+}
+
+/// A limit of a number. PHP compares an integer with a float.
+#[derive(Clone, Copy, Debug)]
+pub enum Number {
+    Integer(i64),
+    Float(f64),
+}
+
+impl From<i64> for Number {
     fn from(value: i64) -> Self {
         Self::Integer(value)
     }
 }
 
-impl From<f64> for Subject<'_> {
+impl From<f64> for Number {
     fn from(value: f64) -> Self {
         Self::Float(value)
     }
 }
 
-impl<'a> From<&'a str> for Subject<'a> {
-    fn from(value: &'a str) -> Self {
-        Self::Text(value)
-    }
-}
-
-impl Subject<'_> {
-    /// `ConstraintValidator::formatValue()`
-    pub fn format(self) -> String {
+impl Number {
+    fn format(self) -> String {
         match self {
-            Self::Null => "null".into(),
-            Self::Bool(value) => value.to_string(),
-            Self::Integer(value) => value.to_string(),
-            Self::Float(value) if value.is_nan() => "NAN".into(),
-            Self::Float(value) if value.is_infinite() => {
-                if value > 0.0 { "INF" } else { "-INF" }.into()
-            }
-            Self::Float(value) => float(value, Precision::Text, 'E'),
-            Self::Text(value) => format!("\"{value}\""),
-            Self::List(_) => "array".into(),
-            Self::Object => "object".into(),
+            Self::Integer(value) => value.format(),
+            Self::Float(value) => value.format(),
         }
     }
 
-    fn number(self) -> Option<f64> {
+    /// `get_debug_type()`
+    fn name(self) -> &'static str {
         match self {
-            Self::Integer(value) => Some(value as f64),
-            Self::Float(value) => Some(value),
-            _ => None,
+            Self::Integer(_) => "int",
+            Self::Float(_) => "float",
         }
     }
 
-    /// Compare two numbers as PHP does.
-    fn is_less(self, other: Self) -> bool {
+    /// None if one of them is not a number.
+    fn compare(self, other: Self) -> Option<Ordering> {
+        let float = |number| match number {
+            Self::Integer(value) => value as f64,
+            Self::Float(value) => value,
+        };
         match (self, other) {
-            (Self::Integer(left), Self::Integer(right)) => left < right,
-            _ => self.number() < other.number(),
+            (Self::Integer(left), Self::Integer(right)) => Some(left.cmp(&right)),
+            _ => float(self).partial_cmp(&float(other)),
         }
     }
 }
@@ -122,6 +169,8 @@ impl Violation {
         let template = match (self.plural, self.template.split_once('|')) {
             (Some(1), Some((one, _))) => one,
             (Some(_), Some((_, many))) => many,
+            // The only one that the English translation of Symfony changes.
+            _ if self.template == UUID => "This value is not a valid UUID.",
             _ => self.template,
         };
         let mut message = template.to_owned();
@@ -224,13 +273,16 @@ impl Context<'_> {
     }
 }
 
-/// A rule of a property. Implement it to add your own.
-///
-/// # Panics
-///
-/// As in Symfony, a constraint fails on a type that it does not support.
-pub trait Constraint {
-    fn validate(&self, value: Subject<'_>, context: &mut Context<'_>);
+/// A rule for the properties whose value is a `T`: `str`, `i64`, `f64`, `bool`,
+/// `[U]` for a list, or the type itself for the other ones. Implement it to add
+/// your own.
+#[diagnostic::on_unimplemented(
+    message = "the constraint `{Self}` does not support a property whose value is `{T}`",
+    label = "this constraint is for another type"
+)]
+pub trait Constraint<T: ?Sized>: Send + Sync {
+    /// The value is None if it is null in PHP. Most constraints accept it.
+    fn validate(&self, value: Option<&T>, context: &mut Context<'_>);
 
     /// Whether the objects in this property are validated too.
     fn cascades(&self) -> bool {
@@ -238,33 +290,40 @@ pub trait Constraint {
     }
 }
 
-fn unsupported(constraint: &str, value: Subject<'_>) -> ! {
-    panic!("The constraint {constraint} does not support {value:?}.")
-}
-
 /// Validate the object, or each object of the list, that the property contains.
 pub struct Valid;
 
-impl Constraint for Valid {
-    fn validate(&self, _: Subject<'_>, _: &mut Context<'_>) {}
+impl<T: ?Sized> Constraint<T> for Valid {
+    fn validate(&self, _: Option<&T>, _: &mut Context<'_>) {}
 
     fn cascades(&self) -> bool {
         true
     }
 }
 
+pub struct NotNull;
+
+impl<T: ?Sized> Constraint<T> for NotNull {
+    fn validate(&self, value: Option<&T>, context: &mut Context<'_>) {
+        if value.is_none() {
+            context.add(
+                "This value should not be null.",
+                "ad32d13f-c3d4-423b-909a-857b961eb720",
+                vec![("{{ value }}", "null".into())],
+            );
+        }
+    }
+}
+
 pub struct NotBlank;
 
-impl Constraint for NotBlank {
-    fn validate(&self, value: Subject<'_>, context: &mut Context<'_>) {
-        if matches!(
-            value,
-            Subject::Null | Subject::Bool(false) | Subject::Text("") | Subject::List(0)
-        ) {
+impl<T: Subject + ?Sized> Constraint<T> for NotBlank {
+    fn validate(&self, value: Option<&T>, context: &mut Context<'_>) {
+        if value.is_none_or(T::is_blank) {
             context.add(
                 "This value should not be blank.",
                 "c1051bb4-d103-4f74-8988-acbcafc7fdc3",
-                vec![("{{ value }}", value.format().into())],
+                vec![("{{ value }}", value.map_or("null".into(), T::format).into())],
             );
         }
     }
@@ -272,20 +331,270 @@ impl Constraint for NotBlank {
 
 pub struct Email;
 
-impl Constraint for Email {
-    fn validate(&self, value: Subject<'_>, context: &mut Context<'_>) {
-        match value {
-            Subject::Null | Subject::Text("") => {}
-            Subject::Text(text) => {
-                if !is_email(text) {
-                    context.add(
-                        "This value is not a valid email address.",
-                        "bd79c0ab-ddba-46cc-a703-a7a4b08de310",
-                        vec![("{{ value }}", value.format().into())],
-                    );
-                }
-            }
-            _ => unsupported("Email", value),
+impl Constraint<str> for Email {
+    fn validate(&self, value: Option<&str>, context: &mut Context<'_>) {
+        if let Some(text) = written(value)
+            && !is_email(text)
+        {
+            context.add(
+                "This value is not a valid email address.",
+                "bd79c0ab-ddba-46cc-a703-a7a4b08de310",
+                vec![("{{ value }}", text.format().into())],
+            );
+        }
+    }
+}
+
+/// Most constraints on a text also accept an empty one.
+fn written(value: Option<&str>) -> Option<&str> {
+    value.filter(|text| !text.is_empty())
+}
+
+/// An expression that the text must match, or must not match.
+///
+/// The expression is the one of PHP, with its delimiters, for the message. It
+/// runs in the `regex` crate, whose time does not explode, so it cannot have
+/// assertions, references nor possessive quantifiers. The modifiers are "i",
+/// "s", "u" and "D". Another expression panics when it is created.
+pub struct Regex {
+    pattern: &'static str,
+    expression: regex::bytes::Regex,
+    matches: bool,
+}
+
+impl Regex {
+    /// # Panics
+    ///
+    /// If the expression is wrong, or not supported.
+    pub fn new(pattern: &'static str) -> Self {
+        Self {
+            pattern,
+            expression: crate::expression::compile(pattern)
+                .unwrap_or_else(|error| panic!("The expression {pattern} is wrong: {error}")),
+            matches: true,
+        }
+    }
+
+    /// `new Regex($pattern, match: false)`
+    ///
+    /// # Panics
+    ///
+    /// If the expression is wrong, or not supported.
+    pub fn not(pattern: &'static str) -> Self {
+        Self {
+            matches: false,
+            ..Self::new(pattern)
+        }
+    }
+}
+
+impl Constraint<str> for Regex {
+    fn validate(&self, value: Option<&str>, context: &mut Context<'_>) {
+        if let Some(text) = written(value)
+            && self.expression.is_match(text.as_bytes()) != self.matches
+        {
+            context.add(
+                "This value is not valid.",
+                "de1e3db3-5ed4-4941-aae4-59f3667cc3a3",
+                vec![
+                    ("{{ value }}", text.format().into()),
+                    ("{{ pattern }}", self.pattern.into()),
+                ],
+            );
+        }
+    }
+}
+
+/// An absolute URL, with "http" or "https" and a top-level domain by default.
+pub struct Url {
+    protocols: &'static [&'static str],
+    relative: bool,
+    tld: bool,
+}
+
+impl Url {
+    #[allow(clippy::new_without_default)]
+    pub const fn new() -> Self {
+        Self {
+            protocols: &["http", "https"],
+            relative: false,
+            tld: true,
+        }
+    }
+
+    /// The accepted protocols, or `&["*"]` for all of them.
+    #[must_use]
+    pub const fn protocols(mut self, protocols: &'static [&'static str]) -> Self {
+        self.protocols = protocols;
+        self
+    }
+
+    /// Whether `//example.com` is accepted.
+    #[must_use]
+    pub const fn relative_protocol(mut self, relative: bool) -> Self {
+        self.relative = relative;
+        self
+    }
+
+    /// Whether `http://localhost` and `http://127.0.0.1` are refused.
+    #[must_use]
+    pub const fn require_tld(mut self, tld: bool) -> Self {
+        self.tld = tld;
+        self
+    }
+
+    fn accepts(&self, protocol: Option<&str>) -> bool {
+        let Some(protocol) = protocol else {
+            return self.relative;
+        };
+        self.protocols == ["*"]
+            || self
+                .protocols
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(protocol))
+    }
+}
+
+/// `UrlValidator::PATTERN`, with any protocol in the first group and the host in
+/// the second one. Its possessive quantifiers only make it faster with PCRE.
+static URL: LazyLock<regex::Regex> = LazyLock::new(|| {
+    let byte = "(?:25[0-5]|(?:[1-9]|1[0-9]|2[0-4])?[0-9])";
+    let word = "[0-9a-f]{1,4}";
+    // The last 32 bits of an IPv6 address.
+    let end = format!(r"(?:{word}:{word}|(?:{byte}\.){{3}}{byte})");
+    let address = [
+        format!("(?:{word}:){{6}}{end}"),
+        format!("::(?:{word}:){{5}}{end}"),
+        format!("(?:{word})?::(?:{word}:){{4}}{end}"),
+        format!("(?:(?:{word}:){{0,1}}{word})?::(?:{word}:){{3}}{end}"),
+        format!("(?:(?:{word}:){{0,2}}{word})?::(?:{word}:){{2}}{end}"),
+        format!("(?:(?:{word}:){{0,3}}{word})?::{word}:{end}"),
+        format!("(?:(?:{word}:){{0,4}}{word})?::{end}"),
+        format!("(?:(?:{word}:){{0,5}}{word})?::{word}"),
+        format!("(?:(?:{word}:){{0,6}}{word})?::"),
+    ]
+    .join("|");
+    let encoded = "%[0-9A-Fa-f]{2}";
+    let host = format!(
+        r"(?:(?:[\pL\pN\pS\pM\-_]+\.)+(?:xn--[a-z0-9-]+|[\pL\pN\pM]+)|[a-z0-9\-_]+)\.?|\d{{1,3}}\.\d{{1,3}}\.\d{{1,3}}\.\d{{1,3}}|\[(?:{address})\]"
+    );
+    let user = format!(
+        r"(?:[\pL\pN\-._\~!$\&'()*+,;=]|{encoded})+(?::(?:[:\pL\pN\-._\~!$\&'()*+,;=]|{encoded})*)?@"
+    );
+    let path = format!(r"(?:/(?:[\pL\pN\pS\pM\-._\~!$\&'()*+,;=:@]|{encoded})*)*");
+    let query = format!(r"(?:\?(?:[\pL\pN\-._\~!$\&'()*+,;=:@/?\[\]]|{encoded})*)?");
+    let fragment = format!(r"(?:\#(?:[\pL\pN\-._\~!$\&'()*+,;=:@/?\#]|{encoded})*)?");
+    let pattern = format!(
+        r"(?i)^(?:([a-z][a-z0-9+.-]*):)?//(?:{user})?({host})(?::([0-9]+))?{path}{query}{fragment}$"
+    );
+    regex::Regex::new(&pattern).expect("This expression never changes")
+});
+
+impl Constraint<str> for Url {
+    fn validate(&self, value: Option<&str>, context: &mut Context<'_>) {
+        let Some(text) = written(value) else {
+            return;
+        };
+        let found = URL.captures(text);
+        let found = found.filter(|url| self.accepts(url.get(1).map(|protocol| protocol.as_str())));
+        let (template, code) = match found {
+            None => (
+                "This value is not a valid URL.",
+                "57c2f299-1154-4870-89bb-ef3b1f5ad229",
+            ),
+            Some(url) if self.tld && !has_tld(&url) => (
+                "This URL is missing a top-level domain.",
+                "8a5d387f-0716-46b4-844b-67367faf435a",
+            ),
+            Some(_) => return,
+        };
+        let parameters = vec![("{{ value }}", text.format().into())];
+        context.add(template, code, parameters);
+    }
+}
+
+fn has_tld(url: &regex::Captures<'_>) -> bool {
+    // parse_url() fails on a port that is too large.
+    let port = url.get(3).is_none_or(|port| is_port(port.as_str()));
+    let host = url.get(2).map_or("", |host| host.as_str());
+    port && host.contains('.') && host.parse::<Ipv4Addr>().is_err()
+}
+
+fn is_port(port: &str) -> bool {
+    port.len() <= 5 && port.parse::<u16>().is_ok()
+}
+
+const UUID: &str = "This is not a valid UUID.";
+
+/// The text of an identifier, for the properties that do not have the type
+/// [`Uuid`](crate::Uuid). All the versions are accepted by default.
+pub struct Uuid {
+    versions: &'static [u8],
+    strict: bool,
+}
+
+impl Uuid {
+    const TIME_BASED: &'static [u8] = &[1, 6, 7];
+
+    #[allow(clippy::new_without_default)]
+    pub const fn new() -> Self {
+        Self::versions(&[1, 2, 3, 4, 5, 6, 7, 8])
+    }
+
+    pub const fn versions(versions: &'static [u8]) -> Self {
+        Self {
+            versions,
+            strict: true,
+        }
+    }
+
+    /// `new Uuid(versions: Uuid::TIME_BASED_VERSIONS)`
+    pub const fn time_based() -> Self {
+        Self::versions(Self::TIME_BASED)
+    }
+
+    /// `new Uuid(strict: false)`: the hyphens can be at other places, and the
+    /// brackets around the identifier are ignored.
+    pub const fn loose() -> Self {
+        Self {
+            strict: false,
+            ..Self::new()
+        }
+    }
+}
+
+impl Constraint<str> for Uuid {
+    fn validate(&self, value: Option<&str>, context: &mut Context<'_>) {
+        let Some(text) = written(value) else {
+            return;
+        };
+        let mut add = |code| {
+            context.add(UUID, code, vec![("{{ value }}", text.format().into())]);
+        };
+        if let Some(code) = symfony_shared::uuid_error(text, self.strict) {
+            return add(code);
+        }
+        if !self.strict {
+            return;
+        }
+        // The text has 36 characters at least, and the first ones are right.
+        let bytes = text.as_bytes();
+        if bytes.len() > 36 {
+            add("494897dd-36f8-4d31-8923-71a8d5f3000d");
+        }
+        if !self
+            .versions
+            .iter()
+            .any(|version| b'0' + version == bytes[14])
+        {
+            add(if self.versions == Self::TIME_BASED {
+                "484081ca-6fbd-11ed-ade8-a3bdfd0fcf2f"
+            } else {
+                "21ba13b4-b185-4882-ac6f-d147355987eb"
+            });
+        }
+        if !matches!(bytes[19], b'8' | b'9' | b'a' | b'b' | b'A' | b'B') {
+            add("164ef693-2b9d-46de-ad7f-836201f0c2db");
         }
     }
 }
@@ -334,12 +643,10 @@ pub struct Length(Limits);
 
 limited!(Length);
 
-impl Constraint for Length {
-    fn validate(&self, value: Subject<'_>, context: &mut Context<'_>) {
-        let text = match value {
-            Subject::Null => return,
-            Subject::Text(text) => text,
-            _ => unsupported("Length", value),
+impl Constraint<str> for Length {
+    fn validate(&self, value: Option<&str>, context: &mut Context<'_>) {
+        let Some(text) = value else {
+            return;
         };
         let Limits { min, max } = self.0;
         let length = text.chars().count();
@@ -370,7 +677,7 @@ impl Constraint for Length {
         };
         let mut parameters = Vec::from_iter(other);
         parameters.extend([
-            ("{{ value }}", value.format().into()),
+            ("{{ value }}", text.format().into()),
             ("{{ limit }}", limit.into()),
             (name, limit.into()),
             ("{{ value_length }}", length.into()),
@@ -384,12 +691,10 @@ pub struct Count(Limits);
 
 limited!(Count);
 
-impl Constraint for Count {
-    fn validate(&self, value: Subject<'_>, context: &mut Context<'_>) {
-        let count = match value {
-            Subject::Null => return,
-            Subject::List(count) => count,
-            _ => unsupported("Count", value),
+impl<T> Constraint<[T]> for Count {
+    fn validate(&self, value: Option<&[T]>, context: &mut Context<'_>) {
+        let Some(count) = value.map(<[T]>::len) else {
+            return;
         };
         let (template, code, limit) = match (self.0.min, self.0.max) {
             (_, Some(max)) if count > max => (
@@ -417,39 +722,120 @@ impl Constraint for Count {
     }
 }
 
+/// A constraint that compares a number.
+trait Compare: Send + Sync {
+    /// The message and its parameters if the number is refused.
+    fn compare(&self, value: Number, context: &mut Context<'_>);
+}
+
+fn compare(
+    value: Number,
+    limit: Number,
+    accepts: fn(Ordering) -> bool,
+    (template, code): (&'static str, &'static str),
+    context: &mut Context<'_>,
+) {
+    if !value.compare(limit).is_some_and(accepts) {
+        context.add(
+            template,
+            code,
+            vec![
+                ("{{ value }}", value.format().into()),
+                ("{{ compared_value }}", limit.format().into()),
+                ("{{ compared_value_type }}", limit.name().into()),
+            ],
+        );
+    }
+}
+
+macro_rules! numbers {
+    ($($name:ident),*) => {$(
+        impl Constraint<i64> for $name {
+            fn validate(&self, value: Option<&i64>, context: &mut Context<'_>) {
+                if let Some(value) = value {
+                    self.compare(Number::Integer(*value), context);
+                }
+            }
+        }
+
+        impl Constraint<f64> for $name {
+            fn validate(&self, value: Option<&f64>, context: &mut Context<'_>) {
+                if let Some(value) = value {
+                    self.compare(Number::Float(*value), context);
+                }
+            }
+        }
+    )*};
+}
+
+numbers!(
+    Positive,
+    Range,
+    GreaterThan,
+    GreaterThanOrEqual,
+    LessThan,
+    LessThanOrEqual
+);
+
 /// A number above zero.
 pub struct Positive;
 
-impl Constraint for Positive {
-    fn validate(&self, value: Subject<'_>, context: &mut Context<'_>) {
-        match value {
-            Subject::Null => {}
-            Subject::Integer(_) | Subject::Float(_) => {
-                if !Subject::Integer(0).is_less(value) {
-                    context.add(
-                        "This value should be positive.",
-                        "778b7ae0-84d3-481a-9dec-35fdb64b1d78",
-                        vec![
-                            ("{{ value }}", value.format().into()),
-                            ("{{ compared_value }}", "0".into()),
-                            ("{{ compared_value_type }}", "int".into()),
-                        ],
-                    );
-                }
-            }
-            _ => unsupported("Positive", value),
-        }
+impl Compare for Positive {
+    fn compare(&self, value: Number, context: &mut Context<'_>) {
+        let message = (
+            "This value should be positive.",
+            "778b7ae0-84d3-481a-9dec-35fdb64b1d78",
+        );
+        compare(value, Number::Integer(0), Ordering::is_gt, message, context);
     }
+}
+
+macro_rules! comparisons {
+    ($($(#[$doc:meta])* $name:ident, $accepts:expr, $template:literal, $code:literal;)*) => {$(
+        $(#[$doc])*
+        pub struct $name(Number);
+
+        impl $name {
+            pub fn new(limit: impl Into<Number>) -> Self {
+                Self(limit.into())
+            }
+        }
+
+        impl Compare for $name {
+            fn compare(&self, value: Number, context: &mut Context<'_>) {
+                compare(value, self.0, $accepts, ($template, $code), context);
+            }
+        }
+    )*};
+}
+
+comparisons! {
+    /// A number above this one.
+    GreaterThan, Ordering::is_gt,
+        "This value should be greater than {{ compared_value }}.",
+        "778b7ae0-84d3-481a-9dec-35fdb64b1d78";
+    /// This number, or one above it.
+    GreaterThanOrEqual, Ordering::is_ge,
+        "This value should be greater than or equal to {{ compared_value }}.",
+        "ea4e51d1-3342-48bd-87f1-9e672cd90cad";
+    /// A number below this one.
+    LessThan, Ordering::is_lt,
+        "This value should be less than {{ compared_value }}.",
+        "079d7420-2d13-460c-8756-de810eeb37d2";
+    /// This number, or one below it.
+    LessThanOrEqual, Ordering::is_le,
+        "This value should be less than or equal to {{ compared_value }}.",
+        "30fbb013-d015-4232-8b3b-8f3be97a7e14";
 }
 
 /// A number between two others, which are accepted.
 pub struct Range {
-    min: Subject<'static>,
-    max: Subject<'static>,
+    min: Number,
+    max: Number,
 }
 
 impl Range {
-    pub fn between<T: Into<Subject<'static>>>(min: T, max: T) -> Self {
+    pub fn between(min: impl Into<Number>, max: impl Into<Number>) -> Self {
         Self {
             min: min.into(),
             max: max.into(),
@@ -457,24 +843,20 @@ impl Range {
     }
 }
 
-impl Constraint for Range {
-    fn validate(&self, value: Subject<'_>, context: &mut Context<'_>) {
-        match value {
-            Subject::Null => {}
-            Subject::Integer(_) | Subject::Float(_) => {
-                if value.is_less(self.min) || self.max.is_less(value) {
-                    context.add(
-                        "This value should be between {{ min }} and {{ max }}.",
-                        "04b91c99-a946-4221-afc5-e65ebac401eb",
-                        vec![
-                            ("{{ value }}", value.format().into()),
-                            ("{{ min }}", self.min.format().into()),
-                            ("{{ max }}", self.max.format().into()),
-                        ],
-                    );
-                }
-            }
-            _ => unsupported("Range", value),
+impl Compare for Range {
+    fn compare(&self, value: Number, context: &mut Context<'_>) {
+        // PHP accepts a value that is not a number.
+        let outside = |order: Option<Ordering>| order.is_some_and(Ordering::is_lt);
+        if outside(value.compare(self.min)) || outside(self.max.compare(value)) {
+            context.add(
+                "This value should be between {{ min }} and {{ max }}.",
+                "04b91c99-a946-4221-afc5-e65ebac401eb",
+                vec![
+                    ("{{ value }}", value.format().into()),
+                    ("{{ min }}", self.min.format().into()),
+                    ("{{ max }}", self.max.format().into()),
+                ],
+            );
         }
     }
 }
@@ -482,28 +864,37 @@ impl Constraint for Range {
 /// One of these texts or integers.
 pub struct Choice<T: 'static>(pub &'static [T]);
 
-impl<T: Copy + Into<Subject<'static>>> Constraint for Choice<T> {
-    fn validate(&self, value: Subject<'_>, context: &mut Context<'_>) {
-        let mut choices = self.0.iter().map(|choice| (*choice).into());
-        let accepted = match value {
-            Subject::Null => return,
-            Subject::Text(text) => choices.any(|c| matches!(c, Subject::Text(c) if c == text)),
-            Subject::Integer(n) => choices.any(|c| matches!(c, Subject::Integer(c) if c == n)),
-            _ => unsupported("Choice", value),
-        };
-        if !accepted {
-            let choices = self.0.iter().map(|choice| (*choice).into().format());
-            context.add(
-                "The value you selected is not a valid choice.",
-                "8e179f1b-97aa-4560-a02f-2a8b42e49df7",
-                vec![
-                    ("{{ value }}", value.format().into()),
-                    (
-                        "{{ choices }}",
-                        choices.collect::<Vec<_>>().join(", ").into(),
-                    ),
-                ],
-            );
+impl Constraint<str> for Choice<&'static str> {
+    fn validate(&self, value: Option<&str>, context: &mut Context<'_>) {
+        if let Some(value) = value
+            && !self.0.contains(&value)
+        {
+            choose(value, self.0, context);
         }
     }
+}
+
+impl Constraint<i64> for Choice<i64> {
+    fn validate(&self, value: Option<&i64>, context: &mut Context<'_>) {
+        if let Some(value) = value
+            && !self.0.contains(value)
+        {
+            choose(value, &self.0.iter().collect::<Vec<_>>(), context);
+        }
+    }
+}
+
+fn choose<T: Subject + ?Sized>(value: &T, choices: &[&T], context: &mut Context<'_>) {
+    let choices = choices.iter().map(|choice| choice.format());
+    context.add(
+        "The value you selected is not a valid choice.",
+        "8e179f1b-97aa-4560-a02f-2a8b42e49df7",
+        vec![
+            ("{{ value }}", value.format().into()),
+            (
+                "{{ choices }}",
+                choices.collect::<Vec<_>>().join(", ").into(),
+            ),
+        ],
+    );
 }

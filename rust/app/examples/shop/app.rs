@@ -101,13 +101,10 @@ async fn list(
 ) -> Result<Json<Page>, Error> {
     let error = || Error::http(StatusCode::INTERNAL_SERVER_ERROR);
     let items = products.page(&filter).ok_or_else(error)?;
-    let next = [
-        ("page", &(filter.page + 1) as _),
-        ("sort", &filter.sort as _),
-    ];
+    let next = (("page", filter.page + 1), ("sort", &filter.sort));
     Ok(Json(Page {
         items,
-        next: urls.generate("api_products", &next)?,
+        next: urls.generate("api_products", next)?,
     }))
 }
 
@@ -134,10 +131,7 @@ async fn order(
     };
     Response::json(&created)?
         .with_status(StatusCode::CREATED)
-        .with_header(
-            LOCATION,
-            &urls.generate("api_product", &[("id", &created.id)])?,
-        )
+        .with_header(LOCATION, &urls.generate("api_product", ("id", created.id))?)
 }
 
 async fn user(_: Arc<Products>, token: String) -> Result<Option<User>, Error> {

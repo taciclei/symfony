@@ -1,13 +1,14 @@
 //! Find the route of a request, and write the URL of a route.
 
 use std::collections::HashMap;
-use std::fmt::Display;
+use std::fmt::Write;
 
 use http::Method;
 use regex::{Regex, RegexBuilder};
 
 use crate::error::Error;
 use crate::input::{lossy, percent_decode};
+use crate::parameters::UrlParameters;
 
 /// `RouteCompiler::SEPARATORS`
 const SEPARATORS: &str = "/,;.:-_~+*=@|";
@@ -204,11 +205,10 @@ impl Router {
 
     /// `$this->generateUrl($name, $parameters)`: the parameters that are not in
     /// the path go to the query string.
-    pub fn generate(
-        &self,
-        name: &str,
-        parameters: &[(&str, &dyn Display)],
-    ) -> Result<String, Error> {
+    pub fn generate(&self, name: &str, parameters: impl UrlParameters) -> Result<String, Error> {
+        let mut all = Vec::new();
+        parameters.each(&mut |name, value| all.push((name, value)));
+        let parameters = all;
         let error = |message: &str| {
             let message = format!("Cannot generate the URL of the route \"{name}\": {message}");
             Error::from(std::io::Error::other(message))
@@ -264,7 +264,7 @@ fn encode(output: &mut String, text: &str) {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
             output.push(char::from(byte));
         } else {
-            output.push_str(&format!("%{byte:02X}"));
+            let _ = write!(output, "%{byte:02X}");
         }
     }
 }
@@ -426,11 +426,11 @@ mod tests {
     #[test]
     fn a_wrong_url_is_not_generated() {
         let router = router(&[("a", "/{x}/{y}", &[])]);
-        let url = |x: &str, y: &str| router.generate("a", &[("x", &x), ("y", &y)]).ok();
+        let url = |x: &str, y: &str| router.generate("a", [("x", x), ("y", y)]).ok();
         assert_eq!(url("1", "é"), Some("/1/%C3%A9".into()));
         assert_eq!(url("1", ".."), None);
         assert_eq!(url("1", "a/b"), None);
-        assert!(router.generate("a", &[("x", &1)]).is_err());
-        assert!(router.generate("b", &[]).is_err());
+        assert!(router.generate("a", ("x", 1)).is_err());
+        assert!(router.generate("b", ()).is_err());
     }
 }

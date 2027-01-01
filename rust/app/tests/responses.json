@@ -2046,5 +2046,428 @@
             "cache-control": "no-cache, private"
         },
         "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "event: valid": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "{\"id\":\"0189d6f0-1b2c-7abc-8def-0123456789ab\",\"at\":\"2026-01-02T03:04:05+02:00\",\"status\":\"live\",\"end\":\"2026-01-01T00:00:00+00:00\",\"parent\":null,\"level\":null,\"states\":[],\"days\":[],\"links\":null,\"other\":1}"
+    },
+    "event: every property": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "{\"id\":\"0189d6f0-1b2c-7abc-8def-0123456789ab\",\"at\":\"2026-01-02T03:04:05+02:00\",\"status\":\"live\",\"end\":\"2026-01-01T00:00:00+00:00\",\"parent\":\"01563e3a-b5d3-d676-4c61-efb99302bd5b\",\"level\":-2,\"states\":[\"draft\",\"live\"],\"days\":[\"2026-01-01T00:00:00+00:00\",\"2026-03-02T10:11:00+00:00\",\"2026-01-02T00:00:00-03:30\"],\"links\":[\"09748193-048a-4bfb-b825-8528cf74fdc1\",\"61626364-6566-6768-696a-6b6c6d6e6f70\"],\"other\":0}"
+    },
+    "event: wrong texts": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"id: This value should be of type string.\\nat: This value should be of type string.\\nstatus: This value was of an unexpected type.\\nend: This value should be of type string.\\nparent: This value should be of type string.\\nlevel: This value should be of type int.\\nstates[0]: This value was of an unexpected type.\\ndays[1]: This value should be of type string.\\nlinks[0]: This value should be of type string.\\nother: This value was of an unexpected type.\",\"violations\":[{\"propertyPath\":\"id\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is not a valid \\\"Symfony\\\\Component\\\\Uid\\\\Uuid\\\" string representation.\"}},{\"propertyPath\":\"at\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\"}},{\"propertyPath\":\"status\",\"title\":\"This value was of an unexpected type.\",\"template\":\"This value was of an unexpected type.\",\"parameters\":{\"hint\":\"The data must be one of the following values: \\\"draft\\\", \\\"live\\\"\"}},{\"propertyPath\":\"end\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\"}},{\"propertyPath\":\"parent\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is not a valid \\\"Symfony\\\\Component\\\\Uid\\\\Uuid\\\" string representation.\"}},{\"propertyPath\":\"level\",\"title\":\"This value should be of type int.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"int\",\"hint\":\"The data must be of type int\"}},{\"propertyPath\":\"states[0]\",\"title\":\"This value was of an unexpected type.\",\"template\":\"This value was of an unexpected type.\",\"parameters\":{\"hint\":\"The data must be one of the following values: \\\"draft\\\", \\\"live\\\"\"}},{\"propertyPath\":\"days[1]\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\"}},{\"propertyPath\":\"links[0]\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is not a valid \\\"Symfony\\\\Component\\\\Uid\\\\Uuid\\\" string representation.\"}},{\"propertyPath\":\"other\",\"title\":\"This value was of an unexpected type.\",\"template\":\"This value was of an unexpected type.\",\"parameters\":{\"hint\":\"The data must be one of the following values: 1, 0, -2\"}}]}"
+    },
+    "event: wrong types": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"id: This value should be of type string.\\nat: This value should be of type string.\\nstatus: This value should be of type string.\\nend: This value should be of type string.\\nparent: This value should be of type string.\\nlevel: This value should be of type int.\\nstates[0]: This value should be of type int|string.\\ndays[0]: This value should be of type string.\\nlinks[0]: This value should be of type string.\\nother: This value should be of type int|string.\",\"violations\":[{\"propertyPath\":\"id\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is not a valid \\\"Symfony\\\\Component\\\\Uid\\\\Uuid\\\" string representation.\"}},{\"propertyPath\":\"at\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is either not an string, an empty string, or null; you should pass a string that can be parsed with the passed format or a valid DateTime string.\"}},{\"propertyPath\":\"status\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data must be of type string\"}},{\"propertyPath\":\"end\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is either not an string, an empty string, or null; you should pass a string that can be parsed with the passed format or a valid DateTime string.\"}},{\"propertyPath\":\"parent\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is not a valid \\\"Symfony\\\\Component\\\\Uid\\\\Uuid\\\" string representation.\"}},{\"propertyPath\":\"level\",\"title\":\"This value should be of type int.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"int\",\"hint\":\"The data must be of type int\"}},{\"propertyPath\":\"states[0]\",\"title\":\"This value should be of type int|string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"int|string\",\"hint\":\"The data is neither an integer nor a string, you should pass an integer or a string that can be parsed as an enumeration case of type Shop\\\\Status.\"}},{\"propertyPath\":\"days[0]\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is either not an string, an empty string, or null; you should pass a string that can be parsed with the passed format or a valid DateTime string.\"}},{\"propertyPath\":\"links[0]\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is not a valid \\\"Symfony\\\\Component\\\\Uid\\\\Uuid\\\" string representation.\"}},{\"propertyPath\":\"other\",\"title\":\"This value should be of type int|string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"int|string\",\"hint\":\"The data is neither an integer nor a string, you should pass an integer or a string that can be parsed as an enumeration case of type Shop\\\\Level.\"}}]}"
+    },
+    "event: converted values": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "{\"id\":\"31323334-3536-3738-3930-313233343536\",\"at\":\"2026-01-02T03:04:05+02:00\",\"status\":\"live\",\"end\":\"2026-01-01T00:00:00+00:00\",\"parent\":null,\"level\":1,\"states\":[],\"days\":[],\"links\":null,\"other\":0}"
+    },
+    "event: blank dates": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"at: This value should be of type string.\\nstatus: This value was of an unexpected type.\\nend: This value should be of type string.\",\"violations\":[{\"propertyPath\":\"at\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is either not an string, an empty string, or null; you should pass a string that can be parsed with the passed format or a valid DateTime string.\"}},{\"propertyPath\":\"status\",\"title\":\"This value was of an unexpected type.\",\"template\":\"This value was of an unexpected type.\",\"parameters\":{\"hint\":\"The data must be one of the following values: \\\"draft\\\", \\\"live\\\"\"}},{\"propertyPath\":\"end\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is either not an string, an empty string, or null; you should pass a string that can be parsed with the passed format or a valid DateTime string.\"}}]}"
+    },
+    "event: nulls": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"id: This value should be of type string.\\nat: This value should be of type string.\\nstatus: This value should be of type int|string.\\nstates: This value should be of type Shop\\\\Status[].\\ndays: This value should be of type DateTimeImmutable[].\",\"violations\":[{\"propertyPath\":\"id\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is not a valid \\\"Symfony\\\\Component\\\\Uid\\\\Uuid\\\" string representation.\"}},{\"propertyPath\":\"at\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is either not an string, an empty string, or null; you should pass a string that can be parsed with the passed format or a valid DateTime string.\"}},{\"propertyPath\":\"status\",\"title\":\"This value should be of type int|string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"int|string\",\"hint\":\"The data is neither an integer nor a string, you should pass an integer or a string that can be parsed as an enumeration case of type Shop\\\\Status.\"}},{\"propertyPath\":\"states\",\"title\":\"This value should be of type Shop\\\\Status[].\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"Shop\\\\Status[]\"}},{\"propertyPath\":\"days\",\"title\":\"This value should be of type DateTimeImmutable[].\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"DateTimeImmutable[]\"}}]}"
+    },
+    "event: objects and lists": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"id: This value should be of type string.\\nat: This value should be of type string.\\nstatus: This value should be of type int|string.\\nend: This value should be of type string.\\nparent: This value should be of type string.\\nlevel: This value should be of type int|string.\\nother: This value should be of type int|string.\",\"violations\":[{\"propertyPath\":\"id\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is not a valid \\\"Symfony\\\\Component\\\\Uid\\\\Uuid\\\" string representation.\"}},{\"propertyPath\":\"at\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is either not an string, an empty string, or null; you should pass a string that can be parsed with the passed format or a valid DateTime string.\"}},{\"propertyPath\":\"status\",\"title\":\"This value should be of type int|string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"int|string\",\"hint\":\"The data is neither an integer nor a string, you should pass an integer or a string that can be parsed as an enumeration case of type Shop\\\\Status.\"}},{\"propertyPath\":\"end\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is either not an string, an empty string, or null; you should pass a string that can be parsed with the passed format or a valid DateTime string.\"}},{\"propertyPath\":\"parent\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is not a valid \\\"Symfony\\\\Component\\\\Uid\\\\Uuid\\\" string representation.\"}},{\"propertyPath\":\"level\",\"title\":\"This value should be of type int|string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"int|string\",\"hint\":\"The data is neither an integer nor a string, you should pass an integer or a string that can be parsed as an enumeration case of type Shop\\\\Level.\"}},{\"propertyPath\":\"other\",\"title\":\"This value should be of type int|string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"int|string\",\"hint\":\"The data is neither an integer nor a string, you should pass an integer or a string that can be parsed as an enumeration case of type Shop\\\\Level.\"}}]}"
+    },
+    "event: texts as lists": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"states: This value should be of type Shop\\\\Status[].\\ndays: This value should be of type DateTimeImmutable[].\\nlinks: This value should be of type Symfony\\\\Component\\\\Uid\\\\Uuid[]|null.\",\"violations\":[{\"propertyPath\":\"states\",\"title\":\"This value should be of type Shop\\\\Status[].\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"Shop\\\\Status[]\"}},{\"propertyPath\":\"days\",\"title\":\"This value should be of type DateTimeImmutable[].\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"DateTimeImmutable[]\"}},{\"propertyPath\":\"links\",\"title\":\"This value should be of type Symfony\\\\Component\\\\Uid\\\\Uuid[]|null.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"Symfony\\\\Component\\\\Uid\\\\Uuid[]|null\"}}]}"
+    },
+    "event: dates with other numbers": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "{\"id\":\"0189d6f0-1b2c-7abc-8def-0123456789ab\",\"at\":\"2026-01-05T04:40:39+100:39\",\"status\":\"live\",\"end\":\"-0001-11-30T00:00:00+00:00\",\"parent\":null,\"level\":null,\"states\":[],\"days\":[\"10000-01-01T00:00:00+00:00\"],\"links\":null,\"other\":1}"
+    },
+    "event: dates that do not exist": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"at: This value should be of type string.\\nend: This value should be of type string.\",\"violations\":[{\"propertyPath\":\"at\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\"}},{\"propertyPath\":\"end\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\"}}]}"
+    },
+    "event: missing": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"id: This value should be of type Symfony\\\\Component\\\\Uid\\\\Uuid.\\nat: This value should be of type DateTimeImmutable.\\nstatus: This value should be of type Shop\\\\Status.\",\"violations\":[{\"propertyPath\":\"id\",\"title\":\"This value should be of type Symfony\\\\Component\\\\Uid\\\\Uuid.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"Symfony\\\\Component\\\\Uid\\\\Uuid\",\"hint\":\"Failed to create object because the class misses the \\\"id\\\" property.\"}},{\"propertyPath\":\"at\",\"title\":\"This value should be of type DateTimeImmutable.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"DateTimeImmutable\",\"hint\":\"Failed to create object because the class misses the \\\"at\\\" property.\"}},{\"propertyPath\":\"status\",\"title\":\"This value should be of type Shop\\\\Status.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"Shop\\\\Status\",\"hint\":\"Failed to create object because the class misses the \\\"status\\\" property.\"}}]}"
+    },
+    "event: form": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"end: This value should not be null.\",\"violations\":[{\"propertyPath\":\"end\",\"title\":\"This value should not be null.\",\"template\":\"This value should not be null.\",\"parameters\":{\"{{ value }}\":\"null\"},\"type\":\"urn:uuid:ad32d13f-c3d4-423b-909a-857b961eb720\"}]}"
+    },
+    "event query": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":404,\"detail\":\"end: This value should not be null.\",\"violations\":[{\"propertyPath\":\"end\",\"title\":\"This value should not be null.\",\"template\":\"This value should not be null.\",\"parameters\":{\"{{ value }}\":\"null\"},\"type\":\"urn:uuid:ad32d13f-c3d4-423b-909a-857b961eb720\"}]}"
+    },
+    "event query: wrong values": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":404,\"detail\":\"id: This value should be of type string.\\nat: This value should be of type string.\\nstatus: This value was of an unexpected type.\\nend: This value should be of type string.\\nparent: This value should be of type string.\\nlevel: This value should be of type int.\\nother: This value should be of type int.\",\"violations\":[{\"propertyPath\":\"id\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is not a valid \\\"Symfony\\\\Component\\\\Uid\\\\Uuid\\\" string representation.\"}},{\"propertyPath\":\"at\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is either not an string, an empty string, or null; you should pass a string that can be parsed with the passed format or a valid DateTime string.\"}},{\"propertyPath\":\"status\",\"title\":\"This value was of an unexpected type.\",\"template\":\"This value was of an unexpected type.\",\"parameters\":{\"hint\":\"The data must be one of the following values: \\\"draft\\\", \\\"live\\\"\"}},{\"propertyPath\":\"end\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\"}},{\"propertyPath\":\"parent\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"The data is not a valid \\\"Symfony\\\\Component\\\\Uid\\\\Uuid\\\" string representation.\"}},{\"propertyPath\":\"level\",\"title\":\"This value should be of type int.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"int\",\"hint\":\"The data must be of type int\"}},{\"propertyPath\":\"other\",\"title\":\"This value should be of type int.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"int\",\"hint\":\"The data must be of type int\"}}]}"
+    },
+    "rules: defaults": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "{\"set\":\"a\",\"word\":\"a\",\"wide\":\"ab\",\"clean\":null,\"url\":\"\",\"link\":null,\"uuid\":\"\",\"random\":\"\",\"dated\":\"\",\"loose\":null,\"count\":1,\"ratio\":1,\"offset\":null}"
+    },
+    "rules: all refused": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"set: This value should not be null.\\nword: This value is not valid.\\nwide: This value is not valid.\\nclean: This value is not valid.\\nurl: This value is not a valid URL.\\nlink: This value is not a valid URL.\\nuuid: This value is not a valid UUID.\\nrandom: This value is not a valid UUID.\\nrandom: This value is not a valid UUID.\\ndated: This value is not a valid UUID.\\nloose: This value is not a valid UUID.\\ncount: This value should be greater than 0.\\nratio: This value should be greater than or equal to 0.5.\\noffset: This value should be greater than or equal to -3.\",\"violations\":[{\"propertyPath\":\"set\",\"title\":\"This value should not be null.\",\"template\":\"This value should not be null.\",\"parameters\":{\"{{ value }}\":\"null\"},\"type\":\"urn:uuid:ad32d13f-c3d4-423b-909a-857b961eb720\"},{\"propertyPath\":\"word\",\"title\":\"This value is not valid.\",\"template\":\"This value is not valid.\",\"parameters\":{\"{{ value }}\":\"\\\"A\\\"\",\"{{ pattern }}\":\"\\/^[a-z&&]+$\\/\"},\"type\":\"urn:uuid:de1e3db3-5ed4-4941-aae4-59f3667cc3a3\"},{\"propertyPath\":\"wide\",\"title\":\"This value is not valid.\",\"template\":\"This value is not valid.\",\"parameters\":{\"{{ value }}\":\"\\\"\\u00e91\\\"\",\"{{ pattern }}\":\"\\/^\\\\w[^\\\\W\\\\d]\\\\\\/?$\\/iu\"},\"type\":\"urn:uuid:de1e3db3-5ed4-4941-aae4-59f3667cc3a3\"},{\"propertyPath\":\"clean\",\"title\":\"This value is not valid.\",\"template\":\"This value is not valid.\",\"parameters\":{\"{{ value }}\":\"\\\"<SCRIPT\\\"\",\"{{ pattern }}\":\"#<script|\\\\$#i\"},\"type\":\"urn:uuid:de1e3db3-5ed4-4941-aae4-59f3667cc3a3\"},{\"propertyPath\":\"url\",\"title\":\"This value is not a valid URL.\",\"template\":\"This value is not a valid URL.\",\"parameters\":{\"{{ value }}\":\"\\\"x\\\"\"},\"type\":\"urn:uuid:57c2f299-1154-4870-89bb-ef3b1f5ad229\"},{\"propertyPath\":\"link\",\"title\":\"This value is not a valid URL.\",\"template\":\"This value is not a valid URL.\",\"parameters\":{\"{{ value }}\":\"\\\"http:\\/\\/a\\\"\"},\"type\":\"urn:uuid:57c2f299-1154-4870-89bb-ef3b1f5ad229\"},{\"propertyPath\":\"uuid\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"x\\\"\"},\"type\":\"urn:uuid:51120b12-a2bc-41bf-aa53-cd73daf330d0\"},{\"propertyPath\":\"random\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f0-1b2c-7abc-0def-0123456789ab\\\"\"},\"type\":\"urn:uuid:21ba13b4-b185-4882-ac6f-d147355987eb\"},{\"propertyPath\":\"random\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f0-1b2c-7abc-0def-0123456789ab\\\"\"},\"type\":\"urn:uuid:164ef693-2b9d-46de-ad7f-836201f0c2db\"},{\"propertyPath\":\"dated\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f0-1b2c-4abc-8def-0123456789ab\\\"\"},\"type\":\"urn:uuid:484081ca-6fbd-11ed-ade8-a3bdfd0fcf2f\"},{\"propertyPath\":\"loose\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"x\\\"\"},\"type\":\"urn:uuid:51120b12-a2bc-41bf-aa53-cd73daf330d0\"},{\"propertyPath\":\"count\",\"title\":\"This value should be greater than 0.\",\"template\":\"This value should be greater than {{ compared_value }}.\",\"parameters\":{\"{{ value }}\":\"0\",\"{{ compared_value }}\":\"0\",\"{{ compared_value_type }}\":\"int\"},\"type\":\"urn:uuid:778b7ae0-84d3-481a-9dec-35fdb64b1d78\"},{\"propertyPath\":\"ratio\",\"title\":\"This value should be greater than or equal to 0.5.\",\"template\":\"This value should be greater than or equal to {{ compared_value }}.\",\"parameters\":{\"{{ value }}\":\"0.1\",\"{{ compared_value }}\":\"0.5\",\"{{ compared_value_type }}\":\"float\"},\"type\":\"urn:uuid:ea4e51d1-3342-48bd-87f1-9e672cd90cad\"},{\"propertyPath\":\"offset\",\"title\":\"This value should be greater than or equal to -3.\",\"template\":\"This value should be greater than or equal to {{ compared_value }}.\",\"parameters\":{\"{{ value }}\":\"-4\",\"{{ compared_value }}\":\"-3\",\"{{ compared_value_type }}\":\"int\"},\"type\":\"urn:uuid:ea4e51d1-3342-48bd-87f1-9e672cd90cad\"}]}"
+    },
+    "rules: limits": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"url: This URL is missing a top-level domain.\\nuuid: This value is not a valid UUID.\\ncount: This value should be less than 10.\\nratio: This value should be less than or equal to 2.\\noffset: This value should be less than or equal to 3.5.\",\"violations\":[{\"propertyPath\":\"url\",\"title\":\"This URL is missing a top-level domain.\",\"template\":\"This URL is missing a top-level domain.\",\"parameters\":{\"{{ value }}\":\"\\\"http:\\/\\/localhost\\\"\"},\"type\":\"urn:uuid:8a5d387f-0716-46b4-844b-67367faf435a\"},{\"propertyPath\":\"uuid\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f0-1b2c-7abc-8def-0123456789abc\\\"\"},\"type\":\"urn:uuid:494897dd-36f8-4d31-8923-71a8d5f3000d\"},{\"propertyPath\":\"count\",\"title\":\"This value should be less than 10.\",\"template\":\"This value should be less than {{ compared_value }}.\",\"parameters\":{\"{{ value }}\":\"10\",\"{{ compared_value }}\":\"10\",\"{{ compared_value_type }}\":\"int\"},\"type\":\"urn:uuid:079d7420-2d13-460c-8756-de810eeb37d2\"},{\"propertyPath\":\"ratio\",\"title\":\"This value should be less than or equal to 2.\",\"template\":\"This value should be less than or equal to {{ compared_value }}.\",\"parameters\":{\"{{ value }}\":\"3\",\"{{ compared_value }}\":\"2\",\"{{ compared_value_type }}\":\"int\"},\"type\":\"urn:uuid:30fbb013-d015-4232-8b3b-8f3be97a7e14\"},{\"propertyPath\":\"offset\",\"title\":\"This value should be less than or equal to 3.5.\",\"template\":\"This value should be less than or equal to {{ compared_value }}.\",\"parameters\":{\"{{ value }}\":\"4\",\"{{ compared_value }}\":\"3.5\",\"{{ compared_value_type }}\":\"float\"},\"type\":\"urn:uuid:30fbb013-d015-4232-8b3b-8f3be97a7e14\"}]}"
+    },
+    "rules: accepted": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "{\"set\":\"\",\"word\":\"a\\u0026\\n\",\"wide\":\"\\u00e9\\u00b2\\/\",\"clean\":\"a\",\"url\":\"https:\\/\\/\\u00e9:p@\\u4f8b\\u3048.jp:80\\/\\u00e9?a[]=b#c\",\"link\":\"\\/\\/localhost\\/%20\",\"uuid\":\"0189d6f0-1b2c-7abc-8def-0123456789ab\",\"random\":\"0189d6f0-1b2c-4abc-bdef-0123456789ab\",\"dated\":\"0189d6f0-1b2c-6abc-8def-0123456789AB\",\"loose\":\"{0189-d6f0-1b2c-7abc-8def-0123-4567-89ab}\",\"count\":9,\"ratio\":2,\"offset\":3}"
+    },
+    "rules: address 1": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"url: This URL is missing a top-level domain.\\nuuid: This value is not a valid UUID.\",\"violations\":[{\"propertyPath\":\"url\",\"title\":\"This URL is missing a top-level domain.\",\"template\":\"This URL is missing a top-level domain.\",\"parameters\":{\"{{ value }}\":\"\\\"http:\\/\\/[::1]\\/\\\"\"},\"type\":\"urn:uuid:8a5d387f-0716-46b4-844b-67367faf435a\"},{\"propertyPath\":\"uuid\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f01b2c-7abc-8def-0123456789ab\\\"\"},\"type\":\"urn:uuid:98469c83-0309-4f5d-bf95-a496dcaa869c\"}]}"
+    },
+    "rules: address 2": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"uuid: This value is not a valid UUID.\\nloose: This value is not a valid UUID.\",\"violations\":[{\"propertyPath\":\"uuid\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f0-1b2c-7abc-8def-0123456789\\\"\"},\"type\":\"urn:uuid:aa314679-dac9-4f54-bf97-b2049df8f2a3\"},{\"propertyPath\":\"loose\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f0-1b2c-7abc-8def-0123456789\\\"\"},\"type\":\"urn:uuid:aa314679-dac9-4f54-bf97-b2049df8f2a3\"}]}"
+    },
+    "rules: address 3": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"url: This value is not a valid URL.\\nuuid: This value is not a valid UUID.\\nloose: This value is not a valid UUID.\",\"violations\":[{\"propertyPath\":\"url\",\"title\":\"This value is not a valid URL.\",\"template\":\"This value is not a valid URL.\",\"parameters\":{\"{{ value }}\":\"\\\"http:\\/\\/[1::2::3]\\\"\"},\"type\":\"urn:uuid:57c2f299-1154-4870-89bb-ef3b1f5ad229\"},{\"propertyPath\":\"uuid\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f0-1b2c-7abc-8def-0123456789a-\\\"\"},\"type\":\"urn:uuid:98469c83-0309-4f5d-bf95-a496dcaa869c\"},{\"propertyPath\":\"loose\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f0-1b2c-7abc-8def-0123456789a-\\\"\"},\"type\":\"urn:uuid:98469c83-0309-4f5d-bf95-a496dcaa869c\"}]}"
+    },
+    "rules: address 4": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"url: This URL is missing a top-level domain.\\nuuid: This value is not a valid UUID.\\nloose: This value is not a valid UUID.\",\"violations\":[{\"propertyPath\":\"url\",\"title\":\"This URL is missing a top-level domain.\",\"template\":\"This URL is missing a top-level domain.\",\"parameters\":{\"{{ value }}\":\"\\\"http:\\/\\/127.0.0.1\\\"\"},\"type\":\"urn:uuid:8a5d387f-0716-46b4-844b-67367faf435a\"},{\"propertyPath\":\"uuid\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f0-1b2c-7abc-8def-0123456789\\u00e9g\\\"\"},\"type\":\"urn:uuid:51120b12-a2bc-41bf-aa53-cd73daf330d0\"},{\"propertyPath\":\"loose\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f0-1b2c-7abc-8def-0123456789\\u00e9g\\\"\"},\"type\":\"urn:uuid:51120b12-a2bc-41bf-aa53-cd73daf330d0\"}]}"
+    },
+    "rules: address 5": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"url: This URL is missing a top-level domain.\\nuuid: This value is not a valid UUID.\\nuuid: This value is not a valid UUID.\",\"violations\":[{\"propertyPath\":\"url\",\"title\":\"This URL is missing a top-level domain.\",\"template\":\"This URL is missing a top-level domain.\",\"parameters\":{\"{{ value }}\":\"\\\"http:\\/\\/a.b:65536\\\"\"},\"type\":\"urn:uuid:8a5d387f-0716-46b4-844b-67367faf435a\"},{\"propertyPath\":\"uuid\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"00000000-0000-0000-0000-000000000000\\\"\"},\"type\":\"urn:uuid:21ba13b4-b185-4882-ac6f-d147355987eb\"},{\"propertyPath\":\"uuid\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"00000000-0000-0000-0000-000000000000\\\"\"},\"type\":\"urn:uuid:164ef693-2b9d-46de-ad7f-836201f0c2db\"}]}"
+    },
+    "rules: address 6": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"url: This value is not a valid URL.\\nuuid: This value is not a valid UUID.\\nuuid: This value is not a valid UUID.\",\"violations\":[{\"propertyPath\":\"url\",\"title\":\"This value is not a valid URL.\",\"template\":\"This value is not a valid URL.\",\"parameters\":{\"{{ value }}\":\"\\\"http:\\/\\/a.b$\\\"\"},\"type\":\"urn:uuid:57c2f299-1154-4870-89bb-ef3b1f5ad229\"},{\"propertyPath\":\"uuid\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"ffffffff-ffff-ffff-ffff-ffffffffffff\\\"\"},\"type\":\"urn:uuid:21ba13b4-b185-4882-ac6f-d147355987eb\"},{\"propertyPath\":\"uuid\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"ffffffff-ffff-ffff-ffff-ffffffffffff\\\"\"},\"type\":\"urn:uuid:164ef693-2b9d-46de-ad7f-836201f0c2db\"}]}"
+    },
+    "rules: address 7": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"url: This value is not a valid URL.\\nuuid: This value is not a valid UUID.\\nloose: This value is not a valid UUID.\",\"violations\":[{\"propertyPath\":\"url\",\"title\":\"This value is not a valid URL.\",\"template\":\"This value is not a valid URL.\",\"parameters\":{\"{{ value }}\":\"\\\"HTTP:\\/\\/a.b.?|\\\"\"},\"type\":\"urn:uuid:57c2f299-1154-4870-89bb-ef3b1f5ad229\"},{\"propertyPath\":\"uuid\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f0-1b2c-7abc-8def-0123456789a\\\"\"},\"type\":\"urn:uuid:aa314679-dac9-4f54-bf97-b2049df8f2a3\"},{\"propertyPath\":\"loose\",\"title\":\"This value is not a valid UUID.\",\"template\":\"This is not a valid UUID.\",\"parameters\":{\"{{ value }}\":\"\\\"0189d6f0-1b2c-7abc-8def-0123456789a\\\"\"},\"type\":\"urn:uuid:aa314679-dac9-4f54-bf97-b2049df8f2a3\"}]}"
+    },
+    "rules: infinite number": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"count: This value should be greater than 0.\\nratio: This value should be less than or equal to 2.\\noffset: This value should be less than or equal to 3.5.\",\"violations\":[{\"propertyPath\":\"count\",\"title\":\"This value should be greater than 0.\",\"template\":\"This value should be greater than {{ compared_value }}.\",\"parameters\":{\"{{ value }}\":\"0\",\"{{ compared_value }}\":\"0\",\"{{ compared_value_type }}\":\"int\"},\"type\":\"urn:uuid:778b7ae0-84d3-481a-9dec-35fdb64b1d78\"},{\"propertyPath\":\"ratio\",\"title\":\"This value should be less than or equal to 2.\",\"template\":\"This value should be less than or equal to {{ compared_value }}.\",\"parameters\":{\"{{ value }}\":\"INF\",\"{{ compared_value }}\":\"2\",\"{{ compared_value_type }}\":\"int\"},\"type\":\"urn:uuid:30fbb013-d015-4232-8b3b-8f3be97a7e14\"},{\"propertyPath\":\"offset\",\"title\":\"This value should be less than or equal to 3.5.\",\"template\":\"This value should be less than or equal to {{ compared_value }}.\",\"parameters\":{\"{{ value }}\":\"9223372036854775807\",\"{{ compared_value }}\":\"3.5\",\"{{ compared_value_type }}\":\"float\"},\"type\":\"urn:uuid:30fbb013-d015-4232-8b3b-8f3be97a7e14\"}]}"
+    },
+    "rules query: not a number": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":404,\"detail\":\"offset: This value should be of type int.\",\"violations\":[{\"propertyPath\":\"offset\",\"title\":\"This value should be of type int.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"int\"}}]}"
+    },
+    "item 0000000000000000000000007": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "7"
+    },
+    "item -0000000000000000000000007": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "-7"
+    },
+    "item +0000000000000000000000007": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "7"
+    },
+    "item 000000000000000000000009223372036854775807": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "9223372036854775807"
+    },
+    "item 000000000000000000000009223372036854775808": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "item 0000000000000000000000000": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "0"
+    },
+    "item %201.9%20": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "1"
+    },
+    "item 1e3": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "1000"
+    },
+    "item 1x": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "item PUT": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[\"put\",7]"
+    },
+    "item PATCH": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[\"patch\",7]"
+    },
+    "item DELETE": {
+        "status": 204,
+        "headers": {
+            "cache-control": "no-cache, private"
+        },
+        "body": ""
+    },
+    "item POST": {
+        "status": 405,
+        "headers": {
+            "vary": "Accept",
+            "allow": "GET, PUT, PATCH, DELETE",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":405,\"detail\":\"Method Not Allowed\"}"
+    },
+    "path with types": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[\"0189d6f0-1b2c-7abc-8def-0123456789ab\",\"live\",1,\"\\/check\\/ids\\/0189d6f0-1b2c-7abc-8def-0123456789ab\\/live\\/1?page=2\"]"
+    },
+    "path with a base 58": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[\"09748193-048a-4bfb-b825-8528cf74fdc1\",\"draft\",-2,\"\\/check\\/ids\\/09748193-048a-4bfb-b825-8528cf74fdc1\\/draft\\/-2?page=2\"]"
+    },
+    "path with a wrong identifier": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "path with a wrong text": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "path with a wrong number": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "check: upper case literal": {
+        "status": 400,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":400,\"detail\":\"Bad Request\"}"
+    },
+    "check: depth 511": {
+        "status": 422,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/symfony.com\\/errors\\/validation\",\"title\":\"Validation Failed\",\"status\":422,\"detail\":\"code: This value should be of type string.\\nname: This value should be of type string.\\nratio: This value should be of type float.\\nactive: This value should be of type bool.\\ntags: This value should be of type array.\",\"violations\":[{\"propertyPath\":\"code\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"Failed to create object because the class misses the \\\"code\\\" property.\"}},{\"propertyPath\":\"name\",\"title\":\"This value should be of type string.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"string\",\"hint\":\"Failed to create object because the class misses the \\\"name\\\" property.\"}},{\"propertyPath\":\"ratio\",\"title\":\"This value should be of type float.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"float\",\"hint\":\"Failed to create object because the class misses the \\\"ratio\\\" property.\"}},{\"propertyPath\":\"active\",\"title\":\"This value should be of type bool.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"bool\",\"hint\":\"Failed to create object because the class misses the \\\"active\\\" property.\"}},{\"propertyPath\":\"tags\",\"title\":\"This value should be of type array.\",\"template\":\"This value should be of type {{ type }}.\",\"parameters\":{\"{{ type }}\":\"array\",\"hint\":\"Failed to create object because the class misses the \\\"tags\\\" property.\"}}]}"
+    },
+    "check: depth 512": {
+        "status": 400,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":400,\"detail\":\"Bad Request\"}"
     }
 }

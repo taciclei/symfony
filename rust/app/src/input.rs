@@ -3,9 +3,8 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fmt;
 
-use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use crate::document::{Items, Names};
 
 /// PHP ignores what follows this number of variables.
 const VARIABLES: usize = 1000;
@@ -13,120 +12,101 @@ const VARIABLES: usize = 1000;
 const NESTING: usize = 64;
 
 /// A value of a request. The texts are borrowed from it if they can.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub enum Input<'a> {
     Null,
     Bool(bool),
     Integer(i64),
     Float(f64),
     Text(Cow<'a, str>),
-    List(Vec<Input<'a>>),
-    /// The last value of a name is the right one.
-    Map(Vec<(Cow<'a, str>, Input<'a>)>),
+    List(List<'a>),
+    Map(Map<'a>),
+}
+
+/// The values of a list, which are only read when this iterator reaches them.
+#[derive(Clone)]
+pub struct List<'a>(Values<Items<'a>, Input<'a>>);
+
+/// The names and the values of an object, in their order. A name can be there
+/// twice in a JSON object: its last value is the right one.
+#[derive(Clone)]
+pub struct Map<'a>(Values<Names<'a>, (Cow<'a, str>, Input<'a>)>);
+
+#[derive(Clone)]
+enum Values<J, T> {
+    Json(J),
+    Form(Box<std::vec::IntoIter<T>>),
+}
+
+impl<J: Iterator<Item = T>, T> Values<J, T> {
+    fn form(values: Vec<T>) -> Self {
+        Self::Form(Box::new(values.into_iter()))
+    }
+
+    fn next(&mut self) -> Option<T> {
+        match self {
+            Self::Json(values) => values.next(),
+            Self::Form(values) => values.next(),
+        }
+    }
+}
+
+impl<'a> From<Items<'a>> for List<'a> {
+    fn from(items: Items<'a>) -> Self {
+        Self(Values::Json(items))
+    }
+}
+
+impl<'a> From<Names<'a>> for Map<'a> {
+    fn from(names: Names<'a>) -> Self {
+        Self(Values::Json(names))
+    }
+}
+
+impl<'a> Iterator for List<'a> {
+    type Item = Input<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next()
+    }
+}
+
+impl<'a> Iterator for Map<'a> {
+    type Item = (Cow<'a, str>, Input<'a>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next()
+    }
+}
+
+impl<'a> Map<'a> {
+    /// The value of a name. A property takes its value only once.
+    pub(crate) fn remove(&mut self, name: &str) -> Option<Input<'a>> {
+        match &mut self.0 {
+            Values::Json(names) => names.last_value(name),
+            Values::Form(values) => {
+                let mut values = values.as_mut_slice().iter_mut();
+                let value = values.find(|(key, _)| key == name);
+                value.map(|(_, value)| std::mem::replace(value, Input::Null))
+            }
+        }
+    }
 }
 
 impl<'a> Input<'a> {
-    pub(crate) fn from_json(json: &'a [u8]) -> serde_json::Result<Self> {
-        serde_json::from_slice(json)
-    }
-
-    /// Read `a=1&b[c]=2&d[]=3` as `parse_str()` does.
-    pub(crate) fn from_form(form: &'a str) -> Self {
+    /// Read `a=1&b[c]=2&d[]=3` as `parse_str()` does. None without variables.
+    pub(crate) fn from_form(form: &'a str) -> Option<Self> {
         let mut root = Node::default();
         let pairs = form.split('&').filter(|pair| !pair.is_empty());
         for pair in pairs.take(VARIABLES) {
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
             root.insert(&decode(name), decode(value));
         }
-        root.into_map()
+        (!root.children.is_empty()).then(|| root.into_map())
     }
-}
 
-impl<'de: 'a, 'a> Deserialize<'de> for Input<'a> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Any;
-
-        impl<'de> Visitor<'de> for Any {
-            type Value = Input<'de>;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a JSON value")
-            }
-
-            fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(Input::Null)
-            }
-
-            fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
-                Ok(Input::Bool(value))
-            }
-
-            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
-                Ok(Input::Integer(value))
-            }
-
-            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
-                // An integer that is too large is a float in PHP.
-                Ok(i64::try_from(value).map_or(Input::Float(value as f64), Input::Integer))
-            }
-
-            fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E> {
-                Ok(Input::Float(value))
-            }
-
-            fn visit_borrowed_str<E>(self, value: &'de str) -> Result<Self::Value, E> {
-                Ok(Input::Text(Cow::Borrowed(value)))
-            }
-
-            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
-                Ok(Input::Text(Cow::Owned(value.to_owned())))
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self::Value, A::Error> {
-                let mut list = Vec::new();
-                while let Some(item) = items.next_element()? {
-                    list.push(item);
-                }
-                Ok(Input::List(list))
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut items: A) -> Result<Self::Value, A::Error> {
-                let mut map = Vec::new();
-                while let Some((Key(key), value)) = items.next_entry()? {
-                    map.push((key, value));
-                }
-                Ok(Input::Map(map))
-            }
-        }
-
-        deserializer.deserialize_any(Any)
-    }
-}
-
-/// `Cow<str>` always owns its text with serde.
-struct Key<'a>(Cow<'a, str>);
-
-impl<'de: 'a, 'a> Deserialize<'de> for Key<'a> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Text;
-
-        impl<'de> Visitor<'de> for Text {
-            type Value = Key<'de>;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a name")
-            }
-
-            fn visit_borrowed_str<E>(self, value: &'de str) -> Result<Self::Value, E> {
-                Ok(Key(Cow::Borrowed(value)))
-            }
-
-            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
-                Ok(Key(Cow::Owned(value.to_owned())))
-            }
-        }
-
-        deserializer.deserialize_str(Text)
+    pub(crate) fn empty() -> Self {
+        Self::Map(Map(Values::form(Vec::new())))
     }
 }
 
@@ -239,24 +219,39 @@ impl<'a> Node<'a> {
         let mut keys = self.children.iter().enumerate();
         if keys.all(|(index, (key, _))| *key == index.to_string()) {
             let values = self.children.into_iter();
-            return Input::List(values.map(|(_, node)| node.into_input()).collect());
+            let values = values.map(|(_, node)| node.into_input()).collect();
+            return Input::List(List(Values::form(values)));
         }
         self.into_map()
     }
 
     fn into_map(self) -> Input<'a> {
         let children = self.children.into_iter();
-        Input::Map(
-            children
-                .map(|(key, node)| (Cow::Owned(key), node.into_input()))
-                .collect(),
-        )
+        let values = children.map(|(key, node)| (Cow::Owned(key), node.into_input()));
+        Input::Map(Map(Values::form(values.collect())))
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::document::Document;
+
+    /// The text of a value, to compare it.
+    pub(crate) fn show(input: Input<'_>) -> String {
+        match input {
+            Input::Null => "null".into(),
+            Input::Bool(value) => value.to_string(),
+            Input::Integer(value) => value.to_string(),
+            Input::Float(value) => format!("{value:?}"),
+            Input::Text(value) => format!("{value:?}"),
+            Input::List(list) => format!("[{}]", list.map(show).collect::<Vec<_>>().join(",")),
+            Input::Map(map) => {
+                let map = map.map(|(name, value)| format!("{name:?}:{}", show(value)));
+                format!("{{{}}}", map.collect::<Vec<_>>().join(","))
+            }
+        }
+    }
 
     #[test]
     fn forms_are_read_like_php() {
@@ -287,16 +282,17 @@ mod tests {
             ),
             ("a[-3]=1&a[]=2", r#"{"a":{"-3":"1","-2":"2"}}"#),
         ] {
-            assert_eq!(
-                Input::from_form(form),
-                Input::from_json(expected.as_bytes()).unwrap(),
-                "{form}"
-            );
+            let expected = Document::new(expected.as_bytes()).unwrap();
+            let actual = Input::from_form(form).unwrap_or_else(Input::empty);
+            assert_eq!(show(actual), show(expected.root()), "{form}");
         }
         let long = "a[]=1&".repeat(VARIABLES + 5);
-        let Input::Map(fields) = Input::from_form(&long) else {
+        let Some(Input::Map(mut fields)) = Input::from_form(&long) else {
             panic!()
         };
-        assert!(matches!(&fields[0].1, Input::List(list) if list.len() == VARIABLES));
+        let Some(Input::List(list)) = fields.remove("a") else {
+            panic!()
+        };
+        assert_eq!(list.count(), VARIABLES);
     }
 }

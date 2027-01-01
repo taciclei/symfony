@@ -39,7 +39,7 @@ payload! {
 struct Services; // The connections and the configuration.
 
 async fn create(urls: Urls, MapRequestPayload(order): MapRequestPayload<Order>) -> Result<Response, Error> {
-    let url = urls.generate("order", &[("id", &7)])?;
+    let url = urls.generate("order", ("id", 7))?;
     Response::json(&order.lines.len())?.with_status(StatusCode::CREATED).with_header(LOCATION, &url)
 }
 
@@ -67,18 +67,48 @@ async fn main() -> std::io::Result<()> {
 
 | Symfony | Here |
 | --- | --- |
-| `#[Route]`, requirements, names, `generateUrl()` | `Route`, `requirement()`, `Urls` |
+| `#[Route]`, requirements, names | `Route::get()`, `post()`, `put()`, `patch()`, `delete()`, `requirement()` |
+| `generateUrl('list', ['page' => 2, 'sort' => 'name'])` | `urls.generate("list", (("page", 2), ("sort", "name")))` |
 | `#[MapRequestPayload]`, `#[MapQueryString]` | the arguments of the same names |
 | A class with promoted properties and constraints | `payload!` |
 | Autowired services | `State<S>` |
 | `$this->json()` | `Json(value)` or `Response::json()`, with serde |
+| `\DateTimeImmutable`, `Uuid`, a backed enumeration | `DateTimeImmutable`, `Uuid`, `backed_enum!` |
 | `HttpException`, `createNotFoundException()` | `Error` |
 | `access_token` firewall, `access_control` | `AccessToken`, `CurrentUser` |
 | `kernel.request`, `kernel.response`, `kernel.exception` | `on_request()`, `on_response()`, `on_exception()` |
 
 A controller is an `async fn` with four arguments at most. It must not block its
-thread. The constraints are `NotBlank`, `Email`, `Length`, `Count`, `Positive`,
-`Range`, `Choice` and `Valid`; implement `Constraint` for another one.
+thread.
+
+The constraints are `NotNull`, `NotBlank`, `Email`, `Url`, `Uuid`, `Regex`, `Length`,
+`Count`, `Positive`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`,
+`LessThanOrEqual`, `Range`, `Choice` and `Valid`; implement `Constraint<T>` for
+another one. A constraint on a type that it does not support does not compile. A
+wrong expression panics when the application adds the route.
+
+```rust
+use symfony_app::validator::{GreaterThanOrEqual, Regex, Url};
+use symfony_app::{DateTimeImmutable, Uuid, backed_enum, payload};
+
+backed_enum! {
+    enum Status: string { Draft = "draft", Published = "published" }
+}
+
+payload! {
+    struct Article {
+        id: Uuid,
+        status: Status = Status::Draft,
+        published_at: Option<DateTimeImmutable>,
+        #[assert(Regex::new("/^[a-z-]+$/"))]
+        slug: String,
+        #[assert(Url::new().protocols(&["https"]))]
+        source: Option<String>,
+        #[assert(GreaterThanOrEqual::new(0))]
+        price: i64 = 0,
+    }
+}
+```
 
 ## Same answers as Symfony
 
@@ -89,20 +119,26 @@ original Symfony. The differences are on purpose:
 
 - **Every error is in JSON.** Without `Accept: application/json`, Symfony answers an
   unknown path or a wrong method with an HTML page, or with XML, CSV or YAML if the
-  client prefers them. Here it is always `application/problem+json`. A redirection has no page, and its `Location` is a
-  path instead of an absolute URL.
+  client prefers them. Here it is always `application/problem+json`. A redirection
+  has no page, and its `Location` is a path instead of an absolute URL.
 - **A type has its Rust name.** A message says `Line[]`, not `App\Dto\Line[]`.
 - **A list has no keys.** An object sent in the place of a list is accepted, as in
   Symfony, but its keys are lost, also in the paths of the violations.
-- **Some JSON is refused.** Symfony accepts 512 nested arrays, and reads `1e400` as an
-  infinite number. Here more than 127 levels, or such a number, are a 400. `-0` is
-  a float, not the integer `0`.
+- **A date has the format of ISO 8601**: `2026-01-31`, or `2026-01-31T09:30:00+01:00`
+  with optional seconds, fraction and offset. Symfony gives the other texts to PHP,
+  which reads "tomorrow" or the name of a time zone; it has deprecated this, and
+  Symfony 9 will refuse even some of the formats that are accepted here. A date
+  without an offset is in UTC, and not in the time zone of `php.ini`.
+- **The expression of a `Regex` runs in the `regex` crate.** The ones with an
+  assertion, a reference, a possessive quantifier, or another modifier than "i", "s",
+  "u" and "D", panic when the application starts.
+- **Some constraints accept fewer types.** With Symfony, `Regex` also reads a number, and
+  `GreaterThan` also compares two dates or two texts. This does not compile here.
 - **Every text is UTF-8.** The other bytes of a query string become `U+FFFD`, and a
   form with raw ones is a 400.
-- **A path parameter `i64` is an integer.** Without a requirement, PHP also converts
-  `1.5` and `1e3`.
 - **`Urls` is always strict**, as Symfony is in debug mode: a wrong parameter is an
-  error, not an empty URL. The names of the methods have a case: `get` is not `GET`.
+  error, not an empty URL. A boolean is written `true` and not `1`. The names of the
+  methods have a case: `get` is not `GET`.
 - **An XML body is a 415**, as any other format that is not read.
 - **The violations stop at about 4 MB** of answer. With 128 MiB, PHP fails before.
 
@@ -111,17 +147,50 @@ The server adds `content-length`, and `date` as PHP does. It has no `Server` nor
 
 ## Limits of the server
 
-A body has 8 MiB at most (413). A client has 30 seconds to send its headers, also
-between two requests, 60 seconds to send its body, and 30 seconds to continue to
-read its responses. The body stays in memory, and reading 8 MiB of JSON can take
-400 MiB for a moment. The number of connections and the time of a controller have
-no limit: put a proxy in front, as for the [server](../server/README.md).
+`App::serve()` has these limits. `App::serve_with(Limits { .. }, ..)` changes them.
+
+| `Limits` | Default | After it |
+| --- | ---: | --- |
+| `connections` | 512 | The next clients wait |
+| `head`: the first line and the headers | 64 KiB | 431 |
+| `body` | 8 MiB | 413 |
+| `bodies`: the ones of all the open requests | 64 MiB | 503 |
+| `head_time`, also between two requests | 30 s | The connection closes |
+| `body_time` | 60 s | 408 |
+| `controller`, with the firewall and the listeners | 30 s | 503 |
+| `reading`: a client that stops reading its responses | 30 s | The connection closes |
+| `shutdown`: the open requests when the server stops | 30 s | The server stops |
+
+A controller that is too slow is a 503, and not a 504: this is for a proxy that
+waits for another server. The time limit stops a controller at its next `await`. It
+cannot stop the one that blocks its thread.
+
+The server counts the bytes of a body when they arrive, and not when the client
+announces them. Reading JSON needs more memory for a moment: up to 6 times the size
+of the body in the cases below, and 10 times if an object is sent in the place of a
+list. So 64 MiB of bodies can take 640 MiB. The structures of the application are
+not counted: a list of `{}`, 3 bytes each, makes as many structures if all their
+properties are optional.
+
+The largest resident memory of the shop with a body of 8 MiB (`benchmarks/memory.py`),
+before and after JSON was read without a tree of values:
+
+| Body | Before, MiB | Now, MiB |
+| --- | ---: | ---: |
+| No body | 4 | 4 |
+| `[0],` repeated in a property that is ignored | 343 | 46 |
+| `0,` repeated in the same place | 150 | 46 |
+| Properties that are ignored | 97 | 35 |
+| One text | 20 | 14 |
+| Valid lines of an order | 120 | 42 |
+| Invalid lines, 422 | 127 | 46 |
+| Valid lines, in an object instead of a list | 119 | 77 |
 
 ## What it shares with the extension
 
 `shared/` compiles files of `rust/src` that do not need PHP, at the place where
-they are: the strings of `json_encode()`, the e-mail addresses, the integers and
-booleans of the arguments, and the encoding of the generated URLs. This is the
+they are: the strings of `json_encode()`, the e-mail addresses, the texts of the
+identifiers, the booleans, and the encoding of the generated URLs. This is the
 only crate with `unsafe` code: the library forbids it.
 
 The routes use the `regex` crate. `rust/src/routing/program.rs` leaves the
@@ -183,7 +252,8 @@ Laravel Rust is not measured here, so nothing is claimed about it.
 ## What is missing
 
 Other constraints, groups and translations; optional parameters, hosts and
-conditions of routes; dates, enumerations and unions in a payload; XML, CSV and
+conditions of routes; unions, time zones and other identifiers than `Uuid` in a
+payload; dates in the comparisons; XML, CSV and
 multipart bodies; sessions and other authenticators; configuration files, logs,
 commands and a database layer; TLS and HTTP/2, which a proxy can give.
 
@@ -193,4 +263,9 @@ commands and a database layer; TLS and HTTP/2, which a proxy can give.
 $ cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings
 $ cargo test --workspace
 $ CACHE=/tmp/shop php tests/symfony/record.php <src of the original Symfony> <vendor/autoload.php> tests/cases.json tests/responses.json
+$ python3 tests/symfony/compare.py <src of the original Symfony> <vendor/autoload.php> --requests 10000 --seed 1
 ```
+
+The last two commands need PHP, without the extension. `compare.py` sends random
+requests to both, and compares the answers as `tests/symfony.rs` does. Another seed
+gives other requests.

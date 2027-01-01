@@ -16,6 +16,7 @@ use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
 use Symfony\Component\Security\Core\Exception\BadCredentialsException;
 use Symfony\Component\Security\Http\AccessToken\AccessTokenHandlerInterface;
 use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
+use Symfony\Component\Uid\Uuid;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Contracts\Cache\CacheInterface;
 
@@ -99,6 +100,48 @@ final class Sample
         #[Assert\Choice(choices: [1, 2])] public readonly int $level = 1,
     ) {}
 }
+enum Status: string { case Draft = 'draft'; case Live = 'live'; }
+enum Level: int { case Low = 1; case Zero = 0; case Below = -2; }
+/** The types that JSON does not have. */
+final class Event
+{
+    /**
+     * @param Status[]             $states
+     * @param \DateTimeImmutable[] $days
+     * @param Uuid[]|null          $links
+     */
+    public function __construct(
+        public readonly Uuid $id,
+        public readonly \DateTimeImmutable $at,
+        public readonly Status $status,
+        #[Assert\NotNull] public readonly ?\DateTimeImmutable $end = new \DateTimeImmutable('2026-01-01T00:00:00Z'),
+        public readonly ?Uuid $parent = null,
+        public readonly ?Level $level = null,
+        public readonly array $states = [],
+        public readonly array $days = [],
+        public readonly ?array $links = null,
+        #[Assert\NotBlank] public readonly Level $other = Level::Low,
+    ) {}
+}
+/** The constraints that Sample does not have. */
+final class Rules
+{
+    public function __construct(
+        #[Assert\NotNull] public readonly ?string $set = 'a',
+        #[Assert\Regex('/^[a-z&&]+$/')] public readonly string $word = 'a',
+        #[Assert\Regex('/^\w[^\W\d]\/?$/iu')] public readonly string $wide = 'ab',
+        #[Assert\Regex('#<script|\$#i', match: false)] public readonly ?string $clean = null,
+        #[Assert\Url] public readonly string $url = '',
+        #[Assert\Url(protocols: ['ftp', 'https'], relativeProtocol: true, requireTld: false)] public readonly ?string $link = null,
+        #[Assert\Uuid] public readonly string $uuid = '',
+        #[Assert\Uuid(versions: [4, 8])] public readonly string $random = '',
+        #[Assert\Uuid(versions: Assert\Uuid::TIME_BASED_VERSIONS)] public readonly string $dated = '',
+        #[Assert\Uuid(strict: false)] public readonly ?string $loose = null,
+        #[Assert\GreaterThan(0), Assert\LessThan(10)] public readonly int $count = 1,
+        #[Assert\GreaterThanOrEqual(0.5), Assert\LessThanOrEqual(2)] public readonly float $ratio = 1.0,
+        #[Assert\GreaterThanOrEqual(-3), Assert\LessThanOrEqual(3.5)] public readonly ?int $offset = null,
+    ) {}
+}
 final class Holder { public function __construct(public readonly Money $price) {} }
 class Check extends AbstractController
 {
@@ -108,6 +151,24 @@ class Check extends AbstractController
     public function holder(#[MapRequestPayload] Holder $holder): JsonResponse { return $this->json($holder); }
     #[Route('/check/query', name: 'check_query', methods: 'GET')]
     public function query(#[MapQueryString] Sample $sample): JsonResponse { return $this->json($sample); }
+    #[Route('/check/event', name: 'event', methods: 'POST')]
+    public function event(#[MapRequestPayload] Event $event): JsonResponse { return $this->json($event); }
+    #[Route('/check/event', name: 'event_query', methods: 'GET')]
+    public function eventQuery(#[MapQueryString] Event $event): JsonResponse { return $this->json($event); }
+    #[Route('/check/rules', name: 'rules', methods: 'POST')]
+    public function rules(#[MapRequestPayload] Rules $rules): JsonResponse { return $this->json($rules); }
+    #[Route('/check/rules', name: 'rules_query', methods: 'GET')]
+    public function rulesQuery(#[MapQueryString] Rules $rules): JsonResponse { return $this->json($rules); }
+    #[Route('/check/items/{number}', name: 'item', methods: 'GET')]
+    public function item(int $number): JsonResponse { return $this->json($number); }
+    #[Route('/check/items/{number}', name: 'item_put', methods: 'PUT')]
+    public function put(int $number): JsonResponse { return $this->json(['put', $number]); }
+    #[Route('/check/items/{number}', name: 'item_patch', methods: 'PATCH')]
+    public function patch(int $number): JsonResponse { return $this->json(['patch', $number]); }
+    #[Route('/check/items/{number}', name: 'item_delete', methods: 'DELETE')]
+    public function delete(int $number): JsonResponse { return $this->json(null, 204); }
+    #[Route('/check/ids/{id}/{status}/{level}', name: 'id', methods: 'GET')]
+    public function id(Uuid $id, Status $status, Level $level): JsonResponse { return $this->json([$id, $status, $level, $this->generateUrl('id', ['id' => $id, 'status' => $status->value, 'level' => $level->value, 'page' => 2])]); }
     #[Route('/check/words/{word}.{extension}', name: 'word_file', requirements: ['extension' => 'txt|csv'], methods: 'GET')]
     public function wordFile(string $word, string $extension): JsonResponse { return $this->json([$extension, $word]); }
     #[Route('/check/words/{word}', name: 'word', methods: 'GET')]

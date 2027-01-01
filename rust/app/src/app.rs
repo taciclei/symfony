@@ -5,6 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::task::Poll;
+use std::time::Duration;
 
 use http::header::{ALLOW, HeaderValue, LOCATION};
 use http::{Method, StatusCode};
@@ -29,6 +30,9 @@ pub struct Services<S> {
 pub trait Controller<S, Arguments>: Send + Sync + 'static {
     fn call(&self, request: &Request, services: &Services<S>)
     -> BoxFuture<Result<Response, Error>>;
+
+    /// What can fail before the first request.
+    fn prepare(&self);
 }
 
 macro_rules! controllers {
@@ -50,6 +54,10 @@ macro_rules! controllers {
                 let response = self($($argument),*);
                 Box::pin(async move { response.await.into_response() })
             }
+
+            fn prepare(&self) {
+                $($argument::prepare();)*
+            }
         }
     )*};
 }
@@ -65,14 +73,31 @@ pub struct Route<S> {
     call: Call<S>,
 }
 
+macro_rules! methods {
+    ($($name:ident $method:ident),*) => {$(
+        pub fn $name<A: 'static>(
+            name: &'static str,
+            path: &'static str,
+            controller: impl Controller<S, A>,
+        ) -> Self {
+            Self::new(name, path, &[Method::$method], controller)
+        }
+    )*};
+}
+
 impl<S: 'static> Route<S> {
     /// Without methods, the route accepts all of them. `GET` also gives `HEAD`.
+    ///
+    /// # Panics
+    ///
+    /// If a constraint of an argument is wrong.
     pub fn new<A: 'static>(
         name: &'static str,
         path: &'static str,
         methods: &[Method],
         controller: impl Controller<S, A>,
     ) -> Self {
+        controller.prepare();
         Self {
             definition: Definition {
                 name,
@@ -84,21 +109,7 @@ impl<S: 'static> Route<S> {
         }
     }
 
-    pub fn get<A: 'static>(
-        name: &'static str,
-        path: &'static str,
-        controller: impl Controller<S, A>,
-    ) -> Self {
-        Self::new(name, path, &[Method::GET], controller)
-    }
-
-    pub fn post<A: 'static>(
-        name: &'static str,
-        path: &'static str,
-        controller: impl Controller<S, A>,
-    ) -> Self {
-        Self::new(name, path, &[Method::POST], controller)
-    }
+    methods!(get GET, post POST, put PUT, patch PATCH, delete DELETE);
 
     /// The expression that a parameter of the path must match.
     #[must_use]
@@ -201,6 +212,18 @@ impl<S: Send + Sync + 'static> App<S> {
     /// `HttpKernel::handle()`
     pub async fn handle(&self, mut request: Request) -> Response {
         let result = without_panic(self.respond(&mut request)).await;
+        self.finish(&request, result)
+    }
+
+    /// The same with a limit for the listeners, the firewall and the controller,
+    /// and an error 503 after it.
+    pub(crate) async fn handle_within(&self, mut request: Request, limit: Duration) -> Response {
+        let response = tokio::time::timeout(limit, without_panic(self.respond(&mut request)));
+        let result = response.await.unwrap_or_else(|_| {
+            let route = request.route().unwrap_or("no route");
+            log(&format!("[error] No response after {limit:?}: {route}"));
+            Err(Error::http(StatusCode::SERVICE_UNAVAILABLE))
+        });
         self.finish(&request, result)
     }
 

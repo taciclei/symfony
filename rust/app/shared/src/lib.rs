@@ -42,9 +42,16 @@ pub fn is_email(text: &str) -> bool {
         && labels.all(|label| label.len() <= 63 && valid(b"a", label.as_bytes()))
 }
 
-/// Read the value of an `int` argument of a controller.
-pub fn integer(text: &str) -> Option<i64> {
-    coercion::integer(text.as_bytes())
+/// The code of the error that ends `UuidValidator`. In its strict mode, a text
+/// without this error can still be too long or have a wrong version or variant.
+pub fn uuid_error(text: &str, strict: bool) -> Option<&'static str> {
+    let text = text.as_bytes();
+    let text = if strict {
+        text
+    } else {
+        constraint::loose_uuid(text)
+    };
+    constraint::uuid(text, strict)
 }
 
 /// Read a boolean as `FILTER_VALIDATE_BOOL` does.
