@@ -1,6 +1,9 @@
 //! Send the same request again and again, and count the answers. The servers of
 //! the measurements only need this: ab has one thread, which is their limit.
 //!
+//! Each answer must have the same body as the first one. Only the numbers of a 201
+//! can change, because each new resource has its identifier.
+//!
 //! load <address> <connections> <seconds> <method> <path> <status> [body] [token]
 
 use std::time::{Duration, Instant};
@@ -39,6 +42,14 @@ async fn read(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> (u16, Vec<u8>) {
     }
 }
 
+/// The body to compare.
+fn comparable((status, mut body): (u16, Vec<u8>)) -> (u16, Vec<u8>) {
+    if status == 201 {
+        body.retain(|byte| !byte.is_ascii_digit());
+    }
+    (status, body)
+}
+
 #[tokio::main]
 async fn main() {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
@@ -64,8 +75,8 @@ async fn main() {
     let duration = Duration::from_secs_f64(seconds.parse().unwrap());
     let mut first = TcpStream::connect(address).await.unwrap();
     first.write_all(request.as_bytes()).await.unwrap();
-    let (found, expected) = read(&mut first, &mut Vec::new()).await;
-    assert_eq!(found, status);
+    let expected = comparable(read(&mut first, &mut Vec::new()).await);
+    assert_eq!(expected.0, status);
     let start = Instant::now();
     let clients: Vec<_> = (0..connections.parse().unwrap())
         .map(|_| {
@@ -80,7 +91,7 @@ async fn main() {
                     stream.write_all(request.as_bytes()).await.unwrap();
                     let answer = read(&mut stream, &mut buffer).await;
                     times.push(sent.elapsed().as_nanos() as u64);
-                    assert!(answer == (status, expected.clone()), "Another answer");
+                    assert!(comparable(answer) == expected, "Another answer");
                 }
                 times
             })
