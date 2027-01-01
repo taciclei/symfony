@@ -83,8 +83,10 @@ fn translate(expression: &str, options: Options) -> Result<String, String> {
             }
             '[' if class => {
                 if after.starts_with([':', '.', '=']) {
-                    // A class such as "[:alpha:]"
-                    let end = rest.find(":]").filter(|_| after.starts_with(':'));
+                    // A class such as "[:alpha:]". With "u", PHP adds the characters of
+                    // the other alphabets, unlike the other syntax.
+                    let end = rest.find(":]");
+                    let end = end.filter(|_| after.starts_with(':') && !options.unicode);
                     let Some(end) = end else {
                         return error(&rest[..2]);
                     };
@@ -125,6 +127,12 @@ fn translate(expression: &str, options: Options) -> Result<String, String> {
             '*' | '+' | '?' | '}' if !class && after.starts_with('+') => {
                 return error(&rest[..2]);
             }
+            // Without "u", a quantifier only repeats the last byte of a character.
+            _ if !class && !options.unicode && !first.is_ascii() => {
+                for byte in rest[..part].bytes() {
+                    output.push_str(&format!(r"\x{byte:02X}"));
+                }
+            }
             _ => output.push(first),
         }
         rest = &rest[part..];
@@ -148,6 +156,9 @@ mod tests {
             (r"/^\d$/u", "٣", true),
             (r"/^.$/", "é", false),
             (r"/^.$/u", "é", true),
+            (r"/^é+$/", "éé", false),
+            (r"/^é+$/u", "éé", true),
+            (r"/^é?$/", "", false),
             (r"/^\w$/u", "²", true),
             (r"/^\W$/u", "\u{200d}", true),
             (r"/^[\W\d]$/u", "é", false),
@@ -189,6 +200,7 @@ mod tests {
             r"/a\",
             "/[a--b]/",
             "/[[.a.]]/",
+            "/[[:alpha:]]/u",
             "/[é]/",
         ] {
             assert!(compile(pattern).is_err(), "{pattern}");

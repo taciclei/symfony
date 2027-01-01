@@ -133,7 +133,9 @@ original Symfony. The differences are on purpose:
   without an offset is in UTC, and not in the time zone of `php.ini`.
 - **The expression of a `Regex` runs in the `regex` crate.** The ones with an
   assertion, a reference, a possessive quantifier, or another modifier than "i", "s",
-  "u" and "D", panic when the application starts.
+  "u" and "D", panic when the application starts. So do `[[:alpha:]]` and the others
+  of this kind with "u", because PHP gives them more characters. An alphabet such as
+  `\p{Greek}` has a few characters less than with PHP.
 - **Some constraints accept fewer types.** With Symfony, `Regex` also reads a number, and
   `GreaterThan` also compares two dates or two texts. This does not compile here.
 - **Every text is UTF-8.** The other bytes of a query string become `U+FFFD`, and a
