@@ -1,5 +1,5 @@
 //! The strings of json_encode(), with its options for some characters.
-use crate::json_streamer::encode::{HIGH, ONES, escaped, word};
+use crate::json_streamer::word::{HIGH, ONES, escaped, word};
 
 const HEX_TAG: i64 = 1;
 const HEX_AMP: i64 = 1 << 1;
