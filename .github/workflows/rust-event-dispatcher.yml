@@ -129,6 +129,30 @@ jobs:
         if: steps.dependencies.outputs.cache-hit != 'true'
         run: CC=/usr/bin/cc cargo clean --locked --manifest-path rust/Cargo.toml -p symfony-rust --profile dev
 
+  app:
+    name: JSON APIs in Rust without PHP
+    env:
+      CARGO_INCREMENTAL: '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The library compiles some files of rust/src.
+          sparse-checkout: |
+            rust/app
+            rust/src
+      - name: Install Rust
+        run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy && rustup default 1.98.0
+      - name: Check formatting, Clippy and tests
+        working-directory: rust/app
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
+          cargo test --locked --workspace --release
+
   build:
     name: Build once and verify original tests
     runs-on: ubuntu-24.04
@@ -589,7 +613,7 @@ jobs:
   compatibility:
     name: compatibility
     if: ${{ !cancelled() }}
-    needs: [guards, php, php-core, quality, build, servers, components, integration]
+    needs: [guards, php, php-core, quality, app, build, servers, components, integration]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -600,7 +624,7 @@ jobs:
         run: |
           import json, os, sys
 
-          required = {"guards", "php", "php-core", "quality", "build", "servers", "components", "integration"}
+          required = {"guards", "php", "php-core", "quality", "app", "build", "servers", "components", "integration"}
           results = {name: job["result"] for name, job in json.loads(os.environ["JOBS"]).items()}
           for name in required:
               results.setdefault(name, "missing")
