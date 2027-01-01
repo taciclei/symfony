@@ -214,6 +214,7 @@ The server adds `content-length`, and `date` as PHP does. It has no `Server` nor
 | `bodies`: the ones of all the open requests | 64 MiB | 503 |
 | `values`: the lists and the texts made from a body | 128 MiB | 413 |
 | `all_values`: the ones of all the open requests | 256 MiB | 503 |
+| `responses`: the ones that the clients have not read | 128 MiB | The slowest connections close |
 | `head_time`, also between two requests | 30 s | The connection closes |
 | `body_time` | 60 s | 408 |
 | `controller`, with the firewall and the listeners | 30 s | 503 |
@@ -239,12 +240,39 @@ body. From 16 KiB, it counts in `all_values` until the client has read it. Witho
 400 clients that send 140 KiB each and read nothing take 1428 MiB; here, the first 75
 have their error 422, the others a 503, and the server takes 538 MiB.
 
+The responses of the controllers count in `responses` from 16 KiB each, until the system
+has taken their last byte. A new one is never refused: its controller has done its work,
+and after a new order, a 503 would tell the client to send it again. So the server closes
+other connections, the ones whose response had the fewest bytes per second since its
+start. Such a client has the right status, then a body that is shorter than its
+`content-length`, as after `reading`. A client that reads keeps its connection, unless
+all the others are faster. A response that is larger than `responses` still goes out, and
+closes all the others.
+
+Clients that ask for a large response and read only its status (`benchmarks/unread.py`
+with `examples/lists.rs`), and the largest resident memory of the server:
+
+| Clients and response | Before, MiB | Now, MiB | Connections closed |
+| --- | ---: | ---: | ---: |
+| 100 clients, 8 MiB | 818 | 142 | 85 |
+| 200 clients, 4 MiB | 819 | 139 | 169 |
+| 400 clients, 1 MiB | 422 | 140 | 273 |
+| 500 clients, 15 KiB | 4 | 4 | 0 |
+
+This is with `MallocLargeCache=0`. Without it, the allocator of macOS keeps memory that
+the server has given back: 657 MiB on the first line, and 658 with 300 clients. Linux was
+not measured. While these silent clients arrived, 10 or 33 per second with 8 MiB each,
+a client that read at 5 MB/s or more lost nothing. One at 1 MB/s kept its four
+responses in the first case, and lost its three ones in the second.
+
 What is not counted: the places of the values in the JSON text, up to 6 times the size
 of the body, while one thread of the network reads it; the values that `Unique` has
 already seen; the default values of the
-structures and the escaped names of an object; the memory that the controllers take; and
-their responses, that a client can take `reading` to read. Lower `connections` and `body`
-on a small machine.
+structures and the escaped names of an object; the memory that the controllers
+take, also for a response that they have not returned yet; the responses that the
+application also keeps, such as a cache, or that it makes with `Bytes::from_owner()`; the
+ones below 16 KiB, one for each connection; and the part of a response that the system
+has in its own buffers. Lower `connections` and `body` on a small machine.
 
 The largest resident memory with bodies of 8 MiB (`benchmarks/memory.py`), for the shop,
 then for `examples/lists.rs`, whose lists take more memory than their JSON. "Before" is

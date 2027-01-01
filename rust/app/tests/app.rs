@@ -692,6 +692,58 @@ async fn the_validation_errors_that_nobody_reads_have_a_limit() {
     assert!(accepted.len() > 12 * 1024 * 1024);
 }
 
+/// The controller has saved something, so its client must not read an error.
+#[tokio::test]
+async fn the_slowest_clients_lose_the_responses_that_take_too_much_memory() {
+    const SIZE: usize = 16 * 1024 * 1024;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let limits = Limits {
+        responses: 2 * SIZE + 100_000,
+        ..Limits::default()
+    };
+    let saved = Arc::new(AtomicUsize::new(0));
+    let app = App::new(saved.clone())
+        .route(Route::post(
+            "save",
+            "/save",
+            async |State(saved): State<Arc<AtomicUsize>>| {
+                saved.fetch_add(1, Ordering::Relaxed);
+                Ok::<_, Error>(Response::new(vec![b'a'; SIZE]).with_status(StatusCode::CREATED))
+            },
+        ))
+        .route(Route::get("small", "/small", async || Json("small")));
+    tokio::spawn(app.serve_with(limits, listener, std::future::pending()));
+    let save = format!("POST /save HTTP/1.1\r\n{END}Content-Length: 0\r\n\r\n");
+    let mut clients = Vec::new();
+    for _ in 0..5 {
+        // This client reads the status of its response, and nothing else.
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client.write_all(save.as_bytes()).await.unwrap();
+        let mut start = [0; 12];
+        client.read_exact(&mut start).await.unwrap();
+        assert_eq!(&start, b"HTTP/1.1 201");
+        clients.push(client);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(saved.load(Ordering::Relaxed), 5);
+    let small = format!("GET /small HTTP/1.1\r\n{END}\r\n");
+    assert!(exchange(address, &small).await.ends_with("\"small\""));
+    // A client that reads has its whole response, at the place of a slow one.
+    assert!(exchange(address, &save).await.len() > SIZE);
+    let mut whole = 0;
+    for mut client in clients {
+        let mut rest = Vec::new();
+        let _ = client.read_to_end(&mut rest).await;
+        whole += usize::from(rest.len() > SIZE);
+    }
+    assert_eq!(whole, 1);
+    // Their bytes are free again.
+    for _ in 0..3 {
+        assert!(exchange(address, &save).await.len() > SIZE);
+    }
+}
+
 #[tokio::test]
 async fn a_client_that_leaves_gives_back_its_place_and_its_bytes() {
     let address = limited(Limits {

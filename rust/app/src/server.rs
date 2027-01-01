@@ -21,6 +21,7 @@ use crate::limits::{Budget, Share};
 use crate::patient::Patient;
 use crate::request::Request;
 use crate::response::Response;
+use crate::unread::{Client, Unread};
 
 /// What a client can use of the server. The time limits are for one request of a
 /// connection.
@@ -55,6 +56,10 @@ pub struct Limits {
     /// The same for all the open requests, or a 503. It includes the validation
     /// errors that the clients have not read yet, from 16 KiB.
     pub all_values: usize,
+    /// The bytes of the responses that the clients have not read yet, from 16 KiB
+    /// each. After it, the slowest clients lose their connection: the controllers
+    /// have already done their work, so an error would be wrong.
+    pub responses: usize,
     /// The time to send the headers. An idle connection closes after it.
     pub head_time: Duration,
     /// The time to send the body, or a 408.
@@ -80,6 +85,7 @@ impl Default for Limits {
             // The "memory_limit" of PHP, which takes more memory for a value.
             values: 128 * 1024 * 1024,
             all_values: 256 * 1024 * 1024,
+            responses: 128 * 1024 * 1024,
             head_time: Duration::from_secs(30),
             body_time: Duration::from_secs(60),
             controller: Duration::from_secs(30),
@@ -109,6 +115,7 @@ impl<S: Send + Sync + 'static> App<S> {
             app: self,
             bodies: Budget::new(limits.bodies),
             values: Budget::new(limits.all_values),
+            unread: Unread::new(limits.responses),
             limits,
         });
         let limits = &server.limits;
@@ -137,18 +144,25 @@ impl<S: Send + Sync + 'static> App<S> {
                 () = &mut end => break,
             };
             let _ = stream.set_nodelay(true);
-            let stream = TokioIo::new(Patient::new(stream, limits.reading));
-            let server = server.clone();
+            let client = Arc::new(Client::default());
+            let stream = TokioIo::new(Patient::new(stream, limits.reading, client.clone()));
+            let (answers, reader) = (server.clone(), client.clone());
             let service = service_fn(move |request| {
-                let server = server.clone();
-                async move { Ok::<_, Infallible>(server.answer(request).await) }
+                let (server, reader) = (answers.clone(), reader.clone());
+                async move {
+                    let mut response = server.answer(request).await;
+                    response.body = server.unread.keep(&reader, response.body);
+                    Ok::<_, Infallible>(output(response))
+                }
             });
             let connection = connections.watch(http.serve_connection(stream, service));
-            tokio::spawn(async move {
+            let connected = server.unread.connect(&client);
+            let task = tokio::spawn(async move {
                 // An error here is a client that left or that does not speak HTTP.
                 drop(connection.await);
-                drop(place);
+                drop((connected, place));
             });
+            client.runs(task.abort_handle());
         }
         drop(listener);
         let _ = tokio::time::timeout(limits.shutdown, connections.shutdown()).await;
@@ -160,17 +174,18 @@ struct Server<S> {
     limits: Limits,
     bodies: Arc<Budget>,
     values: Arc<Budget>,
+    unread: Arc<Unread>,
 }
 
 impl<S: Send + Sync + 'static> Server<S> {
-    async fn answer(&self, request: hyper::Request<Incoming>) -> hyper::Response<Full<Bytes>> {
+    async fn answer(&self, request: hyper::Request<Incoming>) -> Response {
         let (head, body) = request.into_parts();
         let uri = head.uri.path_and_query().map_or("/", |uri| uri.as_str());
         let mut request = Request::new(head.method, uri);
         request.headers = head.headers;
         // The bytes of the body are free again when this function returns.
         let share = self.bodies.share(self.limits.body);
-        output(match self.read(body, &share).await {
+        match self.read(body, &share).await {
             Ok(body) => {
                 // Only these two give values, and errors that can be large.
                 if !(body.is_empty() && request.query.is_empty()) {
@@ -182,7 +197,7 @@ impl<S: Send + Sync + 'static> Server<S> {
                     .await
             }
             Err(status) => self.app.finish(&request, Err(Error::http(status))),
-        })
+        }
     }
 
     async fn read(&self, body: Incoming, share: &Share) -> Result<Bytes, StatusCode> {

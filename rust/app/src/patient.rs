@@ -2,32 +2,42 @@
 
 use std::io::{Error, ErrorKind, IoSlice, Result};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{Sleep, sleep};
 
+use crate::unread::Client;
+
 /// hyper has a limit for the headers of a client, but none for its reading: it
 /// could keep a connection and its responses forever.
 pub(crate) struct Patient<T> {
     stream: T,
     limit: Duration,
+    client: Arc<Client>,
     /// The end of the current wait, if the last write had to wait.
     end: Option<Pin<Box<Sleep>>>,
 }
 
 impl<T> Patient<T> {
-    pub(crate) fn new(stream: T, limit: Duration) -> Self {
+    pub(crate) fn new(stream: T, limit: Duration, client: Arc<Client>) -> Self {
         Self {
             stream,
             limit,
+            client,
             end: None,
         }
     }
 
-    fn within<R>(&mut self, context: &mut Context<'_>, poll: Poll<Result<R>>) -> Poll<Result<R>> {
-        if poll.is_ready() {
+    fn within(
+        &mut self,
+        context: &mut Context<'_>,
+        poll: Poll<Result<usize>>,
+    ) -> Poll<Result<usize>> {
+        if let Poll::Ready(written) = &poll {
+            self.client.sent(*written.as_ref().unwrap_or(&0));
             self.end = None;
             return poll;
         }
@@ -91,7 +101,7 @@ mod tests {
     async fn a_write_does_not_wait_forever() {
         let limit = Duration::from_secs(30);
         let (server, mut client) = duplex(4);
-        let mut server = Patient::new(server, limit);
+        let mut server = Patient::new(server, limit, Arc::default());
         // The limit starts again when the client reads something.
         let slow = tokio::spawn(async move {
             for _ in 0..3 {
