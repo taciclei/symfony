@@ -21,8 +21,12 @@ use function symfony_rust_bag_integer as readInteger;
 use function symfony_rust_parameter_value as readParameter;
 
 if (!\defined('SYMFONY_RUST_TRAITS_1')) {
-    require_once __DIR__.'/Internal/ParameterBagConstructor.php';
-    require_once __DIR__.'/Internal/ParameterBagMethods.php';
+    if (\defined('SYMFONY_RUST_ABI_1')) {
+        require_once __DIR__.'/Internal/ParameterBagConstructor.php';
+        require_once __DIR__.'/Internal/ParameterBagMethods.php';
+    } else {
+        require_once __DIR__.'/Internal/PhpMethods.php';
+    }
 }
 
 /**

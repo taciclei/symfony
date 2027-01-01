@@ -20,9 +20,13 @@ use Symfony\Component\EventDispatcher\Internal\ListenerReads;
 use function symfony_rust_dispatch_cached as dispatchCached;
 
 if (!\defined('SYMFONY_RUST_TRAITS_1')) {
-    require_once __DIR__.'/Internal/ListenerPriority.php';
-    require_once __DIR__.'/Internal/DispatchMethods.php';
-    require_once __DIR__.'/Internal/ListenerReads.php';
+    if (\defined('SYMFONY_RUST_ABI_1')) {
+        require_once __DIR__.'/Internal/ListenerPriority.php';
+        require_once __DIR__.'/Internal/DispatchMethods.php';
+        require_once __DIR__.'/Internal/ListenerReads.php';
+    } else {
+        require_once __DIR__.'/Internal/PhpMethods.php';
+    }
 }
 
 /**
@@ -67,44 +71,11 @@ class EventDispatcher implements EventDispatcherInterface
             }
 
             // Rust leaves a resolved list to PHP when a listener takes an argument by reference.
-            if (isset($this->optimized[$eventName ?? $event::class])) {
-                return $this->dispatchScoped($event, $eventName);
-            }
+            // Keep the userland call frame across listener exceptions under the tracing JIT.
+            return isset($this->optimized[$eventName ?? $event::class]) ? $this->dispatchScoped($event, $eventName) : $this->dispatchNative($event, $eventName);
         }
 
-        // Keep the userland call frame across listener exceptions under the tracing JIT.
-        return $this->dispatchNative($event, $eventName);
-    }
-
-    /**
-     * @template T of object
-     *
-     * @param T $event
-     *
-     * @return T
-     */
-    private function dispatchScoped(object $event, ?string $eventName = null): object
-    {
         $eventName ??= $event::class;
-
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            if ($listeners = $this->optimized[$eventName] ?? null) {
-                $argument = $event;
-                $stoppable = $event instanceof StoppableEventInterface;
-
-                foreach ($listeners as $listener) {
-                    if ($stoppable && $argument->isPropagationStopped()) {
-                        break;
-                    }
-                    $listener($argument, $eventName, $this);
-                }
-
-                return $event;
-            }
-
-            // A listener may clone the dispatcher. Never keep property references across its call.
-            return symfony_rust_dispatch([$this->listeners], isset($this->optimized) ? [$this->optimized] : [], $this, $event, $eventName, $this->optimizeListeners(...), $this->callListeners(...));
-        }
 
         if (isset($this->optimized)) {
             $listeners = $this->optimized[$eventName] ?? (empty($this->listeners[$eventName]) ? [] : $this->optimizeListeners($eventName));
@@ -117,6 +88,33 @@ class EventDispatcher implements EventDispatcherInterface
         }
 
         return $event;
+    }
+
+    /**
+     * @template T of object
+     *
+     * @param T $event
+     *
+     * @return T
+     */
+    private function dispatchScoped(object $event, ?string $eventName = null): object
+    {
+        if ($listeners = $this->optimized[$eventName ??= $event::class] ?? null) {
+            $argument = $event;
+            $stoppable = $event instanceof StoppableEventInterface;
+
+            foreach ($listeners as $listener) {
+                if ($stoppable && $argument->isPropagationStopped()) {
+                    break;
+                }
+                $listener($argument, $eventName, $this);
+            }
+
+            return $event;
+        }
+
+        // A listener may clone the dispatcher. Never keep property references across its call.
+        return symfony_rust_dispatch([$this->listeners], isset($this->optimized) ? [$this->optimized] : [], $this, $event, $eventName, $this->optimizeListeners(...), $this->callListeners(...));
     }
 
     private function getListenersScoped(?string $eventName = null): array
@@ -148,13 +146,8 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function getListenerPriority(string $eventName, callable|array $listener): ?int
     {
-        return $this->priorityNative($eventName, $listener);
-    }
-
-    private function priorityScoped(string $eventName, mixed $listener): ?int
-    {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_get_listener_priority([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener);
+            return $this->priorityNative($eventName, $listener);
         }
 
         if (empty($this->listeners[$eventName])) {
@@ -184,6 +177,11 @@ class EventDispatcher implements EventDispatcherInterface
         }
 
         return null;
+    }
+
+    private function priorityScoped(string $eventName, mixed $listener): ?int
+    {
+        return symfony_rust_get_listener_priority([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener);
     }
 
     private function hasListenersScoped(?string $eventName = null): bool

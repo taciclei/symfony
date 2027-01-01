@@ -4750,6 +4750,22 @@ Instructions per call on macOS with PHP 8.5, against the original PHP and the pr
 
 A child that overrides a reader stays slower than PHP, but costs less than before. The virtual call needs the PHP method, the native function and the overridden method, where PHP needs two of the three.
 
+## Without the extension
+
+The traits of this component come from the extension. Without it, PHP used to load one file per trait and to look for the extension in each method. [One file](../src/Symfony/Component/HttpFoundation/Internal/PhpMethods.php) now declares them all, with the original code of Symfony. `getMethod()`, `getContent()` and the lists of accepted values still call a private method of `Request`, because their functions can be replaced in the namespace of the component. As before, `getHost()`, `isSecure()` and `getRealMethod()` ignore functions replaced in this namespace. EventDispatcher does the same. The previous files remain for an extension that does not register all its traits, for example an older one or with OPcache preload. [These tests](tests/InternalTraitFilesTest.php) cover both cases.
+
+Instructions in thousands, PHP 8.5 with OPcache, macOS arm64:
+
+| Without the extension | Original Symfony | Before | Now |
+| --- | ---: | ---: | ---: |
+| `Kernel::boot()` | 573 | 602 | 585 |
+| Two requests that give a 404 | 4,599 | 4,620 | 4,605 |
+| `EventDispatcher::dispatch()`, one listener | 3.09 | 3.81 | 3.15 |
+| `Request::getPreferredFormat()`, already read | 1.52 | 1.82 | 1.53 |
+| `Request::getMethod()`, already read | 1.36 | 1.54 | 1.54 |
+
+The rest of the boot is the additional file, 5,000 instructions, and the larger classes. With the extension, the boot takes 562, and took 563 before.
+
 ## CI findings
 
 On InputBag revision `6a10dd2b64`, the [pull-request native workflow](https://github.com/taciclei/symfony/actions/runs/48152129229) passed Rust quality, complete component and integration comparisons, and normal/authoritative CLI/FPM checks.

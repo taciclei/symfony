@@ -16,9 +16,13 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use function symfony_rust_response_reason as responseReason;
 use function symfony_rust_response_test as testResponse;
 
+if (!\defined('SYMFONY_RUST_ABI_1')) {
+    require_once __DIR__.'/PhpMethods.php';
+}
+
 // A preloader may include this file after the extension or PHP supplied
 // the trait. Keep the declaration conditional even when OPcache is active.
-if (!trait_exists(ResponseStatus::class, false)) {
+if ((\defined('SYMFONY_RUST_ABI_1') || \defined('SYMFONY_RUST_TRAITS_0')) && !trait_exists(ResponseStatus::class, false)) {
     /** @internal */
     trait ResponseStatus
     {

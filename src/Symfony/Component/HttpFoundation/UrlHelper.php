@@ -49,7 +49,7 @@ final class UrlHelper
             return $path;
         }
 
-        if (null !== $route || self::canResolve($path)) {
+        if (null !== $route || (\defined('SYMFONY_RUST_ABI_1') && self::canResolve($path))) {
             static $operations = self::requestOperations();
 
             $resolved = $route || RequestStack::class === $this->requestStack::class;
@@ -145,7 +145,7 @@ final class UrlHelper
             return $path;
         }
 
-        if (self::canResolve($path)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && self::canResolve($path)) {
             return resolveRequestUrl($this->requestStack, $path, null, false);
         }
 

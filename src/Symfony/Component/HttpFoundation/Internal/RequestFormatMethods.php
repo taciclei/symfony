@@ -15,8 +15,12 @@ use function symfony_rust_preferred_resolve as resolvePreferred;
 use function symfony_rust_route_resolve as resolveRoute;
 use function symfony_rust_suffix_resolve as resolveSuffix;
 
+if (!\defined('SYMFONY_RUST_ABI_1')) {
+    require_once __DIR__.'/PhpMethods.php';
+}
+
 // OPcache can preload Request before the native methods are available.
-if (!trait_exists(RequestFormatMethods::class, false)) {
+if ((\defined('SYMFONY_RUST_ABI_1') || \defined('SYMFONY_RUST_TRAITS_0')) && !trait_exists(RequestFormatMethods::class, false)) {
     /** @internal */
     trait RequestFormatMethods
     {

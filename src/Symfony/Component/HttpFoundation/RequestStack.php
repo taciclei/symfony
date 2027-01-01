@@ -20,8 +20,12 @@ use function symfony_rust_stack_seed as seedStackRequests;
 use function symfony_rust_stack_session_target as stackSessionTarget;
 
 if (!\defined('SYMFONY_RUST_TRAITS_1')) {
-    require_once __DIR__.'/Internal/RequestStackMethods.php';
-    require_once __DIR__.'/Internal/RequestStackReset.php';
+    if (\defined('SYMFONY_RUST_ABI_1')) {
+        require_once __DIR__.'/Internal/RequestStackMethods.php';
+        require_once __DIR__.'/Internal/RequestStackReset.php';
+    } else {
+        require_once __DIR__.'/Internal/PhpMethods.php';
+    }
 }
 
 /**

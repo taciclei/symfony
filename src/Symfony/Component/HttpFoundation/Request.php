@@ -79,14 +79,20 @@ if (!\defined('SYMFONY_RUST_TRAITS_1')) {
     class_exists(AcceptHeader::class);
     class_exists(HeaderUtils::class);
 
-    require_once __DIR__.'/Internal/RequestDataMethods.php';
-    require_once __DIR__.'/Internal/RequestFormatMethods.php';
-    require_once __DIR__.'/Internal/RequestLocaleMethods.php';
-    require_once __DIR__.'/Internal/RequestReadMethods.php';
-    require_once __DIR__.'/Internal/RequestSessionMethods.php';
+    if (\defined('SYMFONY_RUST_ABI_1')) {
+        require_once __DIR__.'/Internal/RequestDataMethods.php';
+        require_once __DIR__.'/Internal/RequestFormatMethods.php';
+        require_once __DIR__.'/Internal/RequestLocaleMethods.php';
+        require_once __DIR__.'/Internal/RequestReadMethods.php';
+        require_once __DIR__.'/Internal/RequestSessionMethods.php';
+    } else {
+        require_once __DIR__.'/Internal/PhpMethods.php';
+    }
 }
 
-require_once __DIR__.'/Internal/RequestNetworkMethods.php';
+if (\defined('SYMFONY_RUST_ABI_1')) {
+    require_once __DIR__.'/Internal/RequestNetworkMethods.php';
+}
 
 /**
  * Request represents an HTTP request.

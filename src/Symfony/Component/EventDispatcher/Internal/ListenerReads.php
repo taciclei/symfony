@@ -11,7 +11,11 @@
 
 namespace Symfony\Component\EventDispatcher\Internal;
 
-if (!trait_exists(ListenerReads::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1')) {
+    require_once __DIR__.'/PhpMethods.php';
+}
+
+if ((\defined('SYMFONY_RUST_ABI_1') || \defined('SYMFONY_RUST_TRAITS_0')) && !trait_exists(ListenerReads::class, false)) {
     /** @internal */
     trait ListenerReads
     {
