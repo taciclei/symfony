@@ -1,4 +1,14 @@
 <?php
+
+/*
+ * This file is part of the Symfony package.
+ *
+ * (c) Fabien Potencier <fabien@symfony.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 // Writes the responses that the tests expect, with the original Symfony:
 // CACHE=<directory> php record.php <src of Symfony> <vendor/autoload.php> <cases.json> <responses.json>
 // The second argument gives the packages that are not in Symfony, such as psr/log.
