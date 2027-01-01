@@ -2354,5 +2354,867 @@
    "Content-Type": "application/json"
   },
   "body": "{\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+ },
+ "optional: posts": {
+  "method": "GET",
+  "uri": "/check/posts",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: posts/": {
+  "method": "GET",
+  "uri": "/check/posts/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: posts//": {
+  "method": "GET",
+  "uri": "/check/posts//",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: posts/1": {
+  "method": "GET",
+  "uri": "/check/posts/1",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: posts/2": {
+  "method": "GET",
+  "uri": "/check/posts/2",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: posts/2/": {
+  "method": "GET",
+  "uri": "/check/posts/2/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: posts/a": {
+  "method": "GET",
+  "uri": "/check/posts/a",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: posts/a/": {
+  "method": "GET",
+  "uri": "/check/posts/a/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: posts/007": {
+  "method": "GET",
+  "uri": "/check/posts/007",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: postsa": {
+  "method": "GET",
+  "uri": "/check/postsa",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive": {
+  "method": "GET",
+  "uri": "/check/archive",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive/": {
+  "method": "GET",
+  "uri": "/check/archive/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive/2025": {
+  "method": "GET",
+  "uri": "/check/archive/2025",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive/2025/": {
+  "method": "GET",
+  "uri": "/check/archive/2025/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive/2025/3": {
+  "method": "GET",
+  "uri": "/check/archive/2025/3",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive/2025/3/": {
+  "method": "GET",
+  "uri": "/check/archive/2025/3/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive/2025/3/live": {
+  "method": "GET",
+  "uri": "/check/archive/2025/3/live",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive/2025/3/x": {
+  "method": "GET",
+  "uri": "/check/archive/2025/3/x",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive/2025/3/live/": {
+  "method": "GET",
+  "uri": "/check/archive/2025/3/live/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive/2025//live": {
+  "method": "GET",
+  "uri": "/check/archive/2025//live",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive//3": {
+  "method": "GET",
+  "uri": "/check/archive//3",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive/x": {
+  "method": "GET",
+  "uri": "/check/archive/x",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive/2025/x": {
+  "method": "GET",
+  "uri": "/check/archive/2025/x",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: archive/2025/3/live/1": {
+  "method": "GET",
+  "uri": "/check/archive/2025/3/live/1",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: files/a": {
+  "method": "GET",
+  "uri": "/check/files/a",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: files/a.xml": {
+  "method": "GET",
+  "uri": "/check/files/a.xml",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: files/a.b.xml": {
+  "method": "GET",
+  "uri": "/check/files/a.b.xml",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: files/a.": {
+  "method": "GET",
+  "uri": "/check/files/a.",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: files/.xml": {
+  "method": "GET",
+  "uri": "/check/files/.xml",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: files/a/": {
+  "method": "GET",
+  "uri": "/check/files/a/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: files/a.xml/": {
+  "method": "GET",
+  "uri": "/check/files/a.xml/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: files": {
+  "method": "GET",
+  "uri": "/check/files",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: files/": {
+  "method": "GET",
+  "uri": "/check/files/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: important": {
+  "method": "GET",
+  "uri": "/check/important",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: important/": {
+  "method": "GET",
+  "uri": "/check/important/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: important/1": {
+  "method": "GET",
+  "uri": "/check/important/1",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: important/3": {
+  "method": "GET",
+  "uri": "/check/important/3",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: middle/a/x": {
+  "method": "GET",
+  "uri": "/check/middle/a/x",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: middle/a/x/": {
+  "method": "GET",
+  "uri": "/check/middle/a/x/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: middle/a/x/c": {
+  "method": "GET",
+  "uri": "/check/middle/a/x/c",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: middle/x": {
+  "method": "GET",
+  "uri": "/check/middle/x",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: middle//x/c": {
+  "method": "GET",
+  "uri": "/check/middle//x/c",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: free": {
+  "method": "GET",
+  "uri": "/check/free",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: free/": {
+  "method": "GET",
+  "uri": "/check/free/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: free//": {
+  "method": "GET",
+  "uri": "/check/free//",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: free///": {
+  "method": "GET",
+  "uri": "/check/free///",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: free/a/b": {
+  "method": "GET",
+  "uri": "/check/free/a/b",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: free/a/": {
+  "method": "GET",
+  "uri": "/check/free/a/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: free/%2F": {
+  "method": "GET",
+  "uri": "/check/free/%2F",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: free/a%2F": {
+  "method": "GET",
+  "uri": "/check/free/a%2F",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: free/a//": {
+  "method": "GET",
+  "uri": "/check/free/a//",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: %70osts": {
+  "method": "GET",
+  "uri": "/check/%70osts",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: PUT posts": {
+  "method": "PUT",
+  "uri": "/check/posts",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: PUT posts/": {
+  "method": "PUT",
+  "uri": "/check/posts/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: PUT posts/1": {
+  "method": "PUT",
+  "uri": "/check/posts/1",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: PUT posts/a": {
+  "method": "PUT",
+  "uri": "/check/posts/a",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: POST posts": {
+  "method": "POST",
+  "uri": "/check/posts",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: POST posts/1": {
+  "method": "POST",
+  "uri": "/check/posts/1",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: POST posts/a": {
+  "method": "POST",
+  "uri": "/check/posts/a",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: HEAD posts/": {
+  "method": "HEAD",
+  "uri": "/check/posts/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: HEAD posts": {
+  "method": "HEAD",
+  "uri": "/check/posts",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: DELETE archive/2025": {
+  "method": "DELETE",
+  "uri": "/check/archive/2025",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: POST free/": {
+  "method": "POST",
+  "uri": "/check/free/",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "optional: GET posts/?a=b": {
+  "method": "GET",
+  "uri": "/check/posts/?a=b",
+  "headers": {
+   "Accept": "application/json"
+  }
+ },
+ "url: posts ": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"posts\", \"names\": [], \"values\": []}"
+ },
+ "url: posts page=1": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"posts\", \"names\": [\"page\"], \"values\": [\"1\"]}"
+ },
+ "url: posts page=2": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"posts\", \"names\": [\"page\"], \"values\": [\"2\"]}"
+ },
+ "url: posts page=01": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"posts\", \"names\": [\"page\"], \"values\": [\"01\"]}"
+ },
+ "url: posts page=x": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"posts\", \"names\": [\"page\"], \"values\": [\"x\"]}"
+ },
+ "url: posts page=": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"posts\", \"names\": [\"page\"], \"values\": [\"\"]}"
+ },
+ "url: posts q=1": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"posts\", \"names\": [\"q\"], \"values\": [\"1\"]}"
+ },
+ "url: posts page=1 q=a b": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"posts\", \"names\": [\"page\", \"q\"], \"values\": [\"1\", \"a b\"]}"
+ },
+ "url: post ": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"post\", \"names\": [], \"values\": []}"
+ },
+ "url: post slug=a": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"post\", \"names\": [\"slug\"], \"values\": [\"a\"]}"
+ },
+ "url: archive ": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"archive\", \"names\": [], \"values\": []}"
+ },
+ "url: archive year=2026": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"archive\", \"names\": [\"year\"], \"values\": [\"2026\"]}"
+ },
+ "url: archive year=2025": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"archive\", \"names\": [\"year\"], \"values\": [\"2025\"]}"
+ },
+ "url: archive month=3": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"archive\", \"names\": [\"month\"], \"values\": [\"3\"]}"
+ },
+ "url: archive month=": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"archive\", \"names\": [\"month\"], \"values\": [\"\"]}"
+ },
+ "url: archive status=live": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"archive\", \"names\": [\"status\"], \"values\": [\"live\"]}"
+ },
+ "url: archive month=3 status=live": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"archive\", \"names\": [\"month\", \"status\"], \"values\": [\"3\", \"live\"]}"
+ },
+ "url: archive year=2025 month= status=": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"archive\", \"names\": [\"year\", \"month\", \"status\"], \"values\": [\"2025\", \"\", \"\"]}"
+ },
+ "url: archive year=2026 month=3 status=": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"archive\", \"names\": [\"year\", \"month\", \"status\"], \"values\": [\"2026\", \"3\", \"\"]}"
+ },
+ "url: archive year= month=3": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"archive\", \"names\": [\"year\", \"month\"], \"values\": [\"\", \"3\"]}"
+ },
+ "url: file name=a": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"file\", \"names\": [\"name\"], \"values\": [\"a\"]}"
+ },
+ "url: file name=a format=json": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"file\", \"names\": [\"name\", \"format\"], \"values\": [\"a\", \"json\"]}"
+ },
+ "url: file name=a format=xml": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"file\", \"names\": [\"name\", \"format\"], \"values\": [\"a\", \"xml\"]}"
+ },
+ "url: file name=a.b": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"file\", \"names\": [\"name\"], \"values\": [\"a.b\"]}"
+ },
+ "url: file name=..": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"file\", \"names\": [\"name\"], \"values\": [\"..\"]}"
+ },
+ "url: file name=.": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"file\", \"names\": [\"name\"], \"values\": [\".\"]}"
+ },
+ "url: file format=xml": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"file\", \"names\": [\"format\"], \"values\": [\"xml\"]}"
+ },
+ "url: file name=a format=.": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"file\", \"names\": [\"name\", \"format\"], \"values\": [\"a\", \".\"]}"
+ },
+ "url: important ": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"important\", \"names\": [], \"values\": []}"
+ },
+ "url: important page=1": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"important\", \"names\": [\"page\"], \"values\": [\"1\"]}"
+ },
+ "url: important page=2": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"important\", \"names\": [\"page\"], \"values\": [\"2\"]}"
+ },
+ "url: important page=": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"important\", \"names\": [\"page\"], \"values\": [\"\"]}"
+ },
+ "url: middle ": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"middle\", \"names\": [], \"values\": []}"
+ },
+ "url: middle second=b": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"middle\", \"names\": [\"second\"], \"values\": [\"b\"]}"
+ },
+ "url: middle second=c": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"middle\", \"names\": [\"second\"], \"values\": [\"c\"]}"
+ },
+ "url: middle first=z": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"middle\", \"names\": [\"first\"], \"values\": [\"z\"]}"
+ },
+ "url: middle first=": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"middle\", \"names\": [\"first\"], \"values\": [\"\"]}"
+ },
+ "url: middle first=a second=b q=\u00e9": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"middle\", \"names\": [\"first\", \"second\", \"q\"], \"values\": [\"a\", \"b\", \"\u00e9\"]}"
+ },
+ "url: free ": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"free\", \"names\": [], \"values\": []}"
+ },
+ "url: free text=none": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"free\", \"names\": [\"text\"], \"values\": [\"none\"]}"
+ },
+ "url: free text=": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"free\", \"names\": [\"text\"], \"values\": [\"\"]}"
+ },
+ "url: free text=a/b": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"free\", \"names\": [\"text\"], \"values\": [\"a/b\"]}"
+ },
+ "url: free text=/": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"free\", \"names\": [\"text\"], \"values\": [\"/\"]}"
+ },
+ "url: free text=../a": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"free\", \"names\": [\"text\"], \"values\": [\"../a\"]}"
+ },
+ "url: free text=None": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"free\", \"names\": [\"text\"], \"values\": [\"None\"]}"
+ },
+ "url: nothing ": {
+  "method": "POST",
+  "uri": "/check/urls",
+  "headers": {
+   "Accept": "application/json",
+   "Content-Type": "application/json"
+  },
+  "body": "{\"route\": \"nothing\", \"names\": [], \"values\": []}"
  }
 }

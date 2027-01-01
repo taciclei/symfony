@@ -2469,5 +2469,930 @@
             "cache-control": "no-cache, private"
         },
         "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":400,\"detail\":\"Bad Request\"}"
+    },
+    "optional: posts": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "1"
+    },
+    "optional: posts/": {
+        "status": 301,
+        "headers": {
+            "location": "http://localhost/check/posts",
+            "content-type": "text/html; charset=utf-8"
+        },
+        "body": "<!DOCTYPE html>\n<html>\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta http-equiv=\"refresh\" content=\"0;url='http://localhost/check/posts'\" />\n\n        <title>Redirecting to http://localhost/check/posts</title>\n    </head>\n    <body>\n        Redirecting to <a href=\"http://localhost/check/posts\">http://localhost/check/posts</a>.\n    </body>\n</html>"
+    },
+    "optional: posts//": {
+        "status": 301,
+        "headers": {
+            "location": "http://localhost/check/posts",
+            "content-type": "text/html; charset=utf-8"
+        },
+        "body": "<!DOCTYPE html>\n<html>\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta http-equiv=\"refresh\" content=\"0;url='http://localhost/check/posts'\" />\n\n        <title>Redirecting to http://localhost/check/posts</title>\n    </head>\n    <body>\n        Redirecting to <a href=\"http://localhost/check/posts\">http://localhost/check/posts</a>.\n    </body>\n</html>"
+    },
+    "optional: posts/1": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "1"
+    },
+    "optional: posts/2": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "2"
+    },
+    "optional: posts/2/": {
+        "status": 301,
+        "headers": {
+            "location": "http://localhost/check/posts/2",
+            "content-type": "text/html; charset=utf-8"
+        },
+        "body": "<!DOCTYPE html>\n<html>\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta http-equiv=\"refresh\" content=\"0;url='http://localhost/check/posts/2'\" />\n\n        <title>Redirecting to http://localhost/check/posts/2</title>\n    </head>\n    <body>\n        Redirecting to <a href=\"http://localhost/check/posts/2\">http://localhost/check/posts/2</a>.\n    </body>\n</html>"
+    },
+    "optional: posts/a": {
+        "status": 405,
+        "headers": {
+            "vary": "Accept",
+            "allow": "PUT",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":405,\"detail\":\"Method Not Allowed\"}"
+    },
+    "optional: posts/a/": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: posts/007": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "7"
+    },
+    "optional: postsa": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: archive": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[2026,null,null]"
+    },
+    "optional: archive/": {
+        "status": 301,
+        "headers": {
+            "location": "http://localhost/check/archive",
+            "content-type": "text/html; charset=utf-8"
+        },
+        "body": "<!DOCTYPE html>\n<html>\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta http-equiv=\"refresh\" content=\"0;url='http://localhost/check/archive'\" />\n\n        <title>Redirecting to http://localhost/check/archive</title>\n    </head>\n    <body>\n        Redirecting to <a href=\"http://localhost/check/archive\">http://localhost/check/archive</a>.\n    </body>\n</html>"
+    },
+    "optional: archive/2025": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[2025,null,null]"
+    },
+    "optional: archive/2025/": {
+        "status": 301,
+        "headers": {
+            "location": "http://localhost/check/archive/2025",
+            "content-type": "text/html; charset=utf-8"
+        },
+        "body": "<!DOCTYPE html>\n<html>\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta http-equiv=\"refresh\" content=\"0;url='http://localhost/check/archive/2025'\" />\n\n        <title>Redirecting to http://localhost/check/archive/2025</title>\n    </head>\n    <body>\n        Redirecting to <a href=\"http://localhost/check/archive/2025\">http://localhost/check/archive/2025</a>.\n    </body>\n</html>"
+    },
+    "optional: archive/2025/3": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[2025,3,null]"
+    },
+    "optional: archive/2025/3/": {
+        "status": 301,
+        "headers": {
+            "location": "http://localhost/check/archive/2025/3",
+            "content-type": "text/html; charset=utf-8"
+        },
+        "body": "<!DOCTYPE html>\n<html>\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta http-equiv=\"refresh\" content=\"0;url='http://localhost/check/archive/2025/3'\" />\n\n        <title>Redirecting to http://localhost/check/archive/2025/3</title>\n    </head>\n    <body>\n        Redirecting to <a href=\"http://localhost/check/archive/2025/3\">http://localhost/check/archive/2025/3</a>.\n    </body>\n</html>"
+    },
+    "optional: archive/2025/3/live": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[2025,3,\"live\"]"
+    },
+    "optional: archive/2025/3/x": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: archive/2025/3/live/": {
+        "status": 301,
+        "headers": {
+            "location": "http://localhost/check/archive/2025/3/live",
+            "content-type": "text/html; charset=utf-8"
+        },
+        "body": "<!DOCTYPE html>\n<html>\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta http-equiv=\"refresh\" content=\"0;url='http://localhost/check/archive/2025/3/live'\" />\n\n        <title>Redirecting to http://localhost/check/archive/2025/3/live</title>\n    </head>\n    <body>\n        Redirecting to <a href=\"http://localhost/check/archive/2025/3/live\">http://localhost/check/archive/2025/3/live</a>.\n    </body>\n</html>"
+    },
+    "optional: archive/2025//live": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: archive//3": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: archive/x": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: archive/2025/x": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: archive/2025/3/live/1": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: files/a": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[\"a\",\"json\"]"
+    },
+    "optional: files/a.xml": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[\"a\",\"xml\"]"
+    },
+    "optional: files/a.b.xml": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[\"a\",\"b.xml\"]"
+    },
+    "optional: files/a.": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: files/.xml": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: files/a/": {
+        "status": 301,
+        "headers": {
+            "location": "http://localhost/check/files/a",
+            "content-type": "text/html; charset=utf-8"
+        },
+        "body": "<!DOCTYPE html>\n<html>\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta http-equiv=\"refresh\" content=\"0;url='http://localhost/check/files/a'\" />\n\n        <title>Redirecting to http://localhost/check/files/a</title>\n    </head>\n    <body>\n        Redirecting to <a href=\"http://localhost/check/files/a\">http://localhost/check/files/a</a>.\n    </body>\n</html>"
+    },
+    "optional: files/a.xml/": {
+        "status": 301,
+        "headers": {
+            "location": "http://localhost/check/files/a.xml",
+            "content-type": "text/html; charset=utf-8"
+        },
+        "body": "<!DOCTYPE html>\n<html>\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta http-equiv=\"refresh\" content=\"0;url='http://localhost/check/files/a.xml'\" />\n\n        <title>Redirecting to http://localhost/check/files/a.xml</title>\n    </head>\n    <body>\n        Redirecting to <a href=\"http://localhost/check/files/a.xml\">http://localhost/check/files/a.xml</a>.\n    </body>\n</html>"
+    },
+    "optional: files": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: files/": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: important": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: important/": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: important/1": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "1"
+    },
+    "optional: important/3": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "3"
+    },
+    "optional: middle/a/x": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[\"a\",\"b\"]"
+    },
+    "optional: middle/a/x/": {
+        "status": 301,
+        "headers": {
+            "location": "http://localhost/check/middle/a/x",
+            "content-type": "text/html; charset=utf-8"
+        },
+        "body": "<!DOCTYPE html>\n<html>\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta http-equiv=\"refresh\" content=\"0;url='http://localhost/check/middle/a/x'\" />\n\n        <title>Redirecting to http://localhost/check/middle/a/x</title>\n    </head>\n    <body>\n        Redirecting to <a href=\"http://localhost/check/middle/a/x\">http://localhost/check/middle/a/x</a>.\n    </body>\n</html>"
+    },
+    "optional: middle/a/x/c": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "[\"a\",\"c\"]"
+    },
+    "optional: middle/x": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: middle//x/c": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: free": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"none\""
+    },
+    "optional: free/": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\""
+    },
+    "optional: free//": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/\""
+    },
+    "optional: free///": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/\\/\""
+    },
+    "optional: free/a/b": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"a\\/b\""
+    },
+    "optional: free/a/": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"a\\/\""
+    },
+    "optional: free/%2F": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/\""
+    },
+    "optional: free/a%2F": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"a\\/\""
+    },
+    "optional: free/a//": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"a\\/\\/\""
+    },
+    "optional: %70osts": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "1"
+    },
+    "optional: PUT posts": {
+        "status": 405,
+        "headers": {
+            "vary": "Accept",
+            "allow": "GET",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":405,\"detail\":\"Method Not Allowed\"}"
+    },
+    "optional: PUT posts/": {
+        "status": 404,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":404,\"detail\":\"Not Found\"}"
+    },
+    "optional: PUT posts/1": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"1\""
+    },
+    "optional: PUT posts/a": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"a\""
+    },
+    "optional: POST posts": {
+        "status": 405,
+        "headers": {
+            "vary": "Accept",
+            "allow": "GET",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":405,\"detail\":\"Method Not Allowed\"}"
+    },
+    "optional: POST posts/1": {
+        "status": 405,
+        "headers": {
+            "vary": "Accept",
+            "allow": "GET, PUT",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":405,\"detail\":\"Method Not Allowed\"}"
+    },
+    "optional: POST posts/a": {
+        "status": 405,
+        "headers": {
+            "vary": "Accept",
+            "allow": "PUT",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":405,\"detail\":\"Method Not Allowed\"}"
+    },
+    "optional: HEAD posts/": {
+        "status": 301,
+        "headers": {
+            "location": "http://localhost/check/posts",
+            "content-type": "text/html; charset=utf-8"
+        },
+        "body": ""
+    },
+    "optional: HEAD posts": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": ""
+    },
+    "optional: DELETE archive/2025": {
+        "status": 405,
+        "headers": {
+            "vary": "Accept",
+            "allow": "GET",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":405,\"detail\":\"Method Not Allowed\"}"
+    },
+    "optional: POST free/": {
+        "status": 405,
+        "headers": {
+            "vary": "Accept",
+            "allow": "GET",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":405,\"detail\":\"Method Not Allowed\"}"
+    },
+    "optional: GET posts/?a=b": {
+        "status": 301,
+        "headers": {
+            "location": "http://localhost/check/posts?a=b",
+            "content-type": "text/html; charset=utf-8"
+        },
+        "body": "<!DOCTYPE html>\n<html>\n    <head>\n        <meta charset=\"UTF-8\" />\n        <meta http-equiv=\"refresh\" content=\"0;url='http://localhost/check/posts?a=b'\" />\n\n        <title>Redirecting to http://localhost/check/posts?a=b</title>\n    </head>\n    <body>\n        Redirecting to <a href=\"http://localhost/check/posts?a=b\">http://localhost/check/posts?a=b</a>.\n    </body>\n</html>"
+    },
+    "url: posts ": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/posts\""
+    },
+    "url: posts page=1": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/posts\""
+    },
+    "url: posts page=2": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/posts\\/2\""
+    },
+    "url: posts page=01": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/posts\\/01\""
+    },
+    "url: posts page=x": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: posts page=": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: posts q=1": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/posts?q=1\""
+    },
+    "url: posts page=1 q=a b": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/posts?q=a%20b\""
+    },
+    "url: post ": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: post slug=a": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/posts\\/a\""
+    },
+    "url: archive ": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/archive\""
+    },
+    "url: archive year=2026": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/archive\""
+    },
+    "url: archive year=2025": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/archive\\/2025\""
+    },
+    "url: archive month=3": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/archive\\/2026\\/3\""
+    },
+    "url: archive month=": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/archive\""
+    },
+    "url: archive status=live": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: archive month=3 status=live": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/archive\\/2026\\/3\\/live\""
+    },
+    "url: archive year=2025 month= status=": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/archive\\/2025\""
+    },
+    "url: archive year=2026 month=3 status=": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/archive\\/2026\\/3\""
+    },
+    "url: archive year= month=3": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: file name=a": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/files\\/a\""
+    },
+    "url: file name=a format=json": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/files\\/a\""
+    },
+    "url: file name=a format=xml": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/files\\/a.xml\""
+    },
+    "url: file name=a.b": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: file name=..": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: file name=.": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: file format=xml": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: file name=a format=.": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: important ": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/important\\/1\""
+    },
+    "url: important page=1": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/important\\/1\""
+    },
+    "url: important page=2": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/important\\/2\""
+    },
+    "url: important page=": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: middle ": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/middle\\/a\\/x\""
+    },
+    "url: middle second=b": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/middle\\/a\\/x\""
+    },
+    "url: middle second=c": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/middle\\/a\\/x\\/c\""
+    },
+    "url: middle first=z": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/middle\\/z\\/x\""
+    },
+    "url: middle first=": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: middle first=a second=b q=é": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/middle\\/a\\/x?q=%C3%A9\""
+    },
+    "url: free ": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/free\""
+    },
+    "url: free text=none": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/free\""
+    },
+    "url: free text=": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/free\\/\""
+    },
+    "url: free text=a/b": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/free\\/a\\/b\""
+    },
+    "url: free text=/": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/free\\/\\/\""
+    },
+    "url: free text=../a": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
+    },
+    "url: free text=None": {
+        "status": 200,
+        "headers": {
+            "cache-control": "no-cache, private",
+            "content-type": "application/json"
+        },
+        "body": "\"\\/check\\/free\\/None\""
+    },
+    "url: nothing ": {
+        "status": 500,
+        "headers": {
+            "vary": "Accept",
+            "content-type": "application/problem+json",
+            "cache-control": "no-cache, private"
+        },
+        "body": "{\"type\":\"https:\\/\\/tools.ietf.org\\/html\\/rfc2616#section-10\",\"title\":\"An error occurred\",\"status\":500,\"detail\":\"Internal Server Error\"}"
     }
 }

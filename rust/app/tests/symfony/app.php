@@ -207,6 +207,16 @@ final class Rules
     ) {
     }
 }
+final class Target
+{
+    /**
+     * @param string[] $names
+     * @param string[] $values
+     */
+    public function __construct(public readonly string $route, public readonly array $names = [], public readonly array $values = [])
+    {
+    }
+}
 final class Holder
 {
     public function __construct(public readonly Money $price)
@@ -255,6 +265,54 @@ class Check extends AbstractController
     public function rulesQuery(#[MapQueryString] Rules $rules): JsonResponse
     {
         return $this->json($rules);
+    }
+
+    #[Route('/check/posts/{page}', name: 'posts', defaults: ['page' => 1], requirements: ['page' => '\d+'], methods: 'GET')]
+    public function posts(int $page): JsonResponse
+    {
+        return $this->json($page);
+    }
+
+    #[Route('/check/posts/{slug}', name: 'post', methods: 'PUT')]
+    public function post(string $slug): JsonResponse
+    {
+        return $this->json($slug);
+    }
+
+    #[Route('/check/archive/{year}/{month}/{status}', name: 'archive', defaults: ['year' => 2026, 'month' => null, 'status' => null], methods: 'GET')]
+    public function archive(int $year, ?int $month, ?Status $status): JsonResponse
+    {
+        return $this->json([$year, $month, $status]);
+    }
+
+    #[Route('/check/files/{name}.{format}', name: 'file', defaults: ['format' => 'json'], methods: 'GET')]
+    public function document(string $name, string $format): JsonResponse
+    {
+        return $this->json([$name, $format]);
+    }
+
+    #[Route('/check/important/{!page}', name: 'important', defaults: ['page' => 1], methods: 'GET')]
+    public function important(int $page): JsonResponse
+    {
+        return $this->json($page);
+    }
+
+    #[Route('/check/middle/{first}/x/{second}', name: 'middle', defaults: ['first' => 'a', 'second' => 'b'], methods: 'GET')]
+    public function middle(string $first, string $second): JsonResponse
+    {
+        return $this->json([$first, $second]);
+    }
+
+    #[Route('/check/free/{text}', name: 'free', defaults: ['text' => 'none'], requirements: ['text' => '.*'], methods: 'GET')]
+    public function free(string $text): JsonResponse
+    {
+        return $this->json($text);
+    }
+
+    #[Route('/check/urls', name: 'urls', methods: 'POST')]
+    public function urls(#[MapRequestPayload] Target $target): JsonResponse
+    {
+        return $this->json($this->generateUrl($target->route, array_combine($target->names, $target->values)));
     }
 
     #[Route('/check/items/{number}', name: 'item', methods: 'GET')]
@@ -356,7 +414,7 @@ class Kernel extends Base
 
     protected function configureContainer(ContainerConfigurator $c): void
     {
-        $c->extension('framework', ['secret' => 'essai', 'http_method_override' => false, 'handle_all_throwables' => true, 'php_errors' => ['log' => false], 'router' => ['utf8' => true], 'serializer' => ['enabled' => true], 'validation' => ['enabled' => true], 'property_info' => ['enabled' => true], 'cache' => ['app' => 'cache.adapter.filesystem']]);
+        $c->extension('framework', ['secret' => 'essai', 'http_method_override' => false, 'handle_all_throwables' => true, 'php_errors' => ['log' => false], 'router' => ['utf8' => true, 'strict_requirements' => true], 'serializer' => ['enabled' => true], 'validation' => ['enabled' => true], 'property_info' => ['enabled' => true], 'cache' => ['app' => 'cache.adapter.filesystem']]);
         $c->extension('security', ['providers' => ['m' => ['memory' => ['users' => ['ada' => ['roles' => ['ROLE_API']], 'bob' => ['roles' => ['ROLE_USER']]]]]], 'firewalls' => ['api' => ['pattern' => '^/api', 'stateless' => true, 'provider' => 'm', 'access_token' => ['token_handler' => TokenHandler::class]]], 'access_control' => [['path' => '^/api', 'roles' => 'ROLE_API']]]);
         $s = $c->services()->defaults()->autowire()->autoconfigure();
         $s->set(TokenHandler::class);

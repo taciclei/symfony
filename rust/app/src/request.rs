@@ -37,7 +37,7 @@ pub struct Request {
     /// The path as the client wrote it, for a redirection.
     pub(crate) encoded_path: String,
     pub(crate) route: Option<&'static str>,
-    pub(crate) parameters: Vec<String>,
+    pub(crate) parameters: Vec<Option<String>>,
     pub(crate) user: Option<User>,
     /// The memory of the values of the body and of the query string, until the
     /// request ends.

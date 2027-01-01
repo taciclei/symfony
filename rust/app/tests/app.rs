@@ -311,6 +311,24 @@ fn a_wrong_constraint_fails_before_the_first_request() {
 }
 
 #[tokio::test]
+async fn a_null_parameter_needs_an_option() {
+    let app = App::new(())
+        .route(Route::get("a", "/a/{b}", async |Path(b): Path<Option<i64>>| Json(b)).optional("b"))
+        .route(Route::get("c", "/c/{b}", async |Path(b): Path<i64>| Json(b)).optional("b"));
+    for (path, status, body) in [
+        ("/a", 200, "null"),
+        ("/a/7", 200, "7"),
+        ("/a/x", 404, ""),
+        ("/c/7", 200, "7"),
+        ("/c", 500, ""),
+    ] {
+        let response = app.handle(get(path)).await;
+        assert_eq!(response.status.as_u16(), status, "{path}");
+        assert!(status != 200 || text(&response) == body, "{path}");
+    }
+}
+
+#[tokio::test]
 async fn a_structure_can_contain_itself() {
     fn count(folder: &Folder) -> usize {
         1 + folder.folders.iter().map(count).sum::<usize>()

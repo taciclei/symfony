@@ -128,6 +128,24 @@ payload! {
     }
 }
 
+payload! {
+    /// The name of a route and its parameters.
+    struct Target {
+        route: String,
+        names: Vec<String> = Vec::new(),
+        values: Vec<String> = Vec::new(),
+    }
+}
+
+async fn url(
+    urls: Urls,
+    MapRequestPayload(target): MapRequestPayload<Target>,
+) -> Result<Json<String>, Error> {
+    let names = target.names.iter().map(String::as_str);
+    let parameters: Vec<_> = names.zip(&target.values).collect();
+    Ok(Json(urls.generate(&target.route, &parameters[..])?))
+}
+
 async fn id(
     urls: Urls,
     Path((id, status, level)): Path<(Uuid, Status, Level)>,
@@ -211,6 +229,65 @@ fn app() -> App<shop::Products> {
             "/check/rules",
             async |MapQueryString(rules): MapQueryString<Rules>| Json(rules),
         ))
+        .route(
+            Route::get(
+                "posts",
+                "/check/posts/{page}",
+                async |Path(page): Path<i64>| Json(page),
+            )
+            .requirement("page", r"\d+")
+            .default("page", 1),
+        )
+        .route(Route::put(
+            "post",
+            "/check/posts/{slug}",
+            async |Path(slug): Path<String>| Json(slug),
+        ))
+        .route(
+            Route::get(
+                "archive",
+                "/check/archive/{year}/{month}/{status}",
+                async |Path(date): Path<(i64, Option<i64>, Option<Status>)>| Json(date),
+            )
+            .default("year", 2026)
+            .optional("month")
+            .optional("status"),
+        )
+        .route(
+            Route::get(
+                "file",
+                "/check/files/{name}.{format}",
+                async |Path(file): Path<(String, String)>| Json(file),
+            )
+            .default("format", "json"),
+        )
+        .route(
+            Route::get(
+                "important",
+                "/check/important/{!page}",
+                async |Path(page): Path<i64>| Json(page),
+            )
+            .default("page", 1),
+        )
+        .route(
+            Route::get(
+                "middle",
+                "/check/middle/{first}/x/{second}",
+                async |Path(texts): Path<(String, String)>| Json(texts),
+            )
+            .default("first", "a")
+            .default("second", "b"),
+        )
+        .route(
+            Route::get(
+                "free",
+                "/check/free/{text}",
+                async |Path(text): Path<String>| Json(text),
+            )
+            .requirement("text", ".*")
+            .default("text", "none"),
+        )
+        .route(Route::post("urls", "/check/urls", url))
         .route(Route::get(
             "item",
             "/check/items/{number}",

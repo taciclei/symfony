@@ -104,6 +104,7 @@ impl<S: 'static> Route<S> {
                 path,
                 methods: methods.to_vec(),
                 requirements: Vec::new(),
+                defaults: Vec::new(),
             },
             call: Box::new(move |request, services| controller.call(request, services)),
         }
@@ -115,6 +116,24 @@ impl<S: 'static> Route<S> {
     #[must_use]
     pub fn requirement(mut self, parameter: &'static str, expression: &'static str) -> Self {
         self.definition.requirements.push((parameter, expression));
+        self
+    }
+
+    /// The value of a parameter that the path does not have: with 1 for `page`,
+    /// `/posts/{page}` also accepts `/posts`. Only the last parameters can be left
+    /// out. A generated URL leaves out the ones that have this value, unless the
+    /// path writes `{!page}`.
+    #[must_use]
+    pub fn default(mut self, parameter: &'static str, value: impl ToString) -> Self {
+        let value = Some(value.to_string());
+        self.definition.defaults.push((parameter, value));
+        self
+    }
+
+    /// A parameter whose default value is null: the controller needs an `Option`.
+    #[must_use]
+    pub fn optional(mut self, parameter: &'static str) -> Self {
+        self.definition.defaults.push((parameter, None));
         self
     }
 }

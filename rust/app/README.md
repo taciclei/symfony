@@ -74,6 +74,7 @@ async fn main() -> std::io::Result<()> {
 | --- | --- |
 | `#[Route]`, requirements, names | `Route::get()`, `post()`, `put()`, `patch()`, `delete()`, `requirement()` |
 | `generateUrl('list', ['page' => 2, 'sort' => 'name'])` | `urls.generate("list", (("page", 2), ("sort", "name")))` |
+| `#[Route(defaults: ['page' => 1])]`, and a null default value | `default("page", 1)`, `optional("page")` |
 | `#[MapRequestPayload]`, `#[MapQueryString]` | the arguments of the same names |
 | A class with promoted properties and constraints | `payload!` |
 | Autowired services | `State<S>` |
@@ -141,6 +142,8 @@ original Symfony. The differences are on purpose:
   `\p{Greek}` has a few characters less than with PHP.
 - **Some constraints accept fewer types.** With Symfony, `Regex` also reads a number, and
   `GreaterThan` also compares two dates or two texts. This does not compile here.
+- **`default()` and `optional()` are only for the parameters of the path**, and the path does not
+  read `{page?1}` nor `{page<\d+>}`: this panics when the application starts.
 - **Every text is UTF-8.** The other bytes of a query string become `U+FFFD`, and a
   form with raw ones is a 400.
 - **`Urls` is always strict**, as Symfony is in debug mode: a wrong parameter is an
@@ -340,7 +343,7 @@ the writes of the file, and not the code of PDO or `rusqlite`.
 
 ## What is missing
 
-Other constraints, groups and translations; optional parameters, hosts and
+Other constraints, groups and translations; hosts and
 conditions of routes; unions, time zones and other identifiers than `Uuid` in a
 payload; dates in the comparisons; XML, CSV and
 multipart bodies; sessions and other authenticators; configuration files, logs,
