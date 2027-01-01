@@ -13,6 +13,9 @@
 //
 // SYMFONY=<src of Symfony> VENDOR=<vendor/autoload.php> CACHE=<directory> SHOP_DATABASE=<file>
 //
+// SHOP_DATABASE=mysql:host=127.0.0.1;dbname=shop;charset=utf8mb4 uses MariaDB instead of SQLite,
+// with SHOP_USER and SHOP_PASSWORD, as examples/shop_mysql.
+//
 // VENDOR gives the packages that are not in SYMFONY, such as psr/log.
 $source = getenv('SYMFONY');
 $loader = require getenv('VENDOR');

@@ -18,10 +18,10 @@ namespace Shop;
  * The connection and its prepared statements stay open between two requests, as
  * the service stays in a worker.
  */
-final class Products
+class Products
 {
     private const PRODUCTS = "SELECT id, name, amount, currency, created_at, active, (SELECT group_concat(name, ',' ORDER BY position) FROM tags WHERE product_id = products.id) FROM products ";
-    private const ONE = self::PRODUCTS.'WHERE id = :id';
+    protected const ONE = self::PRODUCTS.'WHERE id = :id';
     private const BY_NAME = self::PRODUCTS.'ORDER BY name, id LIMIT :limit OFFSET (:page - 1) * :limit';
     private const BY_PRICE = self::PRODUCTS.'ORDER BY amount, id LIMIT :limit OFFSET (:page - 1) * :limit';
     private const ORDER = 'INSERT INTO orders (email, note) VALUES (:email, :note)';
@@ -30,10 +30,11 @@ final class Products
     private \PDO $connection;
     /** @var array<string, \PDOStatement> */
     private array $statements = [];
+    private static ?\DateTimeZone $utc = null;
 
     public function get(int $id): ?Product
     {
-        $rows = $this->run(self::ONE, ['id' => $id])->fetchAll(\PDO::FETCH_NUM);
+        $rows = $this->run(static::ONE, ['id' => $id])->fetchAll(\PDO::FETCH_NUM);
 
         return $rows ? self::read($rows[0]) : null;
     }
@@ -41,9 +42,7 @@ final class Products
     /** @return Product[] */
     public function page(Filter $filter): array
     {
-        $rows = $this->run('price' === $filter->sort ? self::BY_PRICE : self::BY_NAME, ['limit' => $filter->limit, 'page' => $filter->page]);
-
-        return array_map(self::read(...), $rows->fetchAll(\PDO::FETCH_NUM));
+        return array_map(self::read(...), $this->rows($filter)->fetchAll(\PDO::FETCH_NUM));
     }
 
     public function save(Order $order): int
@@ -65,17 +64,25 @@ final class Products
         return $id;
     }
 
-    private function connection(): \PDO
+    protected function rows(Filter $filter): \PDOStatement
     {
-        if (!isset($this->connection)) {
-            $this->connection = new \PDO('sqlite:'.getenv('SHOP_DATABASE'), options: [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]);
-            $this->connection->exec('PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-        }
-
-        return $this->connection;
+        return $this->run('price' === $filter->sort ? self::BY_PRICE : self::BY_NAME, ['limit' => $filter->limit, 'page' => $filter->page]);
     }
 
-    private function run(string $sql, array $parameters): \PDOStatement
+    protected function connect(): \PDO
+    {
+        $connection = new \PDO('sqlite:'.getenv('SHOP_DATABASE'), options: [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]);
+        $connection->exec('PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+
+        return $connection;
+    }
+
+    private function connection(): \PDO
+    {
+        return $this->connection ??= $this->connect();
+    }
+
+    protected function run(string $sql, array $parameters): \PDOStatement
     {
         $statement = $this->statements[$sql] ??= $this->connection()->prepare($sql);
         foreach ($parameters as $name => $value) {
@@ -94,6 +101,6 @@ final class Products
     {
         [$id, $name, $amount, $currency, $createdAt, $active, $tags] = $row;
 
-        return new Product($id, $name, new Money($amount, $currency), new \DateTimeImmutable($createdAt), null === $tags ? [] : explode(',', $tags), (bool) $active);
+        return new Product($id, $name, new Money($amount, $currency), new \DateTimeImmutable($createdAt, self::$utc ??= new \DateTimeZone('UTC')), null === $tags ? [] : explode(',', $tags), (bool) $active);
     }
 }

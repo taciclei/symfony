@@ -69,6 +69,7 @@ async fn main() -> std::io::Result<()> {
 `examples/shop` is a complete example: `cargo run --release --example shop`.
 `examples/shop_sqlite` is the same API with a database. SQLite blocks its thread, so
 `store.rs` gives a thread to each connection, away from the threads of the network.
+`examples/shop_mysql` is the same API with MariaDB, on the network.
 
 | Symfony | Here |
 | --- | --- |
@@ -393,8 +394,7 @@ With the queries, a request takes 5 to 8 times less processor than with Symfony,
 requests that do almost nothing. The invalid order does not use the database.
 
 **SQLite is a file on the same machine. A database on the network makes the
-difference smaller again**, because each request then waits for it, whatever the
-language. This was not measured.
+difference smaller again**, as the next section shows.
 
 What else these numbers depend on:
 
@@ -416,6 +416,104 @@ What else these numbers depend on:
 The part of SQLite comes from samples of the stacks in one more round, so it is less
 precise than the rest: a few hundred samples for some lines. It includes the reads and
 the writes of the file, and not the code of PDO or `rusqlite`.
+
+### With a database on the network
+
+1 January 2027, the same machine, MariaDB 11.8.2 and `benchmarks/mysql.py`. The database
+runs on this machine too. A small relay, `examples/relay.rs`, gives its answers later, as a
+longer network does: a round trip takes 0.02 ms without it, then about 0.6 ms and 2.2 ms.
+These are the three distances below. Both sides send exactly the same commands, which the
+log of the database confirms: one for a list or a product, and six for an order (the start of
+the transaction, four rows, and the commit). Everywhere: TCP without TLS, connections
+that stay open, statements prepared by the server, `REPEATABLE READ`, and a log that InnoDB
+writes at each commit and flushes each second. PHP uses PDO, without Doctrine.
+
+**With as many connections to the database, the requests per second become almost the same
+when the database is far.** Here, 16 clients, and 16 PHP workers or 16 connections; median
+of 5 rounds:
+
+| Request | Round trip | Symfony, req/s | extension | library | Symfony, median ms | extension | library | Symfony, 99th | extension | library |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| List of 30 | 0.02 ms | 8780 | 17889 | 23070 | 1.45 | 0.84 | 0.67 | 4.83 | 1.93 | 1.28 |
+| | 0.6 ms | 7399 | 13815 | 17346 | 2.06 | 1.14 | 0.91 | 4.00 | 1.54 | 1.22 |
+| | 2.2 ms | 4482 | 6393 | 6956 | 3.62 | 2.48 | 2.29 | 4.60 | 2.85 | 2.50 |
+| Product | 0.02 ms | 26871 | 34484 | 60989 | 0.57 | 0.45 | 0.25 | 1.15 | 0.80 | 0.41 |
+| | 0.6 ms | 16062 | 18077 | 22307 | 0.98 | 0.87 | 0.71 | 1.33 | 1.14 | 0.85 |
+| | 2.2 ms | 6465 | 6619 | 6823 | 2.47 | 2.43 | 2.35 | 2.78 | 2.65 | 2.51 |
+| New order | 0.02 ms | 12182 | 14531 | 17089 | 1.20 | 1.06 | 0.92 | 4.35 | 2.01 | 1.32 |
+| | 0.6 ms | 3829 | 3998 | 4201 | 4.15 | 3.97 | 3.78 | 4.72 | 4.47 | 4.27 |
+| | 2.2 ms | 1156 | 1168 | 1180 | 13.80 | 13.66 | 13.49 | 15.15 | 14.44 | 14.50 |
+| Invalid order | no query | 23968 | 33979 | 145003 | 0.58 | 0.42 | 0.11 | 1.88 | 1.14 | 0.20 |
+
+What a user of the API would see:
+
+- **Nothing, for a new order with a far database**: 2% more requests per second than
+  Symfony at 2.2 ms, and 10% at 0.6 ms. The order waits six times for the network, and
+  the language does not change that. Fewer round trips would.
+- **Almost nothing, for one product at 2.2 ms**: 6% more requests per second, and 0.1 ms less.
+- The list keeps a difference with Symfony, 1.6 times at 2.2 ms, because Symfony takes 0.9 ms of
+  processor to write it. **With the extension, this difference is only 9%.**
+
+The processor time of the server does not depend on the distance, so it keeps its difference.
+It matters for the size of the machine, and not for the time of one answer. The last column
+is the processor time of MariaDB for the same request to the library: it is as large as the one
+of the library, or larger. In µs, at 0.02, 0.6 and 2.2 ms:
+
+| Request | Symfony | with the extension | this library | MariaDB |
+| --- | ---: | ---: | ---: | ---: |
+| List of 30 | 910, 947, 859 | 257, 273, 238 | 79, 87, 67 | 288, 177, 126 |
+| Product | 256, 260, 236 | 170, 175, 161 | 46, 43, 41 | 54, 45, 42 |
+| New order | 473, 439, 414 | 313, 287, 271 | 141, 131, 135 | 227, 164, 152 |
+| Invalid order | 359, 363, 357 | 248, 248, 242 | 22, 22, 22 | 0 |
+
+So an order takes 3 times less processor than with Symfony, and 2 times less than with the
+extension.
+
+**The number of connections decides the rest.** A PHP worker waits with its query, so more
+requests at the same time need more workers, and their memory. At 2.2 ms, with 16 clients for
+the first line and 64 for the others:
+
+| Workers or connections | Product, req/s: Symfony | extension | library | Order, req/s: Symfony | extension | library | Memory, MiB: Symfony | extension | library |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 1650 | 1678 | 1754 | 291 | 294 | 295 | 133 | 146 | 9 |
+| 16 | 6581 | 6792 | 7056 | 1167 | 1181 | 1190 | 400 | 448 | 118 |
+| 64 | 19763 | 23527 | 28257 | 4696 | 4784 | 4915 | 1415 | 1628 | 79 |
+
+On each line, the orders are the same: this library is not faster with 4 connections than PHP with 4
+workers, and 16 workers do 4 times more than it. It can have 64 connections without 64
+processes, and that is its advantage here. The memory of the PHP workers counts the shared
+OPcache several times. The one of the library was 9 to 118 MiB in all these measurements:
+after many invalid orders, macOS still counts pages that the program has freed, and only
+0.2 MiB was really allocated.
+
+The requests without a query do not wait for the ones that have one. This is the median time of
+an invalid order, in ms, from four more clients, while the others send valid orders at 2.2 ms:
+
+| Other clients, workers or connections | Symfony | with the extension | this library |
+| --- | ---: | ---: | ---: |
+| 16, 4 | 45.9 | 50.4 | 0.06 |
+| 16, 16 | 1.5 | 1.2 | 0.06 |
+| 64, 16 | 42.0 | 41.4 | 0.06 |
+| 64, 64 | 0.9 | 0.7 | 0.08 |
+
+With enough PHP workers, this difference is under 2 ms too.
+
+What these numbers do not say:
+
+- The database, the relay, the clients and the servers share 10 cores. At 0.02 ms they
+  compete for them, so the processor time is safer than the requests per second.
+- The relay adds a fixed delay. A real network also varies, loses packets and encrypts. The
+  relay alone passes about 69000 round trips per second with 64 connections. The orders of
+  the library with 64 connections at 0.6 ms need 63000 of them, so this case was measured
+  but is not in the tables: the relay limits it.
+- With `innodb_flush_log_at_trx_commit = 1` (`--durable`), the orders at 0.02 ms were not
+  clearly slower: 11643, 13659 and 16799 per second. macOS does not wait for the disk in
+  `fsync()`. A server that does makes the difference smaller again.
+- The driver is [`mysql_async`](https://crates.io/crates/mysql_async), under the MIT or the
+  Apache 2.0 license, because a connection that waits for the network then needs no thread.
+  A blocking driver with its threads, as in `examples/shop_sqlite`, was not measured. If a
+  request ends before its query, this driver closes the connection, so the next request has to
+  open another one.
 
 ## What is missing
 
@@ -453,3 +551,17 @@ Everything that they make is in `target/sqlite`. They compile one SQLite from th
 of `libsqlite3-sys`, with the option of `.cargo/config.toml`, and the four servers load it:
 this needs a PHP whose SQLite is a shared library. `SAMPLE=1` adds the part of SQLite, on
 macOS only. They were not tried on Linux.
+
+The same commands with MariaDB. They start a private server in `target/mysql`, with its own
+port, so they need its programs but not a running database:
+
+```console
+$ python3 benchmarks/mysql.py compare --symfony <symfony> --server symfony-server --extension symfony_rust.so --requests 10000 --seed 1
+$ python3 benchmarks/mysql.py measure --symfony <symfony> --server symfony-server --extension symfony_rust.so
+$ python3 benchmarks/mysql.py relay
+```
+
+`compare` also compares the commands that the database receives, and runs
+`tests/shop_mysql.rs`, which `cargo test` ignores. `measure` takes more than an hour: it
+measures again when other programs use more than two processors. `relay` measures the delays
+that the relay really adds.

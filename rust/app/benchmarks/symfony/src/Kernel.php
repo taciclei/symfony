@@ -69,7 +69,7 @@ final class Kernel extends BaseKernel
 
         $services = $container->services()->defaults()->autowire()->autoconfigure();
         $services->set(TokenHandler::class);
-        $services->set(Products::class);
+        $services->set(Products::class, str_starts_with(getenv('SHOP_DATABASE'), 'mysql:') ? MysqlProducts::class : Products::class);
         $services->set(Api::class)->tag('controller.service_arguments')->public();
         $services->set('logger', NullLogger::class);
     }
