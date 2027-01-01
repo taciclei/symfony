@@ -17,7 +17,11 @@ use Symfony\Component\HttpFoundation\Session\SessionInterface;
 use function symfony_rust_session_get as readRequestSession;
 use function symfony_rust_session_has as hasRequestSession;
 
-if (!trait_exists(RequestSessionMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1')) {
+    require_once __DIR__.'/PhpMethods.php';
+}
+
+if ((\defined('SYMFONY_RUST_ABI_1') || \defined('SYMFONY_RUST_TRAITS_0')) && !trait_exists(RequestSessionMethods::class, false)) {
     /** @internal */
     trait RequestSessionMethods
     {

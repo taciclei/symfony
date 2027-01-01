@@ -64,12 +64,14 @@ class HeaderUtils
     private static function scan(string $header, string $separators, ?array &$matches): void
     {
         static $native = \defined('SYMFONY_RUST_ABI_1') && acceptBound('scan');
-        static $quote = $native ? \preg_quote(...) : preg_quote(...);
-        $quotedSeparators = $quote($separators, '/');
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            static $quote = $native ? \preg_quote(...) : preg_quote(...);
+            $quotedSeparators = $quote($separators, '/');
+        } else {
+            $quotedSeparators = preg_quote($separators, '/');
+        }
 
-        static $match = $native ? \preg_match_all(...) : preg_match_all(...);
-        static $trim = $native ? \trim(...) : trim(...);
-        $match('
+        $pattern = '
             /
                 (?!\s)
                     (?:
@@ -88,7 +90,17 @@ class HeaderUtils
                 \s*
                 (?<separator>['.$quotedSeparators.'])
                 \s*
-            /x', $trim($header), $matches, \PREG_SET_ORDER);
+            /x';
+
+        if (!\defined('SYMFONY_RUST_ABI_1')) {
+            preg_match_all($pattern, trim($header), $matches, \PREG_SET_ORDER);
+
+            return;
+        }
+
+        static $match = $native ? \preg_match_all(...) : preg_match_all(...);
+        static $trim = $native ? \trim(...) : trim(...);
+        $match($pattern, $trim($header), $matches, \PREG_SET_ORDER);
     }
 
     /**
@@ -176,10 +188,14 @@ class HeaderUtils
      */
     public static function unquote(string $s): string
     {
-        static $replace = \defined('SYMFONY_RUST_ABI_1') && acceptBound('item') ? \preg_replace(...) : preg_replace(...);
-
-        /** @var string $result The fixed expression replaces matches in a single string. */
-        $result = $replace('/\\\\(.)|"/', '$1', $s);
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            static $replace = acceptBound('item') ? \preg_replace(...) : preg_replace(...);
+            /** @var string $result The fixed expression replaces matches in a single string. */
+            $result = $replace('/\\\\(.)|"/', '$1', $s);
+        } else {
+            /** @var string $result */
+            $result = preg_replace('/\\\\(.)|"/', '$1', $s);
+        }
 
         return $result;
     }

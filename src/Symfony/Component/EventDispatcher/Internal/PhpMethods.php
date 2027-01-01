@@ -13,8 +13,6 @@ namespace Symfony\Component\EventDispatcher\Internal;
 
 // Without the extension, one file declares these traits: looking for each of
 // them, or for the extension in each method, costs more than their own code.
-// An extension without this constant still supplies most of the traits. The
-// other files of this directory then declare the missing ones.
 if (!\defined('SYMFONY_RUST_ABI_1') && !trait_exists(ArgumentReads::class, false)) {
     /** @internal */
     trait ArgumentReads
@@ -104,4 +102,8 @@ if (!\defined('SYMFONY_RUST_ABI_1') && !trait_exists(ArgumentReads::class, false
             return $this->hasListenersScoped();
         }
     }
+} elseif (!\defined('SYMFONY_RUST_ABI_1') && !\defined('SYMFONY_RUST_TRAITS_0')) {
+    // An extension that is older than its constant supplies most of the traits.
+    // The other files of this directory then declare the missing ones.
+    \define('SYMFONY_RUST_TRAITS_0', true);
 }

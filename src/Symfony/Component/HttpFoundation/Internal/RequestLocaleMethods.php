@@ -14,10 +14,14 @@ namespace Symfony\Component\HttpFoundation\Internal;
 use function symfony_rust_locale_write as writeLocale;
 use function symfony_rust_locale_write_default as writeDefaultLocale;
 
+if (!\defined('SYMFONY_RUST_ABI_1')) {
+    require_once __DIR__.'/PhpMethods.php';
+}
+
 // Preloading and temporary modules use the PHP adapters. A loader can
 // include the file again after the extension has registered the trait.
 // The adapters read $locale from the active setter after PHP type checks.
-if (!trait_exists(RequestLocaleMethods::class, false)) {
+if ((\defined('SYMFONY_RUST_ABI_1') || \defined('SYMFONY_RUST_TRAITS_0')) && !trait_exists(RequestLocaleMethods::class, false)) {
     /** @internal */
     trait RequestLocaleMethods
     {

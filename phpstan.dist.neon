@@ -45,10 +45,20 @@ parameters:
         -
             message: '#^Method Symfony\\Component\\HttpFoundation\\Request\:\:(check|read)\w+Scoped\(\) is unused\.$#'
             path: src/Symfony/Component/HttpFoundation/Request.php
-        # only the traits that OPcache preloads call these private methods
+        # the extension also calls these ones, or the traits that OPcache preloads. PHPStan only reads the traits of PhpMethods.php
         -
-            message: '#^Method Symfony\\Component\\HttpFoundation\\ParameterBag\:\:readPresenceScoped\(\) is unused\.$#'
-            path: src/Symfony/Component/HttpFoundation/ParameterBag.php
+            message: '#^Method Symfony\\Component\\(EventDispatcher\\GenericEvent\:\:(get|has)Argument|HttpFoundation\\(HeaderBag\:\:(initializeHeaders|readDirective)|InputBag\:\:readString|ParameterBag\:\:read(Value|Presence)|ResponseHeaderBag\:\:readDirective))Scoped\(\) is unused\.$#'
+            paths:
+                - src/Symfony/Component/EventDispatcher/GenericEvent.php
+                - src/Symfony/Component/HttpFoundation/HeaderBag.php
+                - src/Symfony/Component/HttpFoundation/InputBag.php
+                - src/Symfony/Component/HttpFoundation/ParameterBag.php
+                - src/Symfony/Component/HttpFoundation/ResponseHeaderBag.php
+        # the trait reads this property only when ResponseHeaderBag uses it
+        -
+            message: '#^Access to an undefined property Symfony\\Component\\HttpFoundation\\HeaderBag\:\:\$computedCacheControl\.$#'
+            path: src/Symfony/Component/HttpFoundation/Internal/PhpMethods.php
+        # only the traits that OPcache preloads call these private methods
         -
             message: '#^Method Symfony\\Component\\HttpFoundation\\RequestStack\:\:readStackSession\(\) is unused\.$#'
             path: src/Symfony/Component/HttpFoundation/RequestStack.php

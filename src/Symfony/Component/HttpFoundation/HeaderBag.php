@@ -25,8 +25,12 @@ use function symfony_rust_response_change as changeResponse;
 use function symfony_rust_response_date_input as responseDateInput;
 
 if (!\defined('SYMFONY_RUST_TRAITS_1')) {
-    require_once __DIR__.'/Internal/CacheControlMethods.php';
-    require_once __DIR__.'/Internal/HeaderBagConstructor.php';
+    if (\defined('SYMFONY_RUST_ABI_1')) {
+        require_once __DIR__.'/Internal/CacheControlMethods.php';
+        require_once __DIR__.'/Internal/HeaderBagConstructor.php';
+    } else {
+        require_once __DIR__.'/Internal/PhpMethods.php';
+    }
 }
 
 /**

@@ -35,6 +35,21 @@ class AttributesRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
+        if (!\defined('SYMFONY_RUST_ABI_1')) {
+            foreach ($this->regexps as $key => $regexp) {
+                $attribute = $request->attributes->get($key);
+                if (!\is_string($attribute)) {
+                    return false;
+                }
+                // "s" and "D" make "." and "$" read newlines the same way as the router
+                if (!preg_match('{'.$regexp.'}sD', $attribute)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         static $plan;
         if (null === $plan || null === $hit = matchRules($this->regexps, $plan, $request)) {
             $hit = $this->prepare($request, $plan);
