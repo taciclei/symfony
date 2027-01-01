@@ -655,6 +655,73 @@ async fn the_values_of_the_bodies_have_a_limit() {
     assert!(accepted.ends_with("\r\n\r\n16000"), "{accepted}");
 }
 
+payload! {
+    struct Described {
+        note: String = "a".repeat(1000),
+        tags: Option<Vec<String>> = Some(vec!["a".repeat(1000)]),
+    }
+}
+
+payload! {
+    struct Descriptions {
+        items: Vec<Described> = Vec::new(),
+        codes: Vec<i64> = Vec::new(),
+        names: Vec<String> = Vec::new(),
+    }
+}
+
+/// The default values and the escape sequences are not in the lists.
+#[tokio::test]
+async fn the_hidden_bytes_of_the_values_have_a_limit() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let count = async |MapRequestPayload(all): MapRequestPayload<Descriptions>| {
+        Json([all.items.len(), all.codes.len(), all.names.len()])
+    };
+    let limits = Limits {
+        values: 1024 * 1024,
+        ..Limits::default()
+    };
+    let app = App::new(()).route(Route::post("count", "/count", count));
+    tokio::spawn(app.serve_with(limits, listener, std::future::pending()));
+    let send = async |body: String| {
+        let size = body.len();
+        let head = format!(
+            "POST /count HTTP/1.1\r\n{END}Content-Type: application/json\r\nContent-Length: {size}\r\n\r\n"
+        );
+        exchange(address, &(head + &body)).await
+    };
+    let items = |count| format!(r#"{{"items":[{}]}}"#, vec!["{}"; count].join(","));
+    let names = |count, start: &str| {
+        let names = (0..count).map(|name| format!(r#""{start}{name}":0"#));
+        let names = names.collect::<Vec<_>>().join(",");
+        format!(r#"{{"codes":{{{names}}}}}"#)
+    };
+    let (escaped, plain) = (r"\u0061".repeat(200), "a".repeat(1200));
+    let texts = |count| {
+        let texts = vec![format!("\"{escaped}\""); count].join(",");
+        format!(r#"{{"names":[{texts}]}}"#)
+    };
+    for (body, expected) in [
+        (items(300), "[300,0,0]"),
+        (names(300, &escaped), "[0,300,0]"),
+        (names(1000, &plain), "[0,1000,0]"),
+        // The same name again and again is there only once.
+        (
+            format!(r#"{{"codes":{{{}"a":0}}}}"#, r#""a":0,"#.repeat(50_000)),
+            "[0,1,0]",
+        ),
+        (texts(500), "[0,0,500]"),
+    ] {
+        let accepted = send(body).await;
+        assert!(accepted.ends_with(expected), "{accepted}");
+    }
+    for large in [items(1000), names(1000, &escaped), texts(1000)] {
+        let refused = send(large).await;
+        assert!(refused.starts_with("HTTP/1.1 413 "), "{refused}");
+    }
+}
+
 /// The answer repeats the wrong text, and takes more bytes than it.
 #[tokio::test]
 async fn the_validation_errors_that_nobody_reads_have_a_limit() {

@@ -75,6 +75,12 @@ pub trait Payload: Sized {
     /// None is the null of PHP.
     fn value(&self) -> Option<&Self::Value>;
 
+    /// The bytes that the value has outside of itself, to count the ones of a
+    /// default value. The others are counted when they are read.
+    fn memory(&self) -> usize {
+        0
+    }
+
     /// Validate the objects inside.
     fn validate(
         &self,
@@ -112,6 +118,20 @@ pub struct Reader {
     share: Option<Arc<Share>>,
     /// Why the server had no memory for a value.
     full: Option<StatusCode>,
+}
+
+/// The memory of a text. The system gives 16 bytes at least.
+fn text_memory(bytes: usize) -> usize {
+    bytes.next_multiple_of(16)
+}
+
+/// The memory of a text that is not borrowed from the request.
+#[allow(clippy::ptr_arg, reason = "a &str does not say who owns it")]
+fn owned(text: &Cow<'_, str>) -> usize {
+    match text {
+        Cow::Borrowed(_) => 0,
+        Cow::Owned(text) => text_memory(text.capacity()),
+    }
 }
 
 /// Ask the server for more than one value at a time.
@@ -301,13 +321,17 @@ impl Payload for String {
         let Input::Text(text) = input else {
             return reader.expect(None, path);
         };
-        // The system gives 16 bytes at least.
-        let bytes = text.len().next_multiple_of(16);
+        // A text with escape sequences has the size that they had.
+        let bytes = owned(&text).max(text_memory(text.len()));
         reader.take(bytes).then(|| text.into_owned())
     }
 
     fn value(&self) -> Option<&Self::Value> {
         Some(self)
+    }
+
+    fn memory(&self) -> usize {
+        text_memory(self.capacity())
     }
 }
 
@@ -370,6 +394,10 @@ impl<T: Payload> Payload for Option<T> {
 
     fn value(&self) -> Option<&T::Value> {
         self.as_ref().and_then(T::value)
+    }
+
+    fn memory(&self) -> usize {
+        self.as_ref().map_or(0, T::memory)
     }
 
     fn validate(
@@ -444,6 +472,10 @@ impl<T: Payload> Payload for Vec<T> {
         Some(self)
     }
 
+    fn memory(&self) -> usize {
+        self.capacity() * size_of::<T>() + self.iter().map(T::memory).sum::<usize>()
+    }
+
     fn validate(
         &self,
         path: Path<'_>,
@@ -470,19 +502,37 @@ fn last_values<'a>(items: Map<'a>, reader: &mut Reader) -> Vec<(Cow<'a, str>, In
 
     let mut positions = HashMap::new();
     let mut unique: Vec<(Cow<'a, str>, Input<'a>)> = Vec::new();
+    // What is free again for the values of the list, which are also counted when
+    // they are read.
+    let mut free = 0;
     for (key, item) in items {
+        let text = match &item {
+            Input::Text(text) => owned(text),
+            _ => 0,
+        };
+        // The names with escape sequences are there twice.
+        let name = owned(&key);
+        if !reader.take(ENTRY + 2 * name + text) {
+            return Vec::new();
+        }
         let position = *positions.entry(key.clone()).or_insert(unique.len());
         match unique.get_mut(position) {
-            Some(known) => known.1 = item,
-            None if reader.take(ENTRY) => reader.push(&mut unique, (key, item)),
-            None => {}
+            Some(known) => {
+                known.1 = item;
+                reader.room += ENTRY + 2 * name;
+                free += text;
+            }
+            None => {
+                reader.push(&mut unique, (key, item));
+                // The table ends with this function.
+                free += ENTRY + name + text;
+            }
         }
         if reader.full.is_some() {
             return Vec::new();
         }
     }
-    // The table ends here, so its memory is free for the values of the list.
-    reader.room += positions.len() * ENTRY;
+    reader.room += free;
     unique
 }
 
@@ -517,7 +567,10 @@ impl<'a> Fields<'a> {
                     value
                 }
             }
-            (None, Some(default)) => Some(default()),
+            (None, Some(default)) => {
+                let value = default();
+                reader.take(value.memory()).then_some(value)
+            }
             (None, None) => T::missing(path, name, reader),
         }
     }
@@ -652,6 +705,10 @@ macro_rules! payload {
 
                 fn value(&self) -> ::std::option::Option<&Self> {
                     ::std::option::Option::Some(self)
+                }
+
+                fn memory(&self) -> usize {
+                    0 $(+ $crate::Payload::memory(&self.$field))*
                 }
 
                 #[allow(unused_variables)]

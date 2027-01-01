@@ -232,8 +232,10 @@ The server counts the bytes of a body when they arrive, and not when the client
 announces them. It also counts the lists and the texts of the structures before it
 makes them: in a structure with four optional texts, each `{}` of a list takes 96 bytes
 instead of 3. The first 16 KiB of each request are not counted, so a small request
-does not depend on the large ones. With its `memory_limit` of 128 MiB, Symfony fails
-before these limits: with 3 MiB of order lines, or 2 MiB of `{}`.
+does not depend on the large ones. The default values, the escaped names of an object
+and the size that a text had with its escape sequences count too. With its
+`memory_limit` of 128 MiB, Symfony fails before these limits: with 3 MiB of order lines,
+or 2 MiB of `{}`.
 
 A validation error repeats the wrong text, so it can take three times the size of the
 body. From 16 KiB, it counts in `all_values` until the client has read it. Without this,
@@ -267,8 +269,7 @@ responses in the first case, and lost its three ones in the second.
 
 What is not counted: the places of the values in the JSON text, up to 6 times the size
 of the body, while one thread of the network reads it; the values that `Unique` has
-already seen; the default values of the
-structures and the escaped names of an object; the memory that the controllers
+already seen; the memory that the controllers
 take, also for a response that they have not returned yet; the responses that the
 application also keeps, such as a cache, or that it makes with `Bytes::from_owner()`; the
 ones below 16 KiB, one for each connection; and the part of a response that the system
