@@ -174,12 +174,13 @@ impl<'a> Node<'a> {
         let mut keys = vec![Some(first)];
         while let Some((key, after)) = rest.strip_prefix('[').and_then(|rest| rest.split_once(']'))
         {
+            // Stop now: the keys would take much more memory than their text.
+            if keys.len() == NESTING {
+                return;
+            }
             let empty = key.bytes().all(|byte| byte.is_ascii_whitespace());
             keys.push((!empty).then(|| key.to_owned()));
             rest = after;
-        }
-        if keys.len() > NESTING {
-            return;
         }
         let mut node = self;
         for key in keys {
@@ -285,6 +286,10 @@ pub(crate) mod tests {
             let expected = Document::new(expected.as_bytes()).unwrap();
             let actual = Input::from_form(form).unwrap_or_else(Input::empty);
             assert_eq!(show(actual), show(expected.root()), "{form}");
+        }
+        for (depth, read) in [(NESTING, true), (NESTING + 1, false), (100_000, false)] {
+            let form = format!("a{}=1", "[b]".repeat(depth - 1));
+            assert_eq!(Input::from_form(&form).is_some(), read, "{depth}");
         }
         let long = "a[]=1&".repeat(VARIABLES + 5);
         let Some(Input::Map(mut fields)) = Input::from_form(&long) else {
