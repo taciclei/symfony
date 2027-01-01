@@ -11,10 +11,12 @@ use symfony_app::http::header::{
     AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HeaderName, HeaderValue,
 };
 use symfony_app::http::{Method, StatusCode};
-use symfony_app::validator::{Count, NotBlank, Regex, Valid};
+use symfony_app::validator::{
+    All, Constraint, Count, DateTime, EqualTo, Groups, LessThan, NotBlank, Range, Regex, Valid,
+};
 use symfony_app::{
-    App, CurrentUser, Error, Json, Limits, MapRequestPayload, Path, Request, Response, Route,
-    State, Urls, hash_equals, payload,
+    App, CurrentUser, DateTimeImmutable, Error, Json, Limits, MapRequestPayload, Path, Request,
+    Response, Route, State, Urls, hash_equals, payload,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -308,6 +310,47 @@ fn a_wrong_constraint_fails_before_the_first_request() {
             Json(wrong.into_iter().map(|one| one.name).collect::<Vec<_>>())
         },
     );
+}
+
+#[test]
+fn the_other_mistakes_fail_before_the_first_request() {
+    fn prepare<T: ?Sized>(constraint: impl Constraint<T>) {
+        constraint.prepare();
+    }
+    let route = || Route::<()>::get("a", "/{b}", async |Path(_): Path<String>| Json(()));
+    let app = |route| drop(App::new(()).route(route));
+    let mistakes: [(&str, &dyn Fn()); 12] = [
+        ("date", &|| {
+            prepare::<DateTimeImmutable>(LessThan::new("+1 week"));
+        }),
+        ("time", &|| {
+            prepare::<DateTimeImmutable>(Range::between("today", "2026-01-01T99:99:99Z"));
+        }),
+        ("format", &|| prepare::<str>(DateTime::format("Y-m-d D"))),
+        ("Valid in All", &|| prepare::<[String]>(All(Valid))),
+        ("Groups in All", &|| {
+            prepare::<[String]>(All(Groups(&["a"], NotBlank)));
+        }),
+        ("Valid in a tuple", &|| prepare::<str>((NotBlank, Valid))),
+        ("Groups twice", &|| {
+            prepare::<str>(Groups(&["a"], Groups(&["a"], NotBlank)));
+        }),
+        ("date in a tuple", &|| {
+            prepare::<[DateTimeImmutable]>(All((NotBlank, EqualTo::new("x"))));
+        }),
+        ("unknown parameter", &|| app(route().default("c", 1))),
+        ("unknown parameter, null", &|| app(route().optional("c"))),
+        ("group twice", &|| {
+            app(route().validation_groups(&["a", "b", "a"]));
+        }),
+        ("syntax of a default value", &|| {
+            app(Route::get("a", "/{b?1}", async || Json(())));
+        }),
+    ];
+    for (name, mistake) in mistakes {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(mistake));
+        assert!(result.is_err(), "{name}");
+    }
 }
 
 #[tokio::test]

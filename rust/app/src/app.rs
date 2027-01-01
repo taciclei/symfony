@@ -71,6 +71,7 @@ type Call<S> =
 pub struct Route<S> {
     definition: Definition,
     call: Call<S>,
+    groups: &'static [&'static str],
 }
 
 macro_rules! methods {
@@ -107,6 +108,7 @@ impl<S: 'static> Route<S> {
                 defaults: Vec::new(),
             },
             call: Box::new(move |request, services| controller.call(request, services)),
+            groups: &[],
         }
     }
 
@@ -136,6 +138,25 @@ impl<S: 'static> Route<S> {
         self.definition.defaults.push((parameter, None));
         self
     }
+
+    /// The validation groups of `MapRequestPayload` and `MapQueryString` in the
+    /// controller, instead of "Default": `#[MapRequestPayload(validationGroups: ..)]`.
+    /// See [`Groups`](crate::validator::Groups).
+    ///
+    /// # Panics
+    ///
+    /// If a group is there twice.
+    #[must_use]
+    pub fn validation_groups(mut self, groups: &'static [&'static str]) -> Self {
+        for (index, group) in groups.iter().enumerate() {
+            assert!(
+                !groups[..index].contains(group),
+                "The group {group} is there twice."
+            );
+        }
+        self.groups = groups;
+        self
+    }
 }
 
 type OnRequest = Box<dyn Fn(&mut Request) -> Result<Option<Response>, Error> + Send + Sync>;
@@ -149,7 +170,8 @@ const FIREWALL: i32 = 8;
 /// A JSON API. Clone nothing: share it behind an `Arc`, as the server does.
 pub struct App<S> {
     services: Services<S>,
-    calls: Vec<Call<S>>,
+    /// The controllers and their validation groups.
+    calls: Vec<(Call<S>, &'static [&'static str])>,
     firewalls: Vec<AccessToken<S>>,
     on_request: Vec<(i32, OnRequest)>,
     on_response: Vec<OnResponse>,
@@ -181,7 +203,7 @@ impl<S: Send + Sync + 'static> App<S> {
         router
             .expect("The application has started")
             .add(route.definition);
-        self.calls.push(route.call);
+        self.calls.push((route.call, route.groups));
         self
     }
 
@@ -327,7 +349,9 @@ impl<S: Send + Sync + 'static> App<S> {
         if let Some(path) = redirect {
             return move_to(&path, &request.query);
         }
-        (self.calls[index])(request, &self.services).await
+        let (call, groups) = &self.calls[index];
+        request.groups = groups;
+        call(request, &self.services).await
     }
 
     fn listen(

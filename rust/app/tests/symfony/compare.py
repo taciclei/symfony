@@ -31,6 +31,14 @@ UUIDS = ["0189d6f0-1b2c-7abc-8def-0123456789ab", "00000000-0000-0000-0000-000000
 HOSTS = ["example.com", "a.b", "localhost", "127.0.0.1", "1.2.3.4.", "999.1.1.1", "a..b", ".a", "a.", "é.fr", "例え.jp", "a.xn--p1ai", "a_b.c-d", "a$.b", "a.b$", "-", "[::1]", "[::ffff:1.2.3.4]", "[1:2:3:4:5:6:7:8]",
          "[1:2:3:4:5:6:7:8:9]", "[1::2::3]", "[::1.2.3.256]", "[1:2:3:4:5:6:1.2.3.4]", "[fe80::]", "[12345::]", "a b.c", ""]
 
+VERSIONS = ["10", "10.0", "1e1", " 10", "10 ", "+10", "010", "9", "9.99", "11", "1", "1.0", "1.", "1.00", "01", "+1.0e0", ".1e1", "1x", "abc", "b", "ba", "B", "~", "~a", "é", "", " ", "-0", "0", "9223372036854775807", "9223372036854775808",
+            "9223372036854775809", "-9223372036854775809", "1e400", "-1e400", "1e5.5", "0x1", "1_0", "1 0", "\n1", "\v1\f"]
+IPS = ["127.0.0.1", "1.2.3.4", "8.8.8.8", "10.0.0.1", "192.168.1.1", "172.16.0.1", "172.32.0.1", "100.64.0.1", "198.18.0.1", "203.0.113.9", "224.0.0.1", "01.2.3.4", "1.2.3", "256.1.1.1", "::", "::1", "1::", "fe80::1", "fd00::1", "2001:db8::1",
+       "2001:4860:4860::8888", "::ffff:1.2.3.4", "::1.2.3.4", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7::", "::2:3:4:5:6:7:8", "1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5::1.2.3.4", "1:2:3:4::5:6:7:8", "1::2::3", "12345::", "64:ff9b::1", "2002::1", "2001:2::1", "100::1"]
+DATES = ["after", "within", "past", "future", "exact", "other", "period"]
+BOUNDS = [*DATES, "word", "version", "same", "different", "three", "notFive", "fourth", "step", "tenth", "third", "accepted", "refused", "date", "time", "minutes", "moment", "written", "ip", "ipv6", "anyIp", "publicIp"]
+LISTS = ["texts", "integers", "floats", "booleans", "states", "days", "links", "groups", "prices", "emails"]
+
 
 class Requests:
     def __init__(self, seed):
@@ -78,6 +86,74 @@ class Requests:
             return self.date()
         pools["states"], pools["other"] = pools["status"], pools["level"]
         return self.choice(pools.get(name, TEXTS) if self.chance(0.9) else TEXTS)
+
+    def bound(self, name):
+        """A text for a property of Bounds."""
+        two = lambda limit: self.choice(["%d", "%02d", "%02d", "%02d", "%02d"]) % self.random.randint(0, limit)
+        year = self.choice(["2026", "2026", "2024", "1900", "2000", "0000", "26", "%d" % self.random.randint(0, 10100)])
+        day, time = [year, two(13), two(32)], [two(24), two(60), two(60)]
+        if name == "future":
+            # The message about another one has the current time.
+            return "90" + self.date()[2:]
+        if name in DATES:
+            near = ["2026-01-01T00:00:00Z", "2026-01-01T01:00:00+01:00", "2026-01-01T10:00:00Z", "2026-05-01", "2026-05-01T09:30:00Z", "2026-05-01T09:30:00.5Z", "2026-06-30", "2026-12-31T23:59:59.5Z", "1500-02-01", "1582-10-04", "1582-10-15"]
+            # The validator of Symfony cannot write the year 10000.
+            return self.choice(near) if self.chance(0.4) else self.date().replace("9999", "9998")
+        texts = {"date": "-".join(day), "time": ":".join(time), "minutes": ":".join(time[:2]), "moment": "-".join(day) + " " + ":".join(time), "written": f"{day[2]}/{day[1]}/{day[0]} at {time[0]}:{time[1]}"}
+        if name in texts or name.lower().endswith("ip") or name == "ipv6":
+            text = texts.get(name) or self.choice(IPS)
+            if self.chance(0.15):
+                at = self.random.randrange(len(text))
+                text = text[:at] + self.choice(["-", "0", "5", ":", ".", " ", "a", "\t", "\0", "é", "T", ""]) + text[at + self.random.randint(0, 1):]
+            return text
+        return self.choice(VERSIONS + ["a", "true", "3", "5", "6", "-8", "0.3", "0.5", "NaN", "INF", "-INF"])
+
+    def list_value(self, name):
+        pools = {"texts": ['"a"', '"b"', '"é"', '"abcd"', '""', '"1"', '"01"'], "integers": ["1", "2", "3", "0", "-1", "9223372036854775807"], "floats": ["0.5", "1", "1.0", "0.0", "-0.0", "0.3", "1e0", "1.5"], "booleans": ["true", "false"],
+                 "states": ['"draft"', '"live"'], "emails": ['"a@b.c"', '"a"', '""'], "links": [f'"{text}"' for text in UUIDS[:3]], "days": ['"2026-01-01"', '"2026-02-01"', '"2026-02-01T01:00:00+01:00"', '"2026-02-01T00:00:00.5Z"', '"2027-01-01"'],
+                 "prices": ['{"amount":1,"currency":"EUR"}'], "groups": ["[]", '["a"]', '["b"]', '["a","b"]', '["c","a"]', '[""]']}
+        if self.chance(0.02):
+            return self.scalar(name)
+        return "[" + ",".join(self.choice(pools[name]) for _ in range(self.random.randint(0, 4))) + "]"
+
+    def part(self):
+        good = {"name": '"a"', "size": "1", "code": '"ab"', "own": '"x"'}
+        wrong = {"name": '""', "size": "0", "code": '"abc"', "own": '""'}
+        return "{" + ",".join(f'"{name}":{(good if self.chance(0.6) else wrong)[name]}' for name in good if self.chance(0.7)) + "}"
+
+    def grouped(self):
+        values = {"title": lambda: self.choice(['""', '"abc"', '"abcd"']), "count": lambda: self.choice(["-1", "0", "1", "4", "5"]), "tags": lambda: self.choice(["[]", '["a"]', '["","abc"]', '["a","","ab"]']),
+                  "days": lambda: self.choice(["[]", '["2026-02-01"]', '["2025-01-01","2026-02-01","2025-01-01"]']), "parts": lambda: "[" + ",".join(self.part() for _ in range(self.random.randint(0, 3))) + "]",
+                  "main": lambda: self.part() if self.chance(0.8) else "null", "spare": lambda: self.part() if self.chance(0.8) else "null", "own": lambda: self.choice(['""', '"a"', "null"])}
+        return "{" + ",".join(f'"{name}":{value()}' for name, value in values.items() if self.chance(0.7)) + "}"
+
+    def extended(self):
+        """A request for the comparisons, the lists, the groups, or the optional parameters."""
+        kind = self.random.random()
+        if kind < 0.3:
+            numbers = {"three": ["3", "4", "3.0"], "notFive": ["5", "-1", "0", "6"], "fourth": ["4", "-4", "-7", "0", "8", "-9223372036854775808"], "step": ["1", "0", "-7", "9223372036854775807", "1234567890123"],
+                       "tenth": ["0.1", "0.3", "0.5", "0.35", "1.1", "1e15", "1e-9", "123456.7", "0.30000000000000004", "-2.3", "0.1000000000001", "0.10000000000001"], "third": ["6", "-6", "-3.0", "1.5", "1e22", "-9.000000000001", "3e300"], "accepted": ["true", "false"], "refused": ["true", "false"]}
+            number = lambda name: self.choice(numbers[name]) if self.chance(0.8) else str(self.random.randint(-100, 100) / self.choice([1, 2, 4, 10]))
+            names = self.random.sample(BOUNDS, self.random.randint(1, 6))
+            pairs = [f'"{name}":' + (number(name) if name in numbers else self.written(self.bound(name))) for name in names]
+            return "POST", "/check/bounds", BODY, "{" + ",".join(pairs) + "}"
+        if kind < 0.38:
+            names = self.random.sample(BOUNDS, self.random.randint(1, 6))
+            return "GET", "/check/bounds?" + "&".join(name + "=" + quote(self.bound(name)) for name in names), JSON, ""
+        if kind < 0.55:
+            return "POST", "/check/lists", BODY, "{" + ",".join(f'"{name}":{self.list_value(name)}' for name in LISTS if self.chance(0.4)) + "}"
+        if kind < 0.75:
+            return "POST", "/check/groups" + self.choice(["", "/create", "/update", "/all", "/own"]), BODY, self.grouped()
+        if kind < 0.9:
+            route = self.choice(["posts", "archive", "files", "important", "middle", "free"])
+            parts = ["/", "/", "/", "1", "2026", "a", "x", "live", ".", ".xml", "b", "0", "%2F", "%C3%A9", "-"]
+            end = "".join(self.choice(parts) for _ in range(self.random.randint(0, 7)))
+            return self.choice(["GET", "GET", "GET", "HEAD", "PUT", "POST"]), f"/check/{route}{end}", JSON, ""
+        names = {"posts": ["page"], "archive": ["year", "month", "status"], "file": ["name", "format"], "important": ["page"], "middle": ["first", "second"], "free": ["text"], "post": ["slug"]}
+        route = self.choice(list(names))
+        names = [name for name in [*names[route], "q", "r s"] if self.chance(0.6)]
+        values = [self.choice(["", "1", "2026", "a", "b", "json", "none", "live", "xml", "é", "a/b", "a.b", ".", "..", "/", "%2F", "%2e", "a b", "?", "&=", "/..", "01"]) for _ in names]
+        return "POST", "/check/urls", BODY, json.dumps({"route": route, "names": names, "values": values})
 
     # The JSON bodies.
 
@@ -153,6 +229,8 @@ class Requests:
         return "&".join(pairs)
 
     def request(self):
+        if self.chance(0.4):
+            return self.extended()
         sample = ["code", "name", "ratio", "active", "tags", "title", "rank", "short", "price", "pair", "one", "level"]
         event = ["id", "at", "status", "end", "parent", "level", "states", "days", "links", "other"]
         rules = ["set", "word", "wide", "clean", "url", "link", "uuid", "random", "dated", "loose", "count", "ratio", "offset"]

@@ -76,6 +76,8 @@ async fn main() -> std::io::Result<()> {
 | `generateUrl('list', ['page' => 2, 'sort' => 'name'])` | `urls.generate("list", (("page", 2), ("sort", "name")))` |
 | `#[Route(defaults: ['page' => 1])]`, and a null default value | `default("page", 1)`, `optional("page")` |
 | `#[MapRequestPayload]`, `#[MapQueryString]` | the arguments of the same names |
+| `validationGroups: ['create']` of these two | `validation_groups(&["create"])` of the route |
+| `#[NotBlank(groups: ['create'])]` | `Groups(&["create"], NotBlank)` |
 | A class with promoted properties and constraints | `payload!` |
 | Autowired services | `State<S>` |
 | `$this->json()` | `Json(value)` or `Response::json()`, with serde |
@@ -87,10 +89,11 @@ async fn main() -> std::io::Result<()> {
 A controller is an `async fn` with four arguments at most. It must not block its
 thread.
 
-The constraints are `NotNull`, `NotBlank`, `Email`, `Url`, `Uuid`, `Regex`, `Length`,
-`Count`, `Positive`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`,
-`LessThanOrEqual`, `Range`, `Choice` and `Valid`; implement `Constraint<T>` for
-another one. A constraint on a type that it does not support does not compile. A
+The constraints are `NotNull`, `NotBlank`, `IsTrue`, `IsFalse`, `Email`, `Url`, `Uuid`,
+`Ip`, `Date`, `Time`, `DateTime`, `Regex`, `Length`, `Count`, `Unique`, `All`,
+`EqualTo`, `NotEqualTo`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`,
+`LessThanOrEqual`, `Positive`, `PositiveOrZero`, `Negative`, `NegativeOrZero`, `Range`,
+`DivisibleBy`, `Choice` and `Valid`; implement `Constraint<T>` for another one. A constraint on a type that it does not support does not compile. A
 wrong expression panics when the application adds the route.
 
 ```rust
@@ -115,6 +118,38 @@ payload! {
     }
 }
 ```
+
+The comparisons also read dates and texts. `All` looks at each value of a list, and
+`Groups` keeps a constraint for some validation groups. With several constraints, both
+take a tuple:
+
+```rust
+use symfony_app::validator::{All, GreaterThan, Groups, Length, LessThan, NotBlank, Unique};
+use symfony_app::{App, DateTimeImmutable, Json, MapRequestPayload, Path, Route, payload};
+
+payload! {
+    struct Event {
+        #[assert(Length::max(100), Groups(&["publish"], NotBlank))]
+        title: String = String::new(),
+        #[assert(GreaterThan::new("today"), LessThan::new("2030-01-01"))]
+        starts_at: Option<DateTimeImmutable>,
+        #[assert(Unique, All((NotBlank, Length::max(20))))]
+        tags: Vec<String> = Vec::new(),
+    }
+}
+
+async fn publish(MapRequestPayload(event): MapRequestPayload<Event>) -> Json<String> {
+    Json(event.title)
+}
+
+let app = App::new(())
+    // "/events" is the first page, and so is the URL of this route without a page.
+    .route(Route::get("events", "/events/{page}", async |Path(page): Path<i64>| Json(page)).default("page", 1))
+    .route(Route::post("publish", "/events", publish).validation_groups(&["Default", "publish"]));
+```
+
+As in Symfony, a constraint without groups is in "Default" and in the group that has the
+name of its structure, and a route without groups validates "Default".
 
 ## Same answers as Symfony
 
@@ -141,7 +176,18 @@ original Symfony. The differences are on purpose:
   of this kind with "u", because PHP gives them more characters. An alphabet such as
   `\p{Greek}` has a few characters less than with PHP.
 - **Some constraints accept fewer types.** With Symfony, `Regex` also reads a number, and
-  `GreaterThan` also compares two dates or two texts. This does not compile here.
+  `GreaterThan` also compares a text with a number. This does not compile here.
+- **A date of a constraint is in ISO 8601 too**, or it is "now" or "today". Another text,
+  such as "+1 week", panics when the application starts. "today" is midnight in UTC. The
+  messages write a date as PHP does with `intl` and the locale "en": `Jan 31, 2026, 9:30 AM`.
+  Without `intl`, Symfony has another format. It answers 500 instead of writing the year
+  10000.
+- **`DateTime` reads the letters `d`, `j`, `m`, `n`, `Y`, `H`, `G`, `i` and `s`**, and `Ip` has the
+  versions 4, 6, all, and the same ones with public addresses only. Another format panics
+  when the application starts.
+- **The validation groups belong to the route**: its body and its query string have the same
+  ones. `Groups` is around `All`, and not inside. A property has one `Valid` at most. A wrong
+  place panics when the application starts.
 - **`default()` and `optional()` are only for the parameters of the path**, and the path does not
   read `{page?1}` nor `{page<\d+>}`: this panics when the application starts.
 - **Every text is UTF-8.** The other bytes of a query string become `U+FFFD`, and a
@@ -194,7 +240,8 @@ body. From 16 KiB, it counts in `all_values` until the client has read it. Witho
 have their error 422, the others a 503, and the server takes 538 MiB.
 
 What is not counted: the places of the values in the JSON text, up to 6 times the size
-of the body, while one thread of the network reads it; the default values of the
+of the body, while one thread of the network reads it; the values that `Unique` has
+already seen; the default values of the
 structures and the escaped names of an object; the memory that the controllers take; and
 their responses, that a client can take `reading` to read. Lower `connections` and `body`
 on a small machine.
@@ -343,10 +390,10 @@ the writes of the file, and not the code of PDO or `rusqlite`.
 
 ## What is missing
 
-Other constraints, groups and translations; hosts and
-conditions of routes; unions, time zones and other identifiers than `Uuid` in a
-payload; dates in the comparisons; XML, CSV and
-multipart bodies; sessions and other authenticators; configuration files, logs,
+Other constraints, the comparison with another property (`propertyPath`), the options
+`message`, `fields` and `normalizer`, sequences of groups and translations; hosts and
+conditions of routes; unions, time zones and other identifiers than `Uuid` in a payload;
+XML, CSV and multipart bodies; sessions and other authenticators; configuration files, logs,
 commands and a database layer; TLS and HTTP/2, which a proxy can give.
 
 ## Checks

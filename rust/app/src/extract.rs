@@ -13,7 +13,7 @@ use crate::input::Input;
 use crate::payload::{Payload, Reader, integer};
 use crate::request::{Request, User};
 use crate::router::Router;
-use crate::validator::Path as Place;
+use crate::validator::{Path as Place, ValidationGroups};
 
 /// An argument of a controller, like an argument value resolver.
 pub trait FromRequest<S>: Sized {
@@ -218,7 +218,8 @@ fn read<T: Payload>(
     let mut violations = reader.violations;
     if let Some(value) = value {
         // The constraints only see an object whose types are right.
-        value.validate(Place::Root, &mut violations);
+        let groups = ValidationGroups::new(request.groups);
+        value.validate(Place::Root, groups, &mut violations);
         if violations.is_empty() {
             return Ok(value);
         }

@@ -45,6 +45,6 @@ pub use uuid::Uuid;
 /// What the macros need, not for the applications.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::payload::{Constraints, Fields, constraint, validate};
+    pub use crate::payload::{Constraints, Fields, constraint};
     pub use serde::{Serialize, Serializer};
 }

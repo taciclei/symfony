@@ -11,10 +11,10 @@ use http::StatusCode;
 
 use crate::input::{Input, Map};
 use crate::limits::{FREE, Share};
-use crate::validator::{Constraint, Context, Path, Subject, Violation, is_full};
+use crate::validator::{Constraint, Path, Property, Subject, ValidationGroups, Violation, is_full};
 
 /// What PHP ignores around a number or a boolean.
-const BLANK: [char; 6] = [' ', '\t', '\n', '\r', '\x0b', '\x0c'];
+pub(crate) const BLANK: [char; 6] = [' ', '\t', '\n', '\r', '\x0b', '\x0c'];
 
 /// The integer that PHP gives to a function that expects one. A fraction is
 /// removed, and a text that is not a number has none.
@@ -76,7 +76,13 @@ pub trait Payload: Sized {
     fn value(&self) -> Option<&Self::Value>;
 
     /// Validate the objects inside.
-    fn validate(&self, _path: Path<'_>, _violations: &mut Vec<Violation>) {}
+    fn validate(
+        &self,
+        _path: Path<'_>,
+        _groups: ValidationGroups<'_>,
+        _violations: &mut Vec<Violation>,
+    ) {
+    }
 
     /// Create the constraints when the application starts: a wrong one, such as
     /// an expression with an error, does not wait for a request to fail.
@@ -341,9 +347,14 @@ impl<T: Payload> Payload for Option<T> {
         self.as_ref().and_then(T::value)
     }
 
-    fn validate(&self, path: Path<'_>, violations: &mut Vec<Violation>) {
+    fn validate(
+        &self,
+        path: Path<'_>,
+        groups: ValidationGroups<'_>,
+        violations: &mut Vec<Violation>,
+    ) {
         if let Some(value) = self {
-            value.validate(path, violations);
+            value.validate(path, groups, violations);
         }
     }
 
@@ -408,9 +419,14 @@ impl<T: Payload> Payload for Vec<T> {
         Some(self)
     }
 
-    fn validate(&self, path: Path<'_>, violations: &mut Vec<Violation>) {
+    fn validate(
+        &self,
+        path: Path<'_>,
+        groups: ValidationGroups<'_>,
+        violations: &mut Vec<Violation>,
+    ) {
         for (index, item) in self.iter().enumerate() {
-            item.validate(Path::Index(&path, index), violations);
+            item.validate(Path::Index(&path, index), groups, violations);
             if is_full(violations) {
                 break;
             }
@@ -477,28 +493,28 @@ impl<'a> Fields<'a> {
 
 /// The constraints of a property, for `payload!`.
 #[doc(hidden)]
-pub type Constraints<T> = Vec<Box<dyn Constraint<<T as Payload>::Value>>>;
+pub struct Constraints<T: Payload>(Property<T>);
+
+impl<T: Payload> Constraints<T> {
+    pub fn new(structure: &'static str, list: Vec<Box<dyn Constraint<T::Value>>>) -> Self {
+        Self(Property::new(structure, list))
+    }
+
+    pub fn validate(
+        &self,
+        value: &T,
+        path: Path<'_>,
+        groups: ValidationGroups<'_>,
+        violations: &mut Vec<Violation>,
+    ) {
+        self.0.validate(value, path, groups, violations);
+    }
+}
 
 /// Check that the property accepts this constraint, for `payload!`.
 #[doc(hidden)]
 pub fn constraint<T: ?Sized, C: Constraint<T> + 'static>(constraint: C) -> Box<dyn Constraint<T>> {
     Box::new(constraint)
-}
-
-/// Validate a property, for `payload!`.
-#[doc(hidden)]
-pub fn validate<T: Payload>(
-    value: &T,
-    path: Path<'_>,
-    constraints: &Constraints<T>,
-    violations: &mut Vec<Violation>,
-) {
-    for constraint in constraints {
-        constraint.validate(value.value(), &mut Context { path, violations });
-    }
-    if constraints.iter().any(|constraint| constraint.cascades()) {
-        value.validate(path, violations);
-    }
 }
 
 /// Define a structure that a request can send, like a class whose constructor
@@ -567,12 +583,12 @@ macro_rules! payload {
 
             fn create() -> Constraints {
                 Constraints {
-                    $($field: ::std::vec![
+                    $($field: $crate::__private::Constraints::new(stringify!($name), ::std::vec![
                         $($($crate::__private::constraint::<
                             <$type as $crate::Payload>::Value,
                             _,
                         >($constraint)),+)?
-                    ],)*
+                    ]),)*
                 }
             }
 
@@ -610,17 +626,18 @@ macro_rules! payload {
                 fn validate(
                     &self,
                     path: $crate::validator::Path<'_>,
+                    groups: $crate::validator::ValidationGroups<'_>,
                     violations: &mut ::std::vec::Vec<$crate::validator::Violation>,
                 ) {
                     let constraints = CONSTRAINTS.get_or_init(create);
                     $(
-                        $crate::__private::validate(
+                        constraints.$field.validate(
                             &self.$field,
                             $crate::validator::Path::Property(
                                 &path,
                                 $crate::payload!(@name $field $($serialized)?),
                             ),
-                            &constraints.$field,
+                            groups,
                             violations,
                         );
                     )*
