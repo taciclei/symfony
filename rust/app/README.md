@@ -64,6 +64,8 @@ async fn main() -> std::io::Result<()> {
 ```
 
 `examples/shop` is a complete example: `cargo run --release --example shop`.
+`examples/shop_sqlite` is the same API with a database. SQLite blocks its thread, so
+`store.rs` shows how to keep its queries away from the threads of the network.
 
 | Symfony | Here |
 | --- | --- |
@@ -249,6 +251,62 @@ and 0.3 µs if it is the only one: they are tried in turn.
 
 Laravel Rust is not measured here, so nothing is claimed about it.
 
+### With a database
+
+1 January 2027, the same machine, still busy, and the same rules as on the local
+network above: 16 connections, 4 threads or 4 PHP workers, median of 5 rounds. The
+products and the orders are in a file of SQLite 3.55.0. An order is one transaction
+with four rows. Everywhere: the same compiled SQLite, schema, SQL and settings (WAL,
+`synchronous = NORMAL`), and prepared statements that stay from one request to the
+next. PHP uses PDO without Doctrine, in `benchmarks/Products.php`. The witness is
+`examples/witness_sqlite.rs`, and it shares the queries of the library.
+
+| Request | Symfony | with the extension | this library | witness |
+| --- | ---: | ---: | ---: | ---: |
+| List of 30, req/s | 5142 | 17565 | 42910 | 44045 |
+| List of 30, µs of processor | 799.9 | 238.1 | 128.9 | 122.9 |
+| of which in SQLite, µs | 47 (6%) | 41 (17%) | 64 (50%) | 63 (51%) |
+| List of 30, 99th percentile, µs | 3512 | 1095 | 533 | 509 |
+| Product, req/s | 19589 | 30485 | 72292 | 74129 |
+| Product, µs of processor | 215.4 | 137.9 | 69.4 | 68.0 |
+| of which in SQLite, µs | 11 (5%) | 9 (6%) | 12 (18%) | 17 (25%) |
+| Product, 99th percentile, µs | 952 | 651 | 399 | 380 |
+| New order, req/s | 6540 | 8087 | 21912 | 22480 |
+| New order, µs of processor | 355.7 | 197.2 | 70.9 | 65.2 |
+| of which in SQLite, µs | 43 (12%) | 57 (29%) | 39 (55%) | 36 (56%) |
+| New order, 99th percentile, µs | 6428 | 5873 | 2077 | 2013 |
+| Invalid order, req/s | 12160 | 17880 | 140970 | 143104 |
+| Invalid order, µs of processor | 346.9 | 238.2 | 22.2 | 18.5 |
+| Invalid order, 99th percentile, µs | 1585 | 1075 | 204 | 206 |
+
+With the queries, a request takes 3 to 6 times less processor than with Symfony, and
+2 to 3 times less than with the extension. Without a database, it was 26 to 42 times and
+10 to 18 times for the same valid requests: most of the large numbers above come from
+requests that do almost nothing. The invalid order does not use the database.
+
+**SQLite is a file on the same machine. A database on the network makes the
+difference smaller again**, because each request then waits for it, whatever the
+language. This was not measured.
+
+What else these numbers depend on:
+
+- **The thread of the queries.** A query leaves the threads of the network and comes
+  back, which costs more than the query of one product. Directly on them, a product
+  takes 28.5 µs of processor instead of 72.4, and an order 43.9 instead of 62.2. But then a
+  slow query stops the other requests.
+- **The options of SQLite.** It counts its memory under one lock for the whole program,
+  which stops the threads of Rust and not the processes of PHP. `.cargo/config.toml`
+  removes these counters, and an application has to copy this option. With the SQLite of
+  Homebrew, which has them, the list falls to 9789 requests per second and 345.9 µs here,
+  **behind the extension**: 17143 and 248.0 µs.
+- **The writer.** SQLite writes one transaction at a time. In Rust, the orders share one
+  connection and wait in a queue. The PHP processes sleep until the file is free,
+  which makes a part of their 99th percentile.
+
+The part of SQLite comes from samples of the stacks in one more round, so it is less
+precise than the rest: a few hundred samples for some lines. It includes the reads and
+the writes of the file, and not the code of PDO or `rusqlite`.
+
 ## What is missing
 
 Other constraints, groups and translations; optional parameters, hosts and
@@ -266,6 +324,19 @@ $ CACHE=/tmp/shop php tests/symfony/record.php <src of the original Symfony> <ve
 $ python3 tests/symfony/compare.py <src of the original Symfony> <vendor/autoload.php> --requests 10000 --seed 1
 ```
 
-The last two commands need PHP, without the extension. `compare.py` sends random
+To measure the database, give to each server its own file, made with
+`sqlite3 shop.sqlite < examples/shop_sqlite/schema.sql`. The PHP application finds its file in
+`SHOP_DATABASE`. On macOS, `SAMPLE=1` adds the part of SQLite:
+
+```console
+$ SAMPLE=1 python3 benchmarks/network.py target/release/examples/load 5 'library=target/release/examples/shop_sqlite shop.sqlite 127.0.0.1:{port}' ...
+```
+
+It needs a SQLite that each program loads, and not the one that cargo compiles:
+build with `LIBSQLITE3_SYS_USE_PKG_CONFIG=1`. This SQLite does not have the option of
+`.cargo/config.toml`. So the table uses the sources of `libsqlite3-sys`, compiled as a
+library with its options, that `DYLD_LIBRARY_PATH` gives to the four servers.
+
+The last two commands of the first list need PHP, without the extension. `compare.py` sends random
 requests to both, and compares the answers as `tests/symfony.rs` does. Another seed
 gives other requests.
