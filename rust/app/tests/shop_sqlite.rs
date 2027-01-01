@@ -1,5 +1,5 @@
-//! `examples/shop_sqlite` gives the answers of the PHP application that has
-//! `benchmarks/Products.php`. They were copied from the original Symfony.
+//! `examples/shop_sqlite` gives the answers of the PHP application in
+//! `benchmarks/symfony`. They were copied from the original Symfony.
 
 #[path = "../examples/shop_sqlite/app.rs"]
 mod app;
@@ -12,7 +12,9 @@ use std::time::Duration;
 use rusqlite::Connection;
 use symfony_app::http::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, LOCATION};
 use symfony_app::http::{Method, StatusCode};
-use symfony_app::{App, Request};
+use symfony_app::{App, Limits, Request};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 
 use store::Store;
@@ -148,4 +150,42 @@ async fn an_order_that_waits_for_the_database_does_not_stop_the_other_requests()
     assert_eq!(status, StatusCode::OK.as_u16());
     other.execute_batch("COMMIT").unwrap();
     order.await;
+}
+
+/// The client would send its order again after this error.
+#[tokio::test]
+async fn an_order_with_an_error_503_is_not_saved() {
+    let database = Database::new("late");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let limits = Limits {
+        controller: Duration::from_millis(200),
+        ..Limits::default()
+    };
+    let server = database.app();
+    tokio::spawn(server.serve_with(limits, listener, std::future::pending()));
+    let order = async || {
+        let size = ORDER.len();
+        let request = format!(
+            "POST /api/orders HTTP/1.1\r\nHost: a\r\nConnection: close\r\nAuthorization: Bearer jeton-essai\r\nContent-Type: application/json\r\nContent-Length: {size}\r\n\r\n{ORDER}"
+        );
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).await.unwrap();
+        response
+    };
+    let other = Connection::open(&database.0).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // The first one waits for the other connection, and the second for the first.
+    let (first, second) = tokio::join!(order(), order());
+    for response in [first, second] {
+        assert!(response.starts_with("HTTP/1.1 503 "), "{response}");
+    }
+    other.execute_batch("COMMIT").unwrap();
+
+    // The writer takes the orders in their turn, so this one is after the others.
+    let response = order().await;
+    assert!(response.starts_with("HTTP/1.1 201 "), "{response}");
+    assert!(response.ends_with(r#"{"id":1,"lines":2}"#), "{response}");
 }

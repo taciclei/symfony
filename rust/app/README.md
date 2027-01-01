@@ -65,7 +65,7 @@ async fn main() -> std::io::Result<()> {
 
 `examples/shop` is a complete example: `cargo run --release --example shop`.
 `examples/shop_sqlite` is the same API with a database. SQLite blocks its thread, so
-`store.rs` shows how to keep its queries away from the threads of the network.
+`store.rs` gives a thread to each connection, away from the threads of the network.
 
 | Symfony | Here |
 | --- | --- |
@@ -170,7 +170,9 @@ The server adds `content-length`, and `date` as PHP does. It has no `Server` nor
 A controller that is too slow is a 503, and not a 504: this is for a proxy that
 waits for another server. The time limit stops a controller at its next `await`. It
 cannot stop the one that blocks its thread, nor a query that already runs on another
-one: with `examples/shop_sqlite`, an order can be saved after its 503.
+one. So the query has to look: `examples/shop_sqlite` cancels an order if its request
+has ended before the commit, because of the time limit or because the client left. An
+order can still be saved after its 503 if the limit falls during the commit itself.
 
 The server counts the bytes of a body when they arrive, and not when the client
 announces them. It also counts the lists and the texts of the structures before it

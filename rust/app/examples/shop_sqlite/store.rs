@@ -1,15 +1,17 @@
-//! The products and the orders in SQLite. `benchmarks/Products.php` has the same
-//! SQL. The witness shares this file: only the HTTP part is different.
+//! The products and the orders in SQLite. `benchmarks/symfony/src/Products.php`
+//! has the same SQL. The witness shares this file: only the HTTP part is different.
 
-use std::path::{Path, PathBuf};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, named_params};
 use serde::Serialize;
+use symfony_app::http::StatusCode;
 use symfony_app::{DateTimeImmutable, Error};
-use tokio::sync::Semaphore;
-use tokio::task::spawn_blocking;
+use tokio::sync::oneshot;
 
 const SCHEMA: &str = include_str!("schema.sql");
 const SETTINGS: &str =
@@ -68,53 +70,60 @@ impl Product {
     }
 }
 
-/// SQLite blocks its thread, so the queries run on the blocking threads of Tokio.
-/// The others wait for a connection without a thread.
+type Job = Box<dyn FnOnce(&mut Connection) + Send>;
+
+/// SQLite blocks its thread, so each connection has a thread of its own, and the
+/// threads of the network wait for the answers without blocking. The blocking
+/// threads of Tokio do the same for any function, and take more processor time.
 struct Connections {
-    path: PathBuf,
-    idle: Mutex<Vec<Connection>>,
-    permits: Arc<Semaphore>,
+    jobs: Sender<Job>,
 }
 
 impl Connections {
-    fn new(path: &Path, limit: usize) -> Arc<Self> {
-        Arc::new(Self {
-            path: path.into(),
-            idle: Mutex::default(),
-            permits: Arc::new(Semaphore::new(limit)),
-        })
+    fn new(path: &Path, count: usize) -> rusqlite::Result<Self> {
+        let (jobs, queue) = mpsc::channel::<Job>();
+        let queue = Arc::new(Mutex::new(queue));
+        for _ in 0..count {
+            let mut connection = Connection::open(path)?;
+            connection.execute_batch(SETTINGS)?;
+            let queue = queue.clone();
+            std::thread::spawn(move || {
+                // One thread waits for a query, and the next ones wait for the lock.
+                let next = || queue.lock().unwrap().recv();
+                // It ends with the store.
+                while let Ok(job) = next() {
+                    // A panic is an error of its request, and not of the next ones.
+                    let _ = catch_unwind(AssertUnwindSafe(|| job(&mut connection)));
+                }
+            });
+        }
+        Ok(Self { jobs })
     }
 
-    fn open(&self) -> rusqlite::Result<Connection> {
-        let connection = Connection::open(&self.path)?;
-        connection.execute_batch(SETTINGS)?;
-        Ok(connection)
-    }
-
+    /// The second argument of the query tells if its request has ended without it,
+    /// because of the time limit or because the client left.
     async fn run<T: Send + 'static>(
-        self: &Arc<Self>,
-        query: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
+        &self,
+        query: impl FnOnce(&mut Connection, &dyn Fn() -> bool) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
-        let permit = self.permits.clone().acquire_owned().await?;
-        let connections = self.clone();
-        // The query continues if the client leaves, so it keeps the permit.
-        let task = spawn_blocking(move || {
-            let _permit = permit;
-            let idle = connections.idle.lock().unwrap().pop();
-            let mut connection = idle.map_or_else(|| connections.open(), Ok)?;
-            let result = query(&mut connection);
-            connections.idle.lock().unwrap().push(connection);
-            result
-        });
-        Ok(task.await??)
+        let (sender, answer) = oneshot::channel();
+        let job = move |connection: &mut Connection| {
+            if !sender.is_closed() {
+                let result = query(connection, &|| sender.is_closed());
+                drop(sender.send(result));
+            }
+        };
+        // Without a thread, the job is dropped, and the answer is an error.
+        drop(self.jobs.send(Box::new(job)));
+        answer.await?
     }
 }
 
 /// A SQLite database has one writer at a time. The orders wait for their only
 /// connection here, and not for a lock of the file.
 pub struct Store {
-    readers: Arc<Connections>,
-    writer: Arc<Connections>,
+    readers: Connections,
+    writer: Connections,
 }
 
 impl Store {
@@ -124,26 +133,27 @@ impl Store {
             Connection::open(path)?.execute_batch(SCHEMA)?;
         }
         Ok(Self {
-            readers: Connections::new(path, 4),
-            writer: Connections::new(path, 1),
+            readers: Connections::new(path, 4)?,
+            writer: Connections::new(path, 1)?,
         })
     }
 
     pub async fn product(&self, id: i64) -> Result<Option<Product>, Error> {
-        let query = move |connection: &mut Connection| {
+        let query = move |connection: &mut Connection, _: &dyn Fn() -> bool| {
             let mut statement = connection.prepare_cached(ONE)?;
             let product = statement.query_row(named_params! {":id": id}, Product::read);
-            product.optional()
+            Ok(product.optional()?)
         };
         self.readers.run(query).await
     }
 
     pub async fn page(&self, page: i64, limit: i64, by_price: bool) -> Result<Vec<Product>, Error> {
-        let query = move |connection: &mut Connection| {
+        let query = move |connection: &mut Connection, _: &dyn Fn() -> bool| {
             let sql = if by_price { BY_PRICE } else { BY_NAME };
             let mut statement = connection.prepare_cached(sql)?;
             let parameters = named_params! {":limit": limit, ":page": page};
-            statement.query_map(parameters, Product::read)?.collect()
+            let products = statement.query_map(parameters, Product::read)?;
+            Ok(products.collect::<rusqlite::Result<_>>()?)
         };
         self.readers.run(query).await
     }
@@ -155,7 +165,7 @@ impl Store {
         note: Option<String>,
         lines: Vec<(String, i64)>,
     ) -> Result<i64, Error> {
-        let query = move |connection: &mut Connection| {
+        let query = move |connection: &mut Connection, ended: &dyn Fn() -> bool| {
             // It rolls back if it is dropped before the commit.
             let transaction = connection.transaction()?;
             let parameters = named_params! {":email": email, ":note": note};
@@ -168,6 +178,10 @@ impl Store {
                         ":order": id, ":position": position, ":sku": sku, ":quantity": quantity,
                     })?;
                 }
+            }
+            // The client has an error 503: it must not find its order later.
+            if ended() {
+                return Err(Error::http(StatusCode::SERVICE_UNAVAILABLE));
             }
             transaction.commit()?;
             Ok(id)
