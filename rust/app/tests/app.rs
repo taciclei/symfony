@@ -594,6 +594,43 @@ async fn the_values_of_the_bodies_have_a_limit() {
     assert!(accepted.ends_with("\r\n\r\n16000"), "{accepted}");
 }
 
+/// The answer repeats the wrong text, and takes more bytes than it.
+#[tokio::test]
+async fn the_validation_errors_that_nobody_reads_have_a_limit() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let limits = Limits {
+        all_values: 20 * 1024 * 1024,
+        ..Limits::default()
+    };
+    tokio::spawn(shop::app().serve_with(limits, listener, std::future::pending()));
+    let order = |email: &str| {
+        let body = format!(r#"{{"email":"{email}","lines":[{{"sku":"a","quantity":1}}]}}"#);
+        let size = body.len();
+        format!(
+            "POST /api/orders HTTP/1.1\r\n{END}Authorization: Bearer jeton-essai\r\nContent-Type: application/json\r\nContent-Length: {size}\r\n\r\n{body}"
+        )
+    };
+    let large = order(&"é".repeat(2 * 1024 * 1024));
+    // This client reads the start of its answer of 12 MiB, and nothing else.
+    let mut slow = TcpStream::connect(address).await.unwrap();
+    slow.write_all(large.as_bytes()).await.unwrap();
+    let mut start = [0; 12];
+    slow.read_exact(&mut start).await.unwrap();
+    assert_eq!(&start, b"HTTP/1.1 422");
+    let refused = exchange(address, &large).await;
+    assert!(refused.starts_with("HTTP/1.1 503 "), "{refused}");
+    assert!(refused.contains("application/problem+json"), "{refused}");
+    let small = exchange(address, &order("no")).await;
+    assert!(small.starts_with("HTTP/1.1 422 "), "{small}");
+
+    drop(slow);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let accepted = exchange(address, &large).await;
+    assert!(accepted.starts_with("HTTP/1.1 422 "));
+    assert!(accepted.len() > 12 * 1024 * 1024);
+}
+
 #[tokio::test]
 async fn a_client_that_leaves_gives_back_its_place_and_its_bytes() {
     let address = limited(Limits {

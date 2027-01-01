@@ -4,7 +4,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use bytes::Bytes;
 use http::StatusCode;
+
+/// What a request can take without counting: a small one does not depend on the
+/// others.
+pub(crate) const FREE: usize = 16 * 1024;
 
 /// The bytes that the server still accepts.
 #[derive(Debug)]
@@ -47,6 +52,31 @@ impl Share {
         self.bytes.fetch_add(bytes, Ordering::Relaxed);
         Ok(())
     }
+
+    /// Count a response until the client has read it, which can be long after the
+    /// end of its request. This one gives its own bytes back before.
+    pub(crate) fn keep(&self, body: Bytes) -> Result<Bytes, StatusCode> {
+        if body.len() <= FREE {
+            return Ok(body);
+        }
+        let share = self.budget.share(self.limit);
+        share.take(body.len())?;
+        Ok(Bytes::from_owner(Kept {
+            body,
+            _share: share,
+        }))
+    }
+}
+
+struct Kept {
+    body: Bytes,
+    _share: Share,
+}
+
+impl AsRef<[u8]> for Kept {
+    fn as_ref(&self) -> &[u8] {
+        &self.body
+    }
 }
 
 impl Drop for Share {
@@ -71,5 +101,19 @@ mod tests {
         assert_eq!((second.take(5), second.take(4)), (others, Ok(())));
         drop(first);
         assert_eq!((second.take(6), second.take(1)), (Ok(()), others));
+    }
+
+    #[test]
+    fn a_large_response_is_counted_until_its_end() {
+        let budget = Budget::new(2 * FREE);
+        let share = budget.share(2 * FREE);
+        let small = share.keep(vec![1; FREE].into()).unwrap();
+        let large = share.keep(vec![1; FREE + 1].into()).unwrap();
+        drop(share);
+        let next = budget.share(2 * FREE);
+        assert_eq!(next.take(FREE), Err(StatusCode::SERVICE_UNAVAILABLE));
+        assert_eq!((small.len(), large.len()), (FREE, FREE + 1));
+        drop(large);
+        assert_eq!(next.take(2 * FREE), Ok(()));
     }
 }

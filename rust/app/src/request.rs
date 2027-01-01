@@ -39,7 +39,8 @@ pub struct Request {
     pub(crate) route: Option<&'static str>,
     pub(crate) parameters: Vec<String>,
     pub(crate) user: Option<User>,
-    /// The memory of the values of the body, until the request ends.
+    /// The memory of the values of the body and of the query string, until the
+    /// request ends.
     pub(crate) values: Option<Arc<Share>>,
 }
 

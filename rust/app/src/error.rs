@@ -60,13 +60,17 @@ impl Error {
         self.status
     }
 
+    pub(crate) fn is_validation(&self) -> bool {
+        !self.violations.is_empty()
+    }
+
     /// The error behind a status 500.
     pub fn source(&self) -> Option<&(dyn std::error::Error + Send + Sync)> {
         self.source.as_deref()
     }
 
     pub(crate) fn into_response(self) -> Response {
-        let validation = !self.violations.is_empty();
+        let validation = self.is_validation();
         let messages = self.violations.iter().map(|violation| {
             let message = violation.message();
             match &*violation.property_path {

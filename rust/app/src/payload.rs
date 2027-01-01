@@ -10,7 +10,7 @@ use std::sync::Arc;
 use http::StatusCode;
 
 use crate::input::{Input, Map};
-use crate::limits::Share;
+use crate::limits::{FREE, Share};
 use crate::validator::{Constraint, Context, Path, Subject, Violation, is_full};
 
 /// What PHP ignores around a number or a boolean.
@@ -96,8 +96,6 @@ pub struct Reader {
     full: Option<StatusCode>,
 }
 
-/// The values of a small request do not depend on the other requests.
-const FREE: usize = 16 * 1024;
 /// Ask the server for more than one value at a time.
 const PART: usize = 64 * 1024;
 

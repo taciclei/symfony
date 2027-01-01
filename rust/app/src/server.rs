@@ -52,7 +52,8 @@ pub struct Limits {
     /// A list of "{}" takes much more memory than its JSON. The first 16 KiB are
     /// not counted.
     pub values: usize,
-    /// The same for all the open requests, or a 503.
+    /// The same for all the open requests, or a 503. It includes the validation
+    /// errors that the clients have not read yet, from 16 KiB.
     pub all_values: usize,
     /// The time to send the headers. An idle connection closes after it.
     pub head_time: Duration,
@@ -171,7 +172,8 @@ impl<S: Send + Sync + 'static> Server<S> {
         let share = self.bodies.share(self.limits.body);
         output(match self.read(body, &share).await {
             Ok(body) => {
-                if !body.is_empty() {
+                // Only these two give values, and errors that can be large.
+                if !(body.is_empty() && request.query.is_empty()) {
                     request.values = Some(Arc::new(self.values.share(self.limits.values)));
                 }
                 request.body = body;

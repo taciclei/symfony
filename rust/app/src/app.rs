@@ -252,7 +252,19 @@ impl<S: Send + Sync + 'static> App<S> {
             // Like the default logger of Symfony. The client never sees it.
             log(&format!("[critical] Uncaught error: {source}"));
         }
-        error.into_response()
+        let validation = error.is_validation();
+        let mut response = error.into_response();
+        if validation && let Some(values) = &request.values {
+            // It can be much larger than the request.
+            match values.keep(std::mem::take(&mut response.body)) {
+                Ok(body) => response.body = body,
+                Err(status) => {
+                    log("[error] The validation errors of the requests take too much memory");
+                    return Error::http(status).into_response();
+                }
+            }
+        }
+        response
     }
 
     async fn respond(&self, request: &mut Request) -> Result<Response, Error> {

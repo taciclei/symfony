@@ -144,7 +144,8 @@ original Symfony. The differences are on purpose:
   error, not an empty URL. A boolean is written `true` and not `1`. The names of the
   methods have a case: `get` is not `GET`.
 - **An XML body is a 415**, as any other format that is not read.
-- **The violations stop at about 4 MB** of answer. With 128 MiB, PHP fails before.
+- **The violations of a list stop at about 4 MB** of answer. With 128 MiB, PHP fails
+  before.
 
 The server adds `content-length`, and `date` as PHP does. It has no `Server` nor
 `X-Powered-By` header. It writes the names of the headers in lower case.
@@ -181,10 +182,16 @@ instead of 3. The first 16 KiB of each request are not counted, so a small reque
 does not depend on the large ones. With its `memory_limit` of 128 MiB, Symfony fails
 before these limits: with 3 MiB of order lines, or 2 MiB of `{}`.
 
+A validation error repeats the wrong text, so it can take three times the size of the
+body. From 16 KiB, it counts in `all_values` until the client has read it. Without this,
+400 clients that send 140 KiB each and read nothing take 1428 MiB; here, the first 75
+have their error 422, the others a 503, and the server takes 538 MiB.
+
 What is not counted: the places of the values in the JSON text, up to 6 times the size
-of the body, while one thread of the network reads it; the memory that the controllers
-take; and the responses. An error 422 stops at about 4 MB, and a client can take
-`reading` to read it. Lower `connections` and `body` on a small machine.
+of the body, while one thread of the network reads it; the default values of the
+structures and the escaped names of an object; the memory that the controllers take; and
+their responses, that a client can take `reading` to read. Lower `connections` and `body`
+on a small machine.
 
 The largest resident memory with bodies of 8 MiB (`benchmarks/memory.py`), for the shop,
 then for `examples/lists.rs`, whose lists take more memory than their JSON. "Before" is
