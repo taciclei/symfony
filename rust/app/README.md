@@ -167,14 +167,16 @@ The server adds `content-length`, and `date` as PHP does. It has no `Server` nor
 
 A controller that is too slow is a 503, and not a 504: this is for a proxy that
 waits for another server. The time limit stops a controller at its next `await`. It
-cannot stop the one that blocks its thread.
+cannot stop the one that blocks its thread, nor a query that already runs on another
+one: with `examples/shop_sqlite`, an order can be saved after its 503.
 
 The server counts the bytes of a body when they arrive, and not when the client
 announces them. Reading JSON needs more memory for a moment: up to 6 times the size
 of the body in the cases below, and 10 times if an object is sent in the place of a
 list. So 64 MiB of bodies can take 640 MiB. The structures of the application are
 not counted: a list of `{}`, 3 bytes each, makes as many structures if all their
-properties are optional.
+properties are optional. With four optional texts, a body of 8 MiB took 290 MiB. Use a
+smaller `body` if the API has such a list, and no large requests.
 
 The largest resident memory of the shop with a body of 8 MiB (`benchmarks/memory.py`),
 before and after JSON was read without a tree of values:
