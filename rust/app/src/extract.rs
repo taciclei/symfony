@@ -6,7 +6,7 @@ use std::sync::Arc;
 use http::StatusCode;
 use http::header::CONTENT_TYPE;
 
-use crate::app::Services;
+use crate::app::{Services, log};
 use crate::document::Document;
 use crate::error::Error;
 use crate::input::Input;
@@ -134,7 +134,7 @@ pub struct MapQueryString<T>(pub T);
 impl<S, T: Payload> FromRequest<S> for MapQueryString<T> {
     fn from_request(request: &Request, _: &Services<S>) -> Result<Self, Error> {
         let input = Input::from_form(&request.query).unwrap_or_else(Input::empty);
-        read(input, true, StatusCode::NOT_FOUND).map(Self)
+        read(input, true, StatusCode::NOT_FOUND, request).map(Self)
     }
 
     fn prepare() {
@@ -157,11 +157,11 @@ impl<S, T: Payload> FromRequest<S> for MapRequestPayload<T> {
                 let form = std::str::from_utf8(&request.body).ok();
                 // A form without variables is a request without a body.
                 let input = form.and_then(Input::from_form).ok_or_else(wrong)?;
-                read(input, true, refused).map(Self)
+                read(input, true, refused, request).map(Self)
             }
             _ if is_json(content_type) => {
                 let document = Document::new(&request.body).ok_or_else(wrong)?;
-                read(document.root(), false, refused).map(Self)
+                read(document.root(), false, refused, request).map(Self)
             }
             _ => Err(Error::http(StatusCode::UNSUPPORTED_MEDIA_TYPE)),
         }
@@ -177,12 +177,18 @@ fn is_json(content_type: &str) -> bool {
     name.is_some_and(|name| matches!(name, "json" | "x-json") || name.ends_with("+json"))
 }
 
-fn read<T: Payload>(input: Input<'_>, converts: bool, refused: StatusCode) -> Result<T, Error> {
-    let mut reader = Reader {
-        converts,
-        violations: Vec::new(),
-    };
+fn read<T: Payload>(
+    input: Input<'_>,
+    converts: bool,
+    refused: StatusCode,
+    request: &Request,
+) -> Result<T, Error> {
+    let mut reader = Reader::new(converts, request.values.clone());
     let value = T::read(input, Place::Root, &mut reader);
+    if let Some(status) = reader.full() {
+        log("[error] The values of a request take too much memory");
+        return Err(Error::http(status));
+    }
     let mut violations = reader.violations;
     if let Some(value) = value {
         // The constraints only see an object whose types are right.

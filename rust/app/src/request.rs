@@ -1,10 +1,13 @@
 //! What a client asks.
 
+use std::sync::Arc;
+
 use bytes::Bytes;
 use http::header::HeaderName;
 use http::{HeaderMap, Method};
 
 use crate::input::{lossy, percent_decode};
+use crate::limits::Share;
 
 /// Who sent the request, from its token.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -36,6 +39,8 @@ pub struct Request {
     pub(crate) route: Option<&'static str>,
     pub(crate) parameters: Vec<String>,
     pub(crate) user: Option<User>,
+    /// The memory of the values of the body, until the request ends.
+    pub(crate) values: Option<Arc<Share>>,
 }
 
 impl Request {
@@ -53,6 +58,7 @@ impl Request {
             route: None,
             parameters: Vec::new(),
             user: None,
+            values: None,
         }
     }
 

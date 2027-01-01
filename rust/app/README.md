@@ -159,6 +159,8 @@ The server adds `content-length`, and `date` as PHP does. It has no `Server` nor
 | `head`: the first line and the headers | 64 KiB | 431 |
 | `body` | 8 MiB | 413 |
 | `bodies`: the ones of all the open requests | 64 MiB | 503 |
+| `values`: the lists and the texts made from a body | 128 MiB | 413 |
+| `all_values`: the ones of all the open requests | 256 MiB | 503 |
 | `head_time`, also between two requests | 30 s | The connection closes |
 | `body_time` | 60 s | 408 |
 | `controller`, with the firewall and the listeners | 30 s | 503 |
@@ -171,26 +173,36 @@ cannot stop the one that blocks its thread, nor a query that already runs on ano
 one: with `examples/shop_sqlite`, an order can be saved after its 503.
 
 The server counts the bytes of a body when they arrive, and not when the client
-announces them. Reading JSON needs more memory for a moment: up to 6 times the size
-of the body in the cases below, and 10 times if an object is sent in the place of a
-list. So 64 MiB of bodies can take 640 MiB. The structures of the application are
-not counted: a list of `{}`, 3 bytes each, makes as many structures if all their
-properties are optional. With four optional texts, a body of 8 MiB took 290 MiB. Use a
-smaller `body` if the API has such a list, and no large requests.
+announces them. It also counts the lists and the texts of the structures before it
+makes them: in a structure with four optional texts, each `{}` of a list takes 96 bytes
+instead of 3. The first 16 KiB of each request are not counted, so a small request
+does not depend on the large ones. With its `memory_limit` of 128 MiB, Symfony fails
+before these limits: with 3 MiB of order lines, or 2 MiB of `{}`.
 
-The largest resident memory of the shop with a body of 8 MiB (`benchmarks/memory.py`),
-before and after JSON was read without a tree of values:
+What is not counted: the places of the values in the JSON text, up to 6 times the size
+of the body, while one thread of the network reads it; the memory that the controllers
+take; and the responses. An error 422 stops at about 4 MB, and a client can take
+`reading` to read it. Lower `connections` and `body` on a small machine.
 
-| Body | Before, MiB | Now, MiB |
-| --- | ---: | ---: |
-| No body | 4 | 4 |
-| `[0],` repeated in a property that is ignored | 343 | 46 |
-| `0,` repeated in the same place | 150 | 46 |
-| Properties that are ignored | 97 | 35 |
-| One text | 20 | 14 |
-| Valid lines of an order | 120 | 42 |
-| Invalid lines, 422 | 127 | 46 |
-| Valid lines, in an object instead of a list | 119 | 77 |
+The largest resident memory with bodies of 8 MiB (`benchmarks/memory.py`), for the shop,
+then for `examples/lists.rs`, whose lists take more memory than their JSON. "Before" is
+without the limits of the values:
+
+| Body | One, before, MiB | One, MiB | 8 at once, before | 8 at once |
+| --- | ---: | ---: | ---: | ---: |
+| No body | 4 | 4 | | |
+| `[0],` repeated in a property that is ignored | 46 | 46 | 179 | 182 |
+| `0,` repeated in the same place | 46 | 46 | 178 | 180 |
+| Properties that are ignored | 35 | 35 | 251 | 245 |
+| One text | 14 | 14 | 83 | 81 |
+| Valid lines of an order | 43 | 44 | 309 | 310 |
+| Invalid lines, 422 | 48 | 47 | 329 | 326 |
+| Valid lines, in an object instead of a list | 79 | 77 | 506 | 497 |
+| `{},` in a list of structures | 291 | 132, 413 | 2305 | 567, 413 and 503 |
+| `{"sku":"a"},` in the same list | 104 | 105 | 730 | 413, 2 accepted |
+| `"a",` in a list of texts | 109 | 109 | 721 | 360, 503 |
+| `[0],` in a list of lists | 157 | 157 | 1046 | 445, 503 |
+| `"1000000":{},` in an object instead of a list | 173 | 163, 413 | 1353 | 647, 413 and 503 |
 
 ## What it shares with the extension
 

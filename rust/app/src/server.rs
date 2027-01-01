@@ -48,6 +48,12 @@ pub struct Limits {
     /// The bytes of the bodies of all the open requests, or a 503. Reading a
     /// JSON body can take more: see the README.
     pub bodies: usize,
+    /// The bytes of the lists and the texts that are made from a body, or a 413.
+    /// A list of "{}" takes much more memory than its JSON. The first 16 KiB are
+    /// not counted.
+    pub values: usize,
+    /// The same for all the open requests, or a 503.
+    pub all_values: usize,
     /// The time to send the headers. An idle connection closes after it.
     pub head_time: Duration,
     /// The time to send the body, or a 408.
@@ -70,6 +76,9 @@ impl Default for Limits {
             head: 64 * 1024,
             body: 8 * 1024 * 1024,
             bodies: 64 * 1024 * 1024,
+            // The "memory_limit" of PHP, which takes more memory for a value.
+            values: 128 * 1024 * 1024,
+            all_values: 256 * 1024 * 1024,
             head_time: Duration::from_secs(30),
             body_time: Duration::from_secs(60),
             controller: Duration::from_secs(30),
@@ -97,7 +106,8 @@ impl<S: Send + Sync + 'static> App<S> {
         let places = Arc::new(Semaphore::new(places));
         let server = Arc::new(Server {
             app: self,
-            budget: Budget::new(limits.bodies),
+            bodies: Budget::new(limits.bodies),
+            values: Budget::new(limits.all_values),
             limits,
         });
         let limits = &server.limits;
@@ -147,7 +157,8 @@ impl<S: Send + Sync + 'static> App<S> {
 struct Server<S> {
     app: App<S>,
     limits: Limits,
-    budget: Arc<Budget>,
+    bodies: Arc<Budget>,
+    values: Arc<Budget>,
 }
 
 impl<S: Send + Sync + 'static> Server<S> {
@@ -157,9 +168,12 @@ impl<S: Send + Sync + 'static> Server<S> {
         let mut request = Request::new(head.method, uri);
         request.headers = head.headers;
         // The bytes of the body are free again when this function returns.
-        let mut share = self.budget.share();
-        output(match self.read(body, &mut share).await {
+        let share = self.bodies.share(self.limits.body);
+        output(match self.read(body, &share).await {
             Ok(body) => {
+                if !body.is_empty() {
+                    request.values = Some(Arc::new(self.values.share(self.limits.values)));
+                }
                 request.body = body;
                 self.app
                     .handle_within(request, self.limits.controller)
@@ -169,7 +183,7 @@ impl<S: Send + Sync + 'static> Server<S> {
         })
     }
 
-    async fn read(&self, body: Incoming, share: &mut Share) -> Result<Bytes, StatusCode> {
+    async fn read(&self, body: Incoming, share: &Share) -> Result<Bytes, StatusCode> {
         // Most requests have no body, and no reason to start a timer.
         if body.is_end_stream() {
             return Ok(Bytes::new());
@@ -186,7 +200,7 @@ impl<S: Send + Sync + 'static> Server<S> {
 
     /// Count the bytes that the client has sent, and not the ones that it only
     /// announces: it could keep the others out without sending anything.
-    async fn collect(&self, mut body: Incoming, share: &mut Share) -> Result<Bytes, StatusCode> {
+    async fn collect(&self, mut body: Incoming, share: &Share) -> Result<Bytes, StatusCode> {
         let mut first = Bytes::new();
         let mut all = BytesMut::new();
         while let Some(frame) = body.frame().await {
@@ -194,13 +208,11 @@ impl<S: Send + Sync + 'static> Server<S> {
             let Ok(data) = frame.into_data() else {
                 continue;
             };
-            if data.len() > self.limits.body - first.len().max(all.len()) {
-                return Err(StatusCode::PAYLOAD_TOO_LARGE);
-            }
-            if !share.take(data.len()) {
+            let taken = share.take(data.len());
+            if taken == Err(StatusCode::SERVICE_UNAVAILABLE) {
                 log("[error] The bodies of the requests take too much memory");
-                return Err(StatusCode::SERVICE_UNAVAILABLE);
             }
+            taken?;
             if first.is_empty() && all.is_empty() {
                 // Most bodies have one part, which needs no copy.
                 first = data;

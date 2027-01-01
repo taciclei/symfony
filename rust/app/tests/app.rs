@@ -524,6 +524,76 @@ async fn the_bodies_have_limits() {
     assert!(accepted.starts_with("HTTP/1.1 200 "), "{accepted}");
 }
 
+payload! {
+    struct Small {
+        name: Option<String>,
+        note: Option<String>,
+    }
+}
+
+payload! {
+    struct Lists {
+        items: Vec<Small> = Vec::new(),
+        codes: Vec<String> = Vec::new(),
+        wait: i64 = 0,
+    }
+}
+
+#[tokio::test]
+async fn the_values_of_the_bodies_have_a_limit() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let count = async |MapRequestPayload(lists): MapRequestPayload<Lists>| {
+        tokio::time::sleep(Duration::from_millis(lists.wait.unsigned_abs())).await;
+        Json(lists.items.len() + lists.codes.len())
+    };
+    let limits = Limits {
+        values: 1024 * 1024,
+        all_values: 1200 * 1024,
+        ..Limits::default()
+    };
+    let app = App::new(()).route(Route::post("lists", "/lists", count));
+    tokio::spawn(app.serve_with(limits, listener, std::future::pending()));
+    let send = move |body: String| async move {
+        let size = body.len();
+        let head = format!(
+            "POST /lists HTTP/1.1\r\n{END}Content-Type: application/json\r\nContent-Length: {size}\r\n\r\n"
+        );
+        exchange(address, &(head + &body)).await
+    };
+    let list = |name: &str, item: &str, count: usize, wait: usize| {
+        let items = vec![item; count].join(",");
+        format!(r#"{{"{name}":[{items}],"wait":{wait}}}"#)
+    };
+    let texts = format!("\"{}\"", "a".repeat(1000));
+    // Each of these bodies takes more memory than the limit.
+    let keys = (0..20_000).map(|key| format!("\"{key}\":0"));
+    let keys = format!(r#"{{"codes":{{{}}}}}"#, keys.collect::<Vec<_>>().join(","));
+    for large in [
+        list("items", "{}", 30_000, 0),
+        list("codes", "\"a\"", 30_000, 0),
+        list("codes", &texts, 1100, 0),
+        keys,
+    ] {
+        let refused = send(large).await;
+        assert!(refused.starts_with("HTTP/1.1 413 "), "{refused}");
+        assert!(refused.contains("application/problem+json"), "{refused}");
+    }
+
+    // This one has most of the memory until its controller ends.
+    let slow = send(list("items", "{}", 16_000, 1000));
+    let slow = tokio::spawn(slow);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let refused = send(list("items", "{}", 16_000, 0)).await;
+    assert!(refused.starts_with("HTTP/1.1 503 "), "{refused}");
+    // A small request has its own memory.
+    let small = send(list("items", "{}", 100, 0)).await;
+    assert!(small.ends_with("\r\n\r\n100"), "{small}");
+    assert!(slow.await.unwrap().ends_with("\r\n\r\n16000"));
+    let accepted = send(list("items", "{}", 16_000, 0)).await;
+    assert!(accepted.ends_with("\r\n\r\n16000"), "{accepted}");
+}
+
 #[tokio::test]
 async fn a_client_that_leaves_gives_back_its_place_and_its_bytes() {
     let address = limited(Limits {

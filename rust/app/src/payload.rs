@@ -4,8 +4,13 @@
 //! why the types that come from a request have a trait of their own.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use http::StatusCode;
 
 use crate::input::{Input, Map};
+use crate::limits::Share;
 use crate::validator::{Constraint, Context, Path, Subject, Violation, is_full};
 
 /// What PHP ignores around a number or a boolean.
@@ -83,9 +88,67 @@ pub struct Reader {
     /// A form only has texts, that are converted.
     pub(crate) converts: bool,
     pub(crate) violations: Vec<Violation>,
+    /// The bytes that the values can still take without asking the server.
+    room: usize,
+    /// None outside of a server, which has no limit.
+    share: Option<Arc<Share>>,
+    /// Why the server had no memory for a value.
+    full: Option<StatusCode>,
 }
 
+/// The values of a small request do not depend on the other requests.
+const FREE: usize = 16 * 1024;
+/// Ask the server for more than one value at a time.
+const PART: usize = 64 * 1024;
+
 impl Reader {
+    pub(crate) fn new(converts: bool, share: Option<Arc<Share>>) -> Self {
+        Self {
+            converts,
+            violations: Vec::new(),
+            room: if share.is_some() { FREE } else { usize::MAX },
+            share,
+            full: None,
+        }
+    }
+
+    /// The status of the response if there was no memory for a value.
+    pub(crate) fn full(&self) -> Option<StatusCode> {
+        self.full
+    }
+
+    /// Count the memory of a value before it exists. After a refusal, nothing
+    /// else is accepted: the whole request fails.
+    fn take(&mut self, bytes: usize) -> bool {
+        if self.room < bytes
+            && let Some(share) = &self.share
+        {
+            if share.take(bytes.max(PART)).is_ok() {
+                self.room += bytes.max(PART);
+            } else if let Err(status) = share.take(bytes) {
+                self.full = Some(status);
+            } else {
+                self.room += bytes;
+            }
+        }
+        if self.full.is_none() {
+            self.room -= bytes;
+        }
+        self.full.is_none()
+    }
+
+    /// Add a value to a list, whose size doubles when it is full.
+    fn push<T>(&mut self, list: &mut Vec<T>, value: T) {
+        if list.len() == list.capacity() {
+            let more = list.len().max(4);
+            if !self.take(more.saturating_mul(size_of::<T>())) {
+                return;
+            }
+            list.reserve_exact(more);
+        }
+        list.push(value);
+    }
+
     /// Add a violation: the value does not have the expected type, if there is
     /// one. The hint is a parameter of the message that the client can read.
     pub fn refuse(
@@ -214,11 +277,12 @@ impl Payload for String {
     }
 
     fn read(input: Input<'_>, path: Path<'_>, reader: &mut Reader) -> Option<Self> {
-        let value = match input {
-            Input::Text(text) => Some(text.into_owned()),
-            _ => None,
+        let Input::Text(text) = input else {
+            return reader.expect(None, path);
         };
-        reader.expect(value, path)
+        // The system gives 16 bytes at least.
+        let bytes = text.len().next_multiple_of(16);
+        reader.take(bytes).then(|| text.into_owned())
     }
 
     fn value(&self) -> Option<&Self::Value> {
@@ -310,24 +374,28 @@ impl<T: Payload> Payload for Vec<T> {
         let mut valid = true;
         let mut list = Vec::new();
         // Return whether to read the next value.
-        let mut add = |item, path: Path<'_>| {
+        let mut add = |item, path: Path<'_>, reader: &mut Reader| {
             let value = T::read(item, path, reader);
             valid &= value.is_some();
-            list.extend(value);
+            if let Some(value) = value {
+                reader.push(&mut list, value);
+            }
             // Symfony stops at the first wrong object of these types.
-            (valid || T::KIND != Kind::Class) && !is_full(&reader.violations)
+            (valid || T::KIND != Kind::Class)
+                && !is_full(&reader.violations)
+                && reader.full.is_none()
         };
         match input {
             Input::List(items) => {
                 for (index, item) in items.enumerate() {
-                    if !add(item, Path::Index(&path, index)) {
+                    if !add(item, Path::Index(&path, index), reader) {
                         return None;
                     }
                 }
             }
             Input::Map(items) => {
-                for (key, item) in last_values(items) {
-                    if !add(item, Path::Key(&path, &key)) {
+                for (key, item) in last_values(items, reader) {
+                    if !add(item, Path::Key(&path, &key), reader) {
                         return None;
                     }
                 }
@@ -357,16 +425,25 @@ impl<T: Payload> Payload for Vec<T> {
 }
 
 /// Keep the last value of each name, at the place of the first one.
-fn last_values<'a>(items: Map<'a>) -> Vec<(Cow<'a, str>, Input<'a>)> {
-    let mut positions = std::collections::HashMap::new();
+fn last_values<'a>(items: Map<'a>, reader: &mut Reader) -> Vec<(Cow<'a, str>, Input<'a>)> {
+    // An entry of the table and its control byte. The table can be half empty.
+    const ENTRY: usize = 2 * (size_of::<(Cow<'_, str>, usize)>() + 1);
+
+    let mut positions = HashMap::new();
     let mut unique: Vec<(Cow<'a, str>, Input<'a>)> = Vec::new();
     for (key, item) in items {
         let position = *positions.entry(key.clone()).or_insert(unique.len());
         match unique.get_mut(position) {
             Some(known) => known.1 = item,
-            None => unique.push((key, item)),
+            None if reader.take(ENTRY) => reader.push(&mut unique, (key, item)),
+            None => {}
+        }
+        if reader.full.is_some() {
+            return Vec::new();
         }
     }
+    // The table ends here, so its memory is free for the values of the list.
+    reader.room += positions.len() * ENTRY;
     unique
 }
 
