@@ -7,7 +7,10 @@ one executable.
 **It cannot run an existing PHP application.** The controllers, the services and
 the entities have to be written again in Rust. To make a PHP application faster,
 use the [extension](../README.md), and the [server](../server/README.md) to
-answer some of its routes in Rust. This is a first prototype.
+answer some of its routes in Rust.
+
+**This is an experimental prototype, not ready for production.** It is not on
+crates.io, and its API can change at any time.
 
 ## Use
 
@@ -274,7 +277,8 @@ has a ready answer for the invalid order, so this line shows the validation too.
 In memory, a request for the last of 300 routes with a parameter takes 1.5 µs,
 and 0.3 µs if it is the only one: they are tried in turn.
 
-Laravel Rust is not measured here, so nothing is claimed about it.
+This repository has no measurement of Laravel Rust that a reader can run again, so
+nothing is claimed about it.
 
 ### With a database
 
