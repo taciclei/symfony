@@ -525,6 +525,34 @@ async fn the_bodies_have_limits() {
 }
 
 #[tokio::test]
+async fn a_client_that_leaves_gives_back_its_place_and_its_bytes() {
+    let address = limited(Limits {
+        connections: 2,
+        bodies: 1000,
+        ..Limits::default()
+    })
+    .await;
+    let whole = chunks(&[900]) + "0\r\n\r\n";
+    for request in [
+        chunks(&[900]),
+        // The controller is waiting when this client leaves.
+        whole.replace("POST /size", "GET /wait/60000"),
+    ] {
+        for _ in 0..5 {
+            let mut client = TcpStream::connect(address).await.unwrap();
+            client.write_all(request.as_bytes()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            drop(client);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let response = exchange(address, &whole);
+        let response = tokio::time::timeout(Duration::from_secs(5), response).await;
+        let response = response.expect("The places are still taken");
+        assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+    }
+}
+
+#[tokio::test]
 async fn the_headers_have_a_limit() {
     let address = limited(Limits {
         head: 8192,
