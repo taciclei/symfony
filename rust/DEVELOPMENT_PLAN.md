@@ -972,16 +972,6 @@ without that limit.
 
 ### PropertyAccess, Cache, Security and Validator
 
-`PropertyAccessor::getValue()` reads arrays, resolved public properties,
-`stdClass` properties, missing keys, wildcards on arrays and getters that only
-return a property in one [Rust call](src/property_access.rs) without a frame.
-When only the last name of a path needs PHP, such as a getter that computes its
-value, a second call gives PHP the object and the name. Optional segments, other
-hooks and accessors in the middle of a path, and errors stay in PHP. Nothing has
-run when Rust hands a read over, except the `__toString()` of a path class that
-overrides it, whose text PHP then reuses. CPU instructions per call on macOS
-arm64 with PHP 8.5.6:
-
 `PropertyAccessor::setValue()` and `new PropertyPath()` also use
 [Rust](src/property_access/write.rs). Rust writes public properties whose type
 accepts the value as it is, including behind other objects. For a setter or an
@@ -994,6 +984,16 @@ answer takes about 5% longer. A local comparison of 480,000 random writes found
 the same values, errors and destructor order. Only the line number in messages
 of PHP that quote `PropertyAccessor.php` differs. The
 [tests](tests/PropertyPathWriteTest.php) run on both backends.
+
+`PropertyAccessor::getValue()` reads arrays, resolved public properties,
+`stdClass` properties, missing keys, wildcards on arrays and getters that only
+return a property in one [Rust call](src/property_access.rs) without a frame.
+When only the last name of a path needs PHP, such as a getter that computes its
+value, a second call gives PHP the object and the name. Optional segments, other
+hooks and accessors in the middle of a path, and errors stay in PHP. Nothing has
+run when Rust hands a read over, except the `__toString()` of a path class that
+overrides it, whose text PHP then reuses. CPU instructions per call on macOS
+arm64 with PHP 8.5.6:
 
 | Read | Original Symfony | Extension before | Extension now | Without extension |
 | --- | ---: | ---: | ---: | ---: |
