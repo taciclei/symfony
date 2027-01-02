@@ -80,6 +80,7 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Serializer | Create 20 objects of two types from an array | 259 | 260 | 27.4 | 89% |
 | Serializer | Create 20 objects when only their constructor gives the types | 89.7 | 88.7 | 22.9 | 74% |
 | Serializer | Create 20 objects with a date and an enumeration | 130 | 129 | 39.6 | 70% |
+| Serializer | Report three values of a wrong type | 19.2 | 19.3 | 7.89 | 59% |
 | Serializer | Turn 20 objects with `#[SerializedPath]` into arrays | 146 | 144 | 5.53 | 96% |
 | Validator | Validate 20 nested objects | 197 | 193 | 6.26 | 97% |
 | Validator | Validate an object with errors | 15.1 | 15.3 | 4.04 | 73% |
@@ -111,7 +112,7 @@ These calls were chosen as common uses. All 2,698 measured cases, including the 
 | [HttpKernel](rust/PERFORMANCE.md#kernel-events) | 119 of 121 | 2 | 29% |
 | [Config](rust/PERFORMANCE.md#config-resources) | 80 of 81 | 1 | 51% |
 | [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 39% |
-| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 22 of 22 | 0 | 86% |
+| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 22 of 22 | 0 | 85% |
 | [Validator](rust/PERFORMANCE.md#validator-calls) | 10 of 11 | 1 | 94% |
 | [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 3 of 4 | 1 | 68% |
 | [Yaml](rust/PERFORMANCE.md#yaml-calls) | 3 of 4 | 1 | 48% |
