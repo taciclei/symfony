@@ -26,6 +26,8 @@ const PATH: &str = "deserialization_path";
 // Serializer shares this list of errors by reference with the whole graph.
 const ERRORS: &str = "not_normalizable_value_exceptions";
 const INVALID: &str = r"Symfony\Component\Serializer\Exception\NotNormalizableValueException";
+const MISSING: &str =
+    r"Symfony\Component\Serializer\Exception\MissingConstructorArgumentsException";
 const UNION: &str = "_union_member";
 const TYPE: &str = r"Symfony\Component\TypeInfo\Type\";
 const NO_PROPERTY: &str = r"Symfony\Component\PropertyAccess\Exception\NoSuchPropertyException";
@@ -79,6 +81,8 @@ const TEXT_KEYS: i64 = 8;
 const IN_ORDER: i64 = 9;
 // Several scalars, separated by "|".
 const UNION_OF: i64 = 10;
+// The class of a parameter without a known type.
+const ARGUMENT: i64 = 11;
 
 enum Step {
     Keep(Zval),
@@ -93,6 +97,9 @@ enum Step {
     Missing(Zval, usize),
     // A missing argument whose default value is an expression.
     Default(Zval, usize),
+    // An object for a parameter without a known type. With true, it becomes null
+    // when its constructor misses an argument.
+    Argument(Box<Step>, bool),
 }
 
 struct Write {
@@ -609,7 +616,7 @@ impl Denormalizer {
             let truth =
                 |method| Ok::<_, PhpException>(call(parameter, method, [])?.bool() == Some(true));
             let attribute = call(parameter, c"getname", [])?;
-            if truth(c"ispassedbyreference")? {
+            if truth(c"ispassedbyreference")? || truth(c"isvariadic")? {
                 return Ok(None);
             }
             let Some(own) = self.own(&name, &attribute, &context)? else {
@@ -651,6 +658,9 @@ impl Denormalizer {
             if allowed {
                 let kind = scoped(&self.base.normalizer, "getType", vec![&name, &attribute])?;
                 let declared = call(parameter, c"gettype", [])?;
+                if kind.is_null() {
+                    form = untyped(&declared, nulls)?;
+                }
                 let declared = if declared.is_null() {
                     String::new()
                 } else {
@@ -816,7 +826,11 @@ impl Denormalizer {
         let value = value.dereference();
         let (kind, detail) = (row[0].long()?, row[2].str().unwrap_or_default());
         if kind == RAW {
-            return Some(Step::Keep(copy(value)));
+            return (!self.filter || detail != "bool").then(|| Step::Keep(copy(value)));
+        }
+        if kind == ARGUMENT {
+            let step = self.object_step(value, detail)?;
+            return Some(Step::Argument(Box::new(step), row[3].bool() == Some(true)));
         }
         if value.is_null() && (row[3].bool() == Some(true)) {
             return Some(Step::Keep(Zval::null()));
@@ -1435,6 +1449,22 @@ impl Denormalizer {
             | Step::Parameter(..)
             | Step::Missing(..)
             | Step::Default(..)) => self.php(attribute, own, step),
+            Step::Argument(step, nulls) => {
+                let error = match self.run(attribute, own, *step) {
+                    Err(error) => error,
+                    result => return result,
+                };
+                let error = if nulls {
+                    match thrown(MISSING, error) {
+                        Ok(_) => return Ok(Zval::null()),
+                        Err(error) => error,
+                    }
+                } else {
+                    error
+                };
+                let previous = thrown("ReflectionException", error)?;
+                Err(unknown_class(attribute, previous)?)
+            }
             step => {
                 let nested = matches!(step, Step::Nested(..));
                 let context = self.attribute_context(attribute, own, nested)?;
@@ -1664,6 +1694,39 @@ fn thrown(class: &str, error: PhpException) -> PhpResult<Zval> {
     }
     ext_php_rs::exception::throw_object(exception)?;
     Err(error)
+}
+
+// How PHP reads a parameter when no extractor knows its type: it gives an object
+// to the serializer, and the other values to the constructor.
+fn untyped(declared: &Zval, nulls: bool) -> PhpResult<Option<(i64, Zval, bool)>> {
+    if !is(declared, &["ReflectionNamedType"]) {
+        return Ok(Some((RAW, Zval::null(), nulls)));
+    }
+    let name = call(declared, c"getname", [])?;
+    if call(declared, c"isbuiltin", [])?.bool() == Some(true) {
+        return Ok(Some((RAW, name, nulls)));
+    }
+    // The class may not be loaded yet. PHP also reports an unknown one.
+    Ok(Some((ARGUMENT, name, nulls)))
+}
+
+// PHP hides the error of the reflection of a class behind this one.
+fn unknown_class(attribute: &Zval, previous: Zval) -> PhpResult<PhpException> {
+    const RUNTIME: &str = r"Symfony\Component\Serializer\Exception\RuntimeException";
+    let message = format!(
+        "Could not determine the class of the parameter \"{}\".",
+        attribute.string().unwrap_or_default()
+    );
+    let class = ClassEntry::try_find(RUNTIME)
+        .ok_or_else(|| PhpException::from("Missing serializer exception."))?;
+    let error = ZendObject::new(class).into_zval(false)?;
+    call(
+        &error,
+        c"__construct",
+        [text(&message)?, 0_i64.into_zval(false)?, previous],
+    )?;
+    ext_php_rs::exception::throw_object(error)?;
+    Ok(PhpException::from(message))
 }
 
 // The usual forms of a resolved type: its kind, detail and nullability.

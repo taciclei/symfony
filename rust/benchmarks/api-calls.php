@@ -208,6 +208,8 @@ if ('serializer' === $group) {
         new ArrayDenormalizer(),
         new ObjectNormalizer(new ClassMetadataFactory(new AttributeLoader()), null, null, new ReflectionExtractor()),
     ], [new JsonEncoder(), new CsvEncoder(), new XmlEncoder()]);
+    // Nothing but the constructors gives the types.
+    $untyped = new Serializer([new DateTimeNormalizer(), new ArrayDenormalizer(), new ObjectNormalizer()]);
     $products = [];
     for ($i = 0; $i < 20; ++$i) {
         $products[] = new ApiProduct($i, 'Product '.$i, new ApiPrice($i * 100, 'EUR'), new DateTimeImmutable('@'.(1767225600 + $i)), ['new', 'tag'.$i]);
@@ -251,6 +253,7 @@ if ('serializer' === $group) {
         'deserializeList20' => [10, static fn () => $serializer->deserialize($lines, ApiLine::class.'[]', 'json')],
         'normalizeTypes20' => [10, static fn () => $serializer->normalize($paymentObjects)],
         'denormalizeTypes20' => [10, static fn () => $serializer->denormalize($payments, ApiPayment::class.'[]')],
+        'denormalizeUntyped20' => [10, static fn () => $untyped->denormalize(array_fill(0, 20, ['sku' => 'A-1', 'quantity' => 2]), ApiLine::class.'[]')],
         'normalizePaths20' => [10, static fn () => $serializer->normalize($articleObjects)],
         'denormalizePaths20' => [10, static fn () => $serializer->denormalize($articles, ApiPost::class.'[]')],
         'denormalizeErrors3' => [4, static function () use ($serializer, $invalid): array {
