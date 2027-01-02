@@ -7,7 +7,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | Component | Faster / measured | Slower | Median time saved | Worst | Best |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [EventDispatcher](#event-dispatcher) | 29/29 | 0 | +28.11% | +1.55% | +50.48% |
-| [HttpFoundation](#http-foundation) | 786/787 | 1 | +35.40% | -0.26% | +95.22% |
+| [HttpFoundation](#http-foundation) | 791/792 | 1 | +35.72% | -0.26% | +95.22% |
 | [Routing](#routing) | 1101/1102 | 1 | +43.16% | -1.72% | +98.28% |
 | [HttpKernel](#kernel-events) | 119/121 | 2 | +29.08% | -3.47% | +75.39% |
 | [Config](#config-resources) | 80/81 | 1 | +51.41% | -2.76% | +94.59% |
@@ -104,6 +104,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [error-calls](#error-calls) | 2026-12-27 | [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) | 3/3 | +38.28% |
 | [object-mapper-calls](#object-mapper-calls) | 2026-12-31 | [`0d40efeff9`](https://github.com/taciclei/symfony/commit/0d40efeff91a98e5b72de3eb4c4160e901848a85) | 7/7 | +85.99% |
 | [uid-calls](#uid-calls) | 2026-12-30 | [`b98046594b`](https://github.com/taciclei/symfony/commit/b98046594b1c9d99cc0fb624c99162ee69a22e83) | 8/8 | +79.81% |
+| [http-calls](#http-calls) | 2027-01-02 | [`a238cc1bad`](https://github.com/taciclei/symfony/commit/a238cc1bad55301836b4fec142cc5137f302357c) | 5/5 | +85.22% |
 | [json-controller](#json-controller) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 4/4 | +40.57% |
 | [bundle](#bundle) | 2026-12-31 | [`0d40efeff9`](https://github.com/taciclei/symfony/commit/0d40efeff91a98e5b72de3eb4c4160e901848a85) | 2/6 | -0.39% |
 
@@ -3399,6 +3400,23 @@ Uid · 2026-12-30 · [`b98046594b`](https://github.com/taciclei/symfony/commit/b
 | uuidFromBase58 | 1,497.321 | 1,452.846 | 151.208 | +89.90% | 11/11 |
 | list100 | 282,683.340 | 275,117.090 | 26,423.330 | +90.65% | 11/11 |
 | uuidToBase58 | 1,721.688 | 1,681.192 | 147.208 | +91.45% | 11/11 |
+
+</details>
+
+### http-calls
+
+HttpFoundation · 2027-01-02 · [`a238cc1bad`](https://github.com/taciclei/symfony/commit/a238cc1bad55301836b4fec142cc5137f302357c) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/http-calls.json)
+
+<details>
+<summary>All 5 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| cookieDeleted | 655.413 | 658.888 | 332.954 | +49.20% | 11/11 |
+| cookieWithDate | 860.112 | 858.833 | 384.167 | +55.34% | 11/11 |
+| acceptWildcard | 3,805.117 | 3,961.658 | 562.358 | +85.22% | 11/11 |
+| acceptItems | 8,950.017 | 9,448.533 | 1,234.483 | +86.21% | 11/11 |
+| acceptGet | 2,171.412 | 2,301.421 | 298.692 | +86.24% | 11/11 |
 
 </details>
 

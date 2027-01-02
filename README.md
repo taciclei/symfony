@@ -105,18 +105,20 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Mime | Write mail headers with accents | 34.2 | 34.2 | 14.2 | 58% |
 | ErrorHandler | Prepare an exception for the log | 1.98 | 2.00 | 0.74 | 62% |
 | HttpFoundation | First request behind two private proxies | 8.45 | 8.42 | 2.59 | 69% |
+| HttpFoundation | Read an `Accept` header of 4 types | 8.95 | 9.45 | 1.23 | 86% |
+| HttpFoundation | Write a cookie with a date | 0.86 | 0.86 | 0.38 | 55% |
 | EventDispatcher | Dispatch to one listener | 0.14 | 0.20 | 0.12 | 16% |
 | DependencyInjection | Get a shared service | 0.06 | 0.06 | 0.04 | 22% |
 | HttpKernel | Resolve a boolean controller argument | 0.23 | – | 0.12 | 49% |
 | Routing | Match a route in a deep tree | 3.36 | – | 0.30 | 91% |
 | Config | Validate a mixed configuration tree | 2.94 | – | 0.55 | 81% |
 
-These calls were chosen as common uses. All 2,705 measured cases, including the slower ones:
+These calls were chosen as common uses. All 2,710 measured cases, including the slower ones:
 
 | Component | Faster cases | Slower cases | Median time saved |
 | --- | ---: | ---: | ---: |
 | [EventDispatcher](rust/PERFORMANCE.md#event-dispatcher) | 29 of 29 | 0 | 28% |
-| [HttpFoundation](rust/PERFORMANCE.md#http-foundation) | 786 of 787 | 1 | 35% |
+| [HttpFoundation](rust/PERFORMANCE.md#http-foundation) | 791 of 792 | 1 | 36% |
 | [Routing](rust/PERFORMANCE.md#routing) | 1101 of 1102 | 1 | 43% |
 | [HttpKernel](rust/PERFORMANCE.md#kernel-events) | 119 of 121 | 2 | 29% |
 | [Config](rust/PERFORMANCE.md#config-resources) | 80 of 81 | 1 | 51% |

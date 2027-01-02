@@ -2152,6 +2152,19 @@ The [isolated probe](integration/accept-functions.php) installs several namespac
 
 A local comparison against the pinned component checked the result and callback counts in 197 cases. Eleven individual functions at three declaration points with OPcache off and on accounted for 66 cases. The preceding extension differed in 32 of them. The other comparisons covered 33 preloaded cases and 98 combinations of fourteen functions with seven field histories. In each FPM configuration a single worker alternated the four phases for 64 requests. All results agreed with the pinned component.
 
+### Accept headers in the application
+
+`AcceptHeader::fromString()` and `AcceptHeader::get()` used to run in PHP when an application called them itself. Rust now [creates and searches the items](src/http_foundation/request/format/accept/items.rs). The items are the usual `AcceptHeaderItem` objects.
+
+These cases stay with PHP:
+
+- names that start with a digit or a sign, empty fields, bytes that are not ASCII and control characters;
+- a quality with an unusual spelling, such as `.5` or `2`;
+- more than 128 items or 8,192 bytes;
+- a search in items of another class, or with attributes that the application changed to uppercase names.
+
+A local comparison of 1,200,000 random headers found the same items, order, searches and text. The [tests](tests/HttpFormsTest.php) run on both backends.
+
 ## Request MIME and preference reads
 
 `Request::getFormat()` scans the current PHP registry in Rust when the table has no holes, its keys are strings and each row is packed. It tracks the last exact and canonical matches separately. An exact alias wins even if a later row matches the value without parameters. The scan borrows the table for one call. Zend retains the winning key, including interned strings, so a later `setFormat()` can replace the original row safely. No reverse index can go stale when applications edit a referenced row.
@@ -3090,6 +3103,10 @@ Thirteen CLI scenarios use a controlled namespace clock to check Max-Age precede
 At the Cookie slice, each normal FPM worker handled 186 requests per backend and autoload mode, followed by the existing four-request fallback pool. That isolated CLI set had 64 scenarios per backend and autoload mode, in addition to cold/warm kernel checks.
 Restoring the preceding routing fails 13 native-path cases while the remaining cases protect reference behavior. Independent implementation mutations to clone lifetime, validation, path/SameSite normalization, publication order, trimming, duplicate attributes, saturation, relative dates, clock order, zero guards/values and repeated getters are rejected. Incorrect name escaping fails the real FPM header comparison.
 All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged. HeaderUtils and AcceptHeader follow below; the remaining file/IP/session helpers precede the full HttpFoundation gate; MVC/DI and performance remain unproven.
+
+### Cookies with a date
+
+Rust also [writes cookies](src/http_foundation/cookie/session.rs) that have a date or that delete an earlier cookie. It reads the clock only when PHP would. A replaced `time()`, `gmdate()` or `max()` function, as in tests with a fixed clock, and years after 9999 stay with PHP. A local comparison of 400,000 random cookies found the same text.
 
 ## HeaderUtils boundary
 

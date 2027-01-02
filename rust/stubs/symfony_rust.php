@@ -1302,6 +1302,20 @@ function symfony_rust_preference_read(#[SensitiveParameter] mixed $request, mixe
 {
 }
 
+/**
+ * @return array<string, \Symfony\Component\HttpFoundation\AcceptHeaderItem>|null
+ */
+function symfony_rust_accept_items(string $header): ?array
+{
+}
+
+/**
+ * @param array<string, \Symfony\Component\HttpFoundation\AcceptHeaderItem> $items
+ */
+function symfony_rust_accept_find(array $items, string $value): \Symfony\Component\HttpFoundation\AcceptHeaderItem|false|null
+{
+}
+
 function symfony_rust_accept_bound(string $site): bool
 {
 }
