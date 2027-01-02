@@ -99,8 +99,31 @@ use Symfony\Component\HttpKernel\TerminableInterface;
         return $data;
     };
 
+    $head = static function (Response $response): string {
+        $head = $response->getStatusCode()."\0";
+        foreach ($response->headers->allPreserveCase() as $name => $values) {
+            foreach ($values as $value) {
+                $head .= $name."\0".$value."\0";
+            }
+        }
+
+        return $head;
+    };
+
     null === $path || $send('P', getmypid());
 
+    // How each class of response is sent: with its own headers, with its own
+    // content, or from the content that it stores.
+    $ways = [];
+    $way = static function (Response $response): string {
+        $class = static fn (string $method): string => (new ReflectionMethod($response, $method))->class;
+
+        return match (true) {
+            Response::class !== $class('send'), !in_array($class('sendHeaders'), [Response::class, StreamedResponse::class], true) => 'send',
+            Response::class !== $class('sendContent'), Response::class !== $class('getContent') => 'content',
+            default => 'stored',
+        };
+    };
     // Nothing may reach standard output, or PHP would consider headers sent.
     ob_start(static fn () => '');
     $kernel = require $app;
@@ -185,27 +208,30 @@ use Symfony\Component\HttpKernel\TerminableInterface;
             $request = new Request($_GET, $_POST, [], $_COOKIE, $files, $_SERVER, $body);
             $response = $kernel->handle($request);
             $final = null;
-            $head = $response->getStatusCode()."\0";
-            foreach ($response->headers->allPreserveCase() as $name => $values) {
-                foreach ($values as $value) {
-                    $head .= $name."\0".$value."\0";
-                }
-            }
-            if ($response instanceof StreamedResponse || false === $content = $response->getContent()) {
-                $send('H', $head);
+            $mode = $ways[$response::class] ??= $way($response);
+            if ('stored' !== $mode || false === $content = $response->getContent()) {
+                // Its own send() can still change the headers before the first data.
+                $waits = 'send' === $mode;
+                $waits || $send('H', $head($response));
                 // Server-sent events must leave at once. Group other writes.
-                ob_start(static function (string $data) use ($send): string {
-                    '' === $data || $send('D', $data);
+                ob_start(static function (string $data) use ($send, $head, $response, &$waits): string {
+                    if ('' !== $data) {
+                        $waits && $send('H', $head($response));
+                        $waits = false;
+                        $send('D', $data);
+                    }
 
                     return '';
                 }, $response instanceof EventStreamResponse ? 1 : 16384);
-                $response->sendContent();
+                $waits ? $response->send() : $response->sendContent();
                 while (ob_get_level() > $level) {
                     ob_end_flush();
                 }
+                $waits && $send('H', $head($response));
                 $send('E');
             } else {
-                $final = pack('V', strlen($head)).$head.$content;
+                $lines = $head($response);
+                $final = pack('V', strlen($lines)).$lines.$content;
                 if (!$dispatcher instanceof EventDispatcherInterface || $dispatcher->hasListeners(KernelEvents::TERMINATE)) {
                     $send('F', $final);
                     $final = null;
@@ -225,7 +251,7 @@ use Symfony\Component\HttpKernel\TerminableInterface;
         }
         ob_clean();
         header_remove();
-        $request = $response = $content = $body = $head = $files = $file = $uploads = $handle = $handles = null;
+        $request = $response = $content = $body = $lines = $files = $file = $uploads = $handle = $handles = null;
         null === $final ? $send('I') : $send('G', $final);
     }
 })($argv[1], $argv[2], $argv[3] ?? null);

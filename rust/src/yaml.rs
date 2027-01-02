@@ -309,6 +309,11 @@ fn tagged(name: &str, value: Zval) -> Option<Zval> {
     object.into_zval(false).ok()
 }
 
+/// A character that has no meaning for YAML in a flow collection.
+fn unmarked(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'_' | b'-' | b'.' | b'/' | b'+')
+}
+
 fn flow(text: &str, depth: usize, tags: bool) -> Option<Read<'_>> {
     if depth == 0 {
         return None;
@@ -337,8 +342,14 @@ fn flow(text: &str, depth: usize, tags: bool) -> Option<Read<'_>> {
         let (value, after) = match rest.as_bytes().first()? {
             b'[' | b'{' => flow(rest, depth - 1, tags)?,
             b'"' | b'\'' => {
-                let (text, rest) = quoted(rest)?;
-                (string(text.as_bytes()), rest)
+                let (text, after) = quoted(rest)?;
+                // PHP looks for the end of a tagged value without reading its
+                // quotes first, so it refuses some marks inside them.
+                let inside = &rest[1..rest.len() - after.len() - 1];
+                if label.is_some() && !inside.bytes().all(unmarked) {
+                    return None;
+                }
+                (string(text.as_bytes()), after)
             }
             _ => {
                 let end = rest.find([',', close])?;

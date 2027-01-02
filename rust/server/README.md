@@ -55,6 +55,7 @@ Requests from a Unix socket have the address `127.0.0.1`. Trust that proxy in Sy
 - A worker that exits, throws outside the kernel or sends an invalid header produces a 502. A worker without a response after `--timeout` seconds, 30 by default, produces a 504. Another process replaces it in both cases. If every worker stays busy for that long, the answer is a 503.
 - `kernel.terminate` runs after the client has its response and before the worker takes another request.
 - Streamed responses are forwarded in blocks of 16 KiB, and server-sent events one by one. If the client leaves a stream, its worker is stopped and replaced. If a stream fails, the connection is cut so the client can tell.
+- A response whose class overrides `sendContent()`, `getContent()`, `sendHeaders()` or `send()` is sent with these methods, as a stream. Streams have no `Content-Length`, and headers given to PHP's `header()` function instead of the response are not sent.
 - SIGTERM and SIGINT stop new connections, then wait for responses and terminate listeners.
 - Header names with an underscore and the `Proxy` header are dropped.
 
