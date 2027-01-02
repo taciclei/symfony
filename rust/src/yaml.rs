@@ -720,8 +720,8 @@ impl<'a> Document<'a> {
         let end = text.trim_end_matches('\n').len();
         Some(string(match (keep, strip) {
             (true, _) => text.as_bytes(),
-            (_, true) => text[..end].as_bytes(),
-            _ => text[..text.len().min(end + 1)].as_bytes(),
+            (_, true) => &text.as_bytes()[..end],
+            _ => &text.as_bytes()[..text.len().min(end + 1)],
         }))
     }
 
