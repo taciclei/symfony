@@ -129,6 +129,7 @@ struct Choices {
     groups: String,
     attributes: Option<Zval>,
     callbacks: bool,
+    defaults: bool,
     collect: bool,
     convert: Option<bool>,
     filter: bool,
@@ -149,6 +150,8 @@ struct Denormalizer {
     filter: bool,
     // Whether some attributes have a callback.
     callbacks: bool,
+    // Whether the context gives some missing arguments.
+    defaults: bool,
     // Whether invalid values are added to a list instead of thrown.
     collect: bool,
     // The option of this call, before the one of the normalizer.
@@ -177,6 +180,7 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
         groups: String::new(),
         attributes: None,
         callbacks: false,
+        defaults: false,
         collect: false,
         convert: None,
         filter: false,
@@ -227,6 +231,7 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
             }
             Some(ARGUMENTS) => {
                 let value = value.dereference();
+                result.defaults = !value.is_null();
                 let given = |class: &Zval| class.is_null() || class.is_array();
                 value.is_null()
                     || value.array().is_some_and(|classes| {
@@ -1459,12 +1464,17 @@ impl Denormalizer {
 
     // The argument that the context gives in place of a missing one.
     fn argument(&self, class: &str, key: &Zval) -> Option<Zval> {
+        if !self.defaults {
+            return None;
+        }
         let classes = find_bytes(self.context.array()?, ARGUMENTS.as_bytes())?;
         let values = find_bytes(classes.dereference().array()?, class.as_bytes())?;
         lookup_string(values.dereference().array()?, key).map(copy)
     }
 
     // The value that the callback of an attribute returns.
+    #[cold]
+    #[inline(never)]
     fn callback(
         &mut self,
         entry: &ClassEntry,
@@ -1482,6 +1492,8 @@ impl Denormalizer {
 
     // Whether PHP could find the callback of this property under another
     // spelling, or other options with this one.
+    #[cold]
+    #[inline(never)]
     fn ambiguous(&self, attribute: &Zval, own: &Zval) -> bool {
         if has_callback(&self.context, attribute) {
             return !own.is_null();
@@ -2412,6 +2424,7 @@ pub fn symfony_rust_denormalize_object(
         convert,
         filter: choices.filter,
         callbacks: choices.callbacks,
+        defaults: choices.defaults,
         collect: choices.collect,
         extra: choices.extra,
         context: copy(context),

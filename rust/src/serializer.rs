@@ -1509,19 +1509,25 @@ impl Run {
         let plan = rows.as_chunks::<4>().0;
         values.reserve(plan.len());
         let mut undecided = false;
+        let callbacks = self.options.callbacks;
         // The context of the callbacks for the attributes without options.
         let mut shared = None;
         for (index, row) in plan.iter().enumerate() {
             if let Some(Some(property)) = known.get(index)
                 && let Some(value) = property.read(data)
             {
-                let value = self.callback(data, row, copy(value), &mut shared)?;
+                let mut value = copy(value);
+                if callbacks {
+                    value = self.callback(data, row, value, &mut shared)?;
+                }
                 values.push((index, value));
                 continue;
             }
             if row[2].is_string() || row[2].is_array() {
-                let value = self.mapped_type(data, &row[2])?;
-                let value = self.callback(data, row, value, &mut shared)?;
+                let mut value = self.mapped_type(data, &row[2])?;
+                if callbacks {
+                    value = self.callback(data, row, value, &mut shared)?;
+                }
                 // The list can also have the property itself.
                 match values
                     .iter_mut()
@@ -1540,7 +1546,7 @@ impl Run {
                     unsafe { symfony_zend_public_slot(data.dereference(), name).as_ref() }
                 });
             let slot = slot.or_else(|| getter::read(data, row[2].long()?));
-            let value = if let Some(slot) = slot {
+            let mut value = if let Some(slot) = slot {
                 copy(slot)
             } else {
                 undecided |= row[2].bool() == Some(false);
@@ -1565,7 +1571,9 @@ impl Run {
                     }
                 }
             };
-            let value = self.callback(data, row, value, &mut shared)?;
+            if callbacks {
+                value = self.callback(data, row, value, &mut shared)?;
+            }
             values.push((index, value));
         }
         if undecided {
@@ -1575,6 +1583,8 @@ impl Run {
     }
 
     // The value that the callback of an attribute returns.
+    #[cold]
+    #[inline(never)]
     fn callback(
         &mut self,
         data: &Zval,
@@ -1582,7 +1592,7 @@ impl Run {
         value: Zval,
         shared: &mut Option<Zval>,
     ) -> PhpResult<Zval> {
-        if !self.options.callbacks || !has_callback(&self.context, &row[0]) {
+        if !has_callback(&self.context, &row[0]) {
             return Ok(value);
         }
         self.hold();
