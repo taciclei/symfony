@@ -27,7 +27,10 @@ struct Line<'a> {
 }
 
 struct Document<'a> {
-    lines: std::str::Split<'a, char>,
+    /// The lines after the next one. None after the last line.
+    rest: Option<&'a str>,
+    /// The same before the next line was found, for a block of text.
+    after: Option<&'a str>,
     next: Option<Line<'a>>,
     limit: usize,
     /// The caller accepts custom tags.
@@ -216,15 +219,25 @@ fn quoted(text: &str) -> Option<(Cow<'_, str>, &str)> {
     let inner = &text[1..];
     if quote == b'\'' {
         let end = inner.find('\'')?;
-        let rest = &inner[end + 1..];
-        // Leave doubled quotes to PHP.
-        return (!rest.starts_with('\'')).then_some((inner[..end].into(), rest));
+        let mut rest = &inner[end + 1..];
+        if !rest.starts_with('\'') {
+            return Some((inner[..end].into(), rest));
+        }
+        // Two quotes are one quote of the text.
+        let mut output = inner[..end].to_owned();
+        while let Some(more) = rest.strip_prefix('\'') {
+            let end = more.find('\'')?;
+            output.push('\'');
+            output.push_str(&more[..end]);
+            rest = &more[end + 1..];
+        }
+        return Some((output.into(), rest));
     }
     let end = inner.find(['"', '\\'])?;
     if inner.as_bytes()[end] == b'"' {
         return Some((inner[..end].into(), &inner[end + 1..]));
     }
-    let mut output = String::with_capacity(inner.len());
+    let mut output = String::with_capacity(inner.len().min(256));
     let mut rest = inner;
     loop {
         let at = rest.find(['"', '\\'])?;
@@ -232,14 +245,41 @@ fn quoted(text: &str) -> Option<(Cow<'_, str>, &str)> {
         if rest.as_bytes()[at] == b'"' {
             return Some((output.into(), &rest[at + 1..]));
         }
-        output.push(match rest.as_bytes().get(at + 1)? {
-            b'\\' => '\\',
-            b'"' => '"',
-            b'n' => '\n',
-            _ => return None,
-        });
-        rest = &rest[at + 2..];
+        let (character, size) = escaped(&rest[at + 1..])?;
+        output.push(character);
+        rest = &rest[at + 1 + size..];
     }
+}
+
+/// The character that follows a backslash, and the length of its sequence. PHP
+/// reports the unknown ones, and writes the halves of a surrogate pair.
+fn escaped(text: &str) -> Option<(char, usize)> {
+    let digits = match *text.as_bytes().first()? {
+        b'0' => return Some(('\0', 1)),
+        b'a' => return Some(('\x07', 1)),
+        b'b' => return Some(('\x08', 1)),
+        b't' => return Some(('\t', 1)),
+        b'n' => return Some(('\n', 1)),
+        b'v' => return Some(('\x0B', 1)),
+        b'f' => return Some(('\x0C', 1)),
+        b'r' => return Some(('\r', 1)),
+        b'e' => return Some(('\x1B', 1)),
+        byte @ (b' ' | b'"' | b'/' | b'\\') => return Some((char::from(byte), 1)),
+        b'N' => return Some(('\u{85}', 1)),
+        b'_' => return Some(('\u{A0}', 1)),
+        b'L' => return Some(('\u{2028}', 1)),
+        b'P' => return Some(('\u{2029}', 1)),
+        b'x' => 2,
+        b'u' => 4,
+        b'U' => 8,
+        _ => return None,
+    };
+    let code = text.get(1..=digits)?;
+    if !code.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let character = char::from_u32(u32::from_str_radix(code, 16).ok()?)?;
+    Some((character, 1 + digits))
 }
 
 /// Accepts nothing or a comment after a value.
@@ -260,9 +300,15 @@ fn name(text: &str, flow: bool) -> Option<(Cow<'_, str>, bool, &str)> {
     }
     let bytes = text.as_bytes();
     let last = |at: usize| bytes.get(at + 1).is_none_or(|b| *b == b' ');
-    let end = (0..bytes.len())
-        .find(|at| bytes[*at] == b' ' || (bytes[*at] == b':' && (flow || last(*at))))?;
-    if flow && !last(end) {
+    if !flow {
+        // A plain key can contain spaces, such as "Interface $name".
+        let end = memchr::memchr_iter(b':', bytes).find(|at| last(*at))?;
+        let plain = text[..end].trim_end_matches(' ');
+        return (plain != "<<" && !plain.contains(" #"))
+            .then(|| (plain.into(), false, &text[end + 1..]));
+    }
+    let end = (0..bytes.len()).find(|at| matches!(bytes[*at], b' ' | b':'))?;
+    if !last(end) {
         return None;
     }
     let plain = &text[..end];
@@ -311,7 +357,23 @@ fn tagged(name: &str, value: Zval) -> Option<Zval> {
 
 /// A character that has no meaning for YAML in a flow collection.
 fn unmarked(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'_' | b'-' | b'.' | b'/' | b'+')
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b' ' | b'_'
+                | b'-'
+                | b'.'
+                | b'/'
+                | b'+'
+                | b'@'
+                | b'%'
+                | b'('
+                | b')'
+                | b'$'
+                | b'\\'
+                | b'?'
+                | b'='
+        )
 }
 
 fn flow(text: &str, depth: usize, tags: bool) -> Option<Read<'_>> {
@@ -398,10 +460,56 @@ fn flow(text: &str, depth: usize, tags: bool) -> Option<Read<'_>> {
     }
 }
 
+fn take_line<'a>(rest: &mut Option<&'a str>) -> Option<&'a str> {
+    let text = (*rest)?;
+    let (line, others) = match memchr::memchr(b'\n', text.as_bytes()) {
+        Some(end) => (&text[..end], Some(&text[end + 1..])),
+        None => (text, None),
+    };
+    *rest = others;
+    Some(line)
+}
+
+/// Joins the lines of a block of text, as `Parser::parseBlockScalar()` does.
+fn join(lines: &[&str], folded: bool) -> String {
+    let size = lines.iter().map(|line| line.len() + 1).sum();
+    let mut text = String::with_capacity(size);
+    // Whether the last line with text starts with a space.
+    let mut indented = None;
+    let mut blank = true;
+    for (index, line) in lines.iter().enumerate() {
+        if !folded {
+            if index > 0 {
+                text.push('\n');
+            }
+        } else if line.is_empty() {
+            text.push('\n');
+            blank = true;
+            continue;
+        } else if line.starts_with(' ') {
+            if indented.is_some() {
+                text.push('\n');
+            }
+            indented = Some(true);
+        } else {
+            if indented == Some(true) {
+                text.push('\n');
+            } else if !blank {
+                text.push(' ');
+            }
+            indented = Some(false);
+        }
+        blank = false;
+        text.push_str(line);
+    }
+    text
+}
+
 impl<'a> Document<'a> {
     fn new(text: &'a str, limit: usize, tags: bool) -> Option<Self> {
         let mut document = Self {
-            lines: text.split('\n'),
+            rest: Some(text),
+            after: None,
             next: None,
             limit,
             tags,
@@ -413,7 +521,8 @@ impl<'a> Document<'a> {
     fn advance(&mut self) -> Option<()> {
         let mut apart = false;
         self.next = None;
-        for line in self.lines.by_ref() {
+        self.after = self.rest;
+        while let Some(line) = take_line(&mut self.rest) {
             let text = line.trim_start_matches(' ');
             if text.is_empty() || text.starts_with('#') {
                 apart = true;
@@ -479,8 +588,11 @@ impl<'a> Document<'a> {
                 let inner = indent + line.text.len() - text.len();
                 self.mapping(inner, text, depth + 1)?
             } else {
-                // PHP looks for a key in the whole item.
-                if starts_plain(text) && (text.contains(": ") || text.ends_with(':')) {
+                // PHP looks for a key in the whole item, even in the comment of the
+                // header of a block of text.
+                if (starts_plain(text) || text.starts_with(['|', '>']))
+                    && (text.contains(": ") || text.ends_with(':'))
+                {
                     return None;
                 }
                 self.value(text, indent, depth, false)?
@@ -543,6 +655,9 @@ impl<'a> Document<'a> {
     }
 
     fn value(&mut self, text: &str, indent: usize, depth: usize, entry: bool) -> Option<Zval> {
+        if text.starts_with(['|', '>']) {
+            return self.text(text, indent);
+        }
         if !text.starts_with('!') {
             return self.scalar(text, indent, depth);
         }
@@ -558,6 +673,56 @@ impl<'a> Document<'a> {
             string(b"")
         };
         tagged(label, value)
+    }
+
+    /// Reads the block of text that follows its header. PHP reads the headers
+    /// that give an indentation.
+    fn text(&mut self, header: &str, indent: usize) -> Option<Zval> {
+        let (keep, strip) = (header[1..].starts_with('+'), header[1..].starts_with('-'));
+        ends(&header[1 + usize::from(keep || strip)..])?;
+        let mut rest = self.after;
+        let mut lines = Vec::new();
+        let mut margin = None;
+        loop {
+            self.rest = rest;
+            let Some(line) = take_line(&mut rest) else {
+                break;
+            };
+            let spaces = line.len() - line.trim_start_matches(' ').len();
+            if spaces == line.len() {
+                lines.push(margin.and_then(|margin| line.get(margin..)).unwrap_or(""));
+                continue;
+            }
+            // A nested parser receives this comment with another indentation.
+            if spaces < indent && line[spaces..].starts_with('#') {
+                return None;
+            }
+            if spaces <= indent || margin.is_some_and(|margin| spaces < margin) {
+                break;
+            }
+            lines.push(&line[*margin.get_or_insert(spaces)..]);
+        }
+        // The last line of the document has no line break.
+        if self.rest.is_some() {
+            lines.push("");
+        }
+        self.advance()?;
+        self.single(indent)?;
+        if margin.is_none() {
+            let breaks = if keep {
+                lines.len().saturating_sub(1)
+            } else {
+                0
+            };
+            return Some(string("\n".repeat(breaks).as_bytes()));
+        }
+        let text = join(&lines, header.starts_with('>'));
+        let end = text.trim_end_matches('\n').len();
+        Some(string(match (keep, strip) {
+            (true, _) => text.as_bytes(),
+            (_, true) => text[..end].as_bytes(),
+            _ => text[..text.len().min(end + 1)].as_bytes(),
+        }))
     }
 
     fn scalar(&self, text: &str, indent: usize, depth: usize) -> Option<Zval> {
@@ -582,13 +747,12 @@ impl<'a> Document<'a> {
     }
 }
 
-/// Finds a value that only the original parser reads: an anchor, an alias, a
-/// tag of PHP or a block scalar. The rest of the document would be read for
+/// Finds a value that only the original parser reads: an anchor, an alias or a
+/// tag of PHP. The rest of the document would be read for
 /// nothing. A quote or a comment before it leaves the decision to the reader.
 fn elsewhere(text: &str) -> bool {
     let bytes = text.as_bytes();
     refused(bytes, memchr::memchr3_iter(b'&', b'*', b'!', bytes))
-        || refused(bytes, memchr::memchr2_iter(b'|', b'>', bytes))
 }
 
 fn refused(bytes: &[u8], mut marks: impl Iterator<Item = usize>) -> bool {
@@ -627,11 +791,7 @@ pub fn symfony_rust_yaml_document(yaml: &Zval, limit: ZendLong, tags: bool) -> O
         let mut control = false;
         for byte in block {
             control |= (*byte < b' ') & (*byte != b'\n');
-            marked |= (*byte == b'&')
-                | (*byte == b'*')
-                | (*byte == b'!')
-                | (*byte == b'|')
-                | (*byte == b'>');
+            marked |= (*byte == b'&') | (*byte == b'*') | (*byte == b'!');
         }
         if control {
             return None;
@@ -661,8 +821,6 @@ mod tests {
     #[test]
     fn values_of_the_original_parser_are_found() {
         for text in [
-            "a: |\n  b",
-            "- >-\n  b",
             "a: &x 1",
             "a:\n  - *x",
             "a: !php/const B",
@@ -718,6 +876,8 @@ mod tests {
     fn quotes_comments_and_text_are_left_to_the_reader() {
         for text in [
             "a: b",
+            "a: |\n  b",
+            "- >-\n  b",
             "a: b & c * d | e > f",
             "a: \"b: &c\"",
             "a: 'b: |'",

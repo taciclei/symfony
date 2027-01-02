@@ -374,10 +374,12 @@ if ('serializer' === $group) {
     for ($i = 0; $i < 20; ++$i) {
         $services .= "    App\\Service\\Handler$i:\n        arguments: ['@logger', '%kernel.project_dir%/var', { debug: true, level: $i }]\n        tags: [{ name: app.handler, priority: $i }]\n";
     }
+    $named = $services."    App\\Clock \$clock: '@app.clock'\n";
     $quoted = "title: \"Caf\\u00e9\"\ntext: |\n    first line\n    second line\nitems:\n    - 'one'\n    - \"two\"\n    - 3.5\n";
     $data = Yaml::parse($services);
     $cases = [
         'parseServices20' => [20, static fn () => Yaml::parse($services)],
+        'parseNamedServices20' => [20, static fn () => Yaml::parse($named)],
         'parseText' => [2, static fn () => Yaml::parse($quoted)],
         'parseInline' => [1, static fn () => Yaml::parse('{ name: app, priority: 10, tags: [a, b] }')],
         'dumpServices20' => [20, static fn () => Yaml::dump($data, 4)],

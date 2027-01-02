@@ -2,10 +2,10 @@
 
 [Parser::parse()](../src/Symfony/Component/Yaml/Parser.php) first gives the document to [Rust](src/yaml.rs), which reads it in one pass and builds the PHP array directly. The original parser copies nested blocks and runs regular expressions on each line.
 
-Rust reads block and flow collections, quoted and plain scalars, integers, decimals, exponents, octal and hexadecimal numbers, infinities, comments and custom tags such as `!tagged_iterator`. It returns all other documents to the original parser, which also reports all errors:
+Rust reads block and flow collections, blocks of text, quoted and plain scalars, integers, decimals, exponents, octal and hexadecimal numbers, infinities, comments and custom tags such as `!tagged_iterator`. It returns all other documents to the original parser, which also reports all errors:
 
 - `!php/const`, `!php/enum`, `!php/object` and the built-in tags that start with `!!`
-- anchors, aliases, merge keys, block scalars and text on several lines
+- anchors, aliases, merge keys, quoted or plain text on several lines, and blocks of text whose header gives an indentation, such as `|2`
 - dates, decimals with digit separators, integers of more than 18 digits, and keys that PHP writes in another way, such as `0x10`
 - tabs, Windows line endings, the byte order mark and most document markers
 - documents that are not a collection, and the `PARSE_OBJECT_FOR_MAP` flag
@@ -14,13 +14,25 @@ One such value returns the whole document to PHP, and the time that Rust used un
 
 ## Checks
 
-The [added tests](tests/YamlDocumentTest.php) run on both backends. A local comparison of 4,000,000 random documents with the original parser found no difference in the 359,015 that Rust read. It read 1,233 of the 1,375 valid documents found in the YAML files of this repository, also without a difference.
+The [added tests](tests/YamlDocumentTest.php) run on both backends. A local comparison of 4,000,000 random documents with the original parser found no difference in the 359,015 that Rust read. It reads 636 of the 676 valid YAML files below `src/`, also without a difference.
 
 ## Late refusals
 
-A document with a block scalar, an anchor, an alias or a tag of PHP needs the original parser. A single scan finds these values before Rust reads the document, unless a quote or a comment comes first on the line. Such a document now takes the time of PHP, instead of 4.3% more when the value is at its end. The scan shares its pass with the check of the control characters, which vector instructions made faster: an accepted document of 2 KB takes 5% fewer instructions than before.
+A document with an anchor, an alias or a tag of PHP needs the original parser. A single scan finds these values before Rust reads the document, unless a quote or a comment comes first on the line. Such a document now takes the time of PHP, instead of 4.3% more when the value is at its end. The scan shares its pass with the check of the control characters, which vector instructions made faster: an accepted document of 2 KB takes 5% fewer instructions than before.
 
 A date or an error at the end of a long document still costs those 4.3%. An empty document never reaches Rust. The parser reads its nesting limit without another call, which saves 180 instructions for every accepted document.
+
+## Text and keys
+
+Three common values used to return the whole document to PHP:
+
+- blocks of text that start with `|` or `>`, with their `-` and `+` indicators;
+- escape sequences such as `\u00e9` in double quotes, and `''` in single quotes;
+- keys with spaces or brackets, such as `App\Clock $clock`, the usual way to name an autowired service.
+
+Rust also reads more tagged texts in flow collections, such as `!service '@clock'`.
+
+A local comparison of 4,500,000 random documents with these values found the same results and errors. The [tests](tests/YamlTextTest.php) run on both backends.
 
 ## Numbers
 
