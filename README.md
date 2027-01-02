@@ -85,10 +85,11 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Serializer | Create 20 objects with a date and an enumeration | 129 | 129 | 40.0 | 69% |
 | Serializer | Report three values of a wrong type | 18.8 | 18.8 | 7.70 | 59% |
 | Serializer | Turn 20 objects with `#[SerializedPath]` into arrays | 146 | 144 | 5.51 | 96% |
-| Validator | Validate 20 nested objects | 197 | 193 | 6.26 | 97% |
-| Validator | Validate an object with errors | 15.1 | 15.3 | 4.04 | 73% |
-| Validator | Validate a basket of 50 lines and its callback | 275 | 262 | 12.7 | 95% |
-| Validator | Validate an array with `Collection` | 21.5 | 19.8 | 1.25 | 94% |
+| Validator | Validate 20 nested objects | 186 | 184 | 6.40 | 97% |
+| Validator | Validate 20 objects with a country, an IBAN, a date and a time zone | 773 | 781 | 31.1 | 96% |
+| Validator | Validate an object with errors | 13.7 | 13.7 | 3.81 | 72% |
+| Validator | Validate a basket of 50 lines and its callback | 251 | 248 | 12.6 | 95% |
+| Validator | Validate an array with `Collection` | 18.9 | 19.1 | 1.30 | 93% |
 | ObjectMapper | Map 100 objects | 1,178 | 1,064 | 157 | 87% |
 | PropertyAccess | Read a nested property | 0.94 | 0.90 | 0.15 | 84% |
 | Yaml | Parse a file of 20 services | 605 | 602 | 17.7 | 97% |
@@ -105,7 +106,7 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Routing | Match a route in a deep tree | 3.36 | – | 0.30 | 91% |
 | Config | Validate a mixed configuration tree | 2.94 | – | 0.55 | 81% |
 
-These calls were chosen as common uses. All 2,701 measured cases, including the slower ones:
+These calls were chosen as common uses. All 2,702 measured cases, including the slower ones:
 
 | Component | Faster cases | Slower cases | Median time saved |
 | --- | ---: | ---: | ---: |
@@ -116,7 +117,7 @@ These calls were chosen as common uses. All 2,701 measured cases, including the 
 | [Config](rust/PERFORMANCE.md#config-resources) | 80 of 81 | 1 | 51% |
 | [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 39% |
 | [Serializer](rust/PERFORMANCE.md#serializer-calls) | 25 of 25 | 0 | 87% |
-| [Validator](rust/PERFORMANCE.md#validator-calls) | 10 of 11 | 1 | 94% |
+| [Validator](rust/PERFORMANCE.md#validator-calls) | 11 of 12 | 1 | 93% |
 | [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 3 of 4 | 1 | 68% |
 | [Yaml](rust/PERFORMANCE.md#yaml-calls) | 3 of 4 | 1 | 48% |
 | [JsonPath](rust/PERFORMANCE.md#json-path-calls) | 8 of 8 | 0 | 69% |

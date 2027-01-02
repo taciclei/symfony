@@ -1,18 +1,22 @@
 //! What each standard constraint certainly accepts or refuses.
+use super::codes::{List, Names, canonicalize, listed as listed_code, named, user_assigned};
+use super::formats;
 use super::text::{EMAIL, Number, date, email, loose_uuid, uuid};
 use super::url::{Url, is_plain, url};
 use super::violations::option;
 use super::{
-    FOR_BYTES, FOR_CHOICES, FOR_DATE, FOR_DAY, FOR_EMAIL, FOR_IP, FOR_JSON, FOR_KIND, FOR_LENGTH,
-    FOR_LIST, FOR_NUMBER, FOR_RANGE, FOR_RANGE_TEXT, FOR_REGEX, FOR_TYPE, FOR_TYPES, FOR_ULID,
-    FOR_ULID_PATTERN, FOR_UNIQUE, FOR_URL, FOR_URL_HOST, FOR_URL_IP, FOR_URL_LIST,
-    FOR_URL_RELATIVE, FOR_UUID, FOR_UUID_LOOSE, FOR_UUID_VARIANT, LONG, Proof, STARTED,
-    can_forget_pattern_error, forget_pattern_error, has_class, standard_casts,
+    FOR_BIC, FOR_BYTES, FOR_CARD, FOR_CHOICES, FOR_CIDR, FOR_DATE, FOR_DATETIME, FOR_DAY,
+    FOR_DIVISIBLE, FOR_EMAIL, FOR_HOSTNAME, FOR_IBAN, FOR_IP, FOR_ISBN, FOR_JSON, FOR_KIND,
+    FOR_LENGTH, FOR_LIST, FOR_LOCALE, FOR_LUHN, FOR_MAC, FOR_NUMBER, FOR_RANGE, FOR_RANGE_TEXT,
+    FOR_REGEX, FOR_TIME, FOR_TYPE, FOR_TYPES, FOR_ULID, FOR_ULID_PATTERN, FOR_UNIQUE, FOR_URL,
+    FOR_URL_HOST, FOR_URL_IP, FOR_URL_LIST, FOR_URL_RELATIVE, FOR_UUID, FOR_UUID_LOOSE,
+    FOR_UUID_VARIANT, FOR_ZONE, LONG, Proof, STARTED, can_forget_pattern_error,
+    forget_pattern_error, has_class, standard_casts,
 };
 use crate::values::{Layout, packed, slot, visit};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
-use ext_php_rs::zend::ClassEntry;
+use ext_php_rs::zend::{ClassEntry, Function};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -28,6 +32,12 @@ unsafe extern "C" {
     fn symfony_zend_compare(left: *const Zval, right: *const Zval) -> i32;
 }
 
+// FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME and FILTER_VALIDATE_MAC
+const FILTER_DOMAIN: i64 = 277;
+const FILTER_HOSTNAME: i64 = 1 << 20;
+const FILTER_MAC: i64 = 276;
+/// DateTimeZone::ALL
+const ALL_ZONES: i64 = 2047;
 /// Do not read a longer document that PHP may have to read again.
 const JSON: usize = 1 << 16;
 // IS_STR_INTERNED and IS_STR_VALID_UTF8
@@ -72,14 +82,22 @@ pub(super) enum Reason {
     Missing(Field),
     /// The field that a `Collection` does not expect.
     Extra(Field),
-    /// PHP parses this JSON once the rest of the proof is certain. The flag tells
+    /// The same, with the name of the message.
+    Message(&'static str, &'static str),
+    /// A violation without any parameter.
+    Plain(&'static str),
+    /// The highest size of the mask of an address.
+    Mask(i64),
+    /// The code of the violation of a date.
+    Date(&'static str),
+    /// PHP parses this JSON or this date once the rest of the proof is certain. The flag tells
     /// whether the same constraint has already checked it in another group.
     Undecided(bool),
 }
 
 impl Reason {
     /// The functions that PHP calls to describe the violation.
-    pub(super) fn functions(self, value: &Zval, constraint: &ZendObject) -> Option<u32> {
+    pub(super) fn functions(self, value: &Zval, constraint: &ZendObject) -> Option<u64> {
         let number = |value: &Zval| {
             if value.is_long() || value.is_double() {
                 FOR_NUMBER
@@ -122,9 +140,18 @@ pub(super) enum Check {
     Failed(Reason),
     /// UuidValidator can add up to three violations.
     Several([Option<&'static str>; 3]),
-    /// The caller checks the items of `All`, or the fields of `Collection`. The
-    /// flags tell whether it can have extra or missing fields.
-    Composite(Option<(bool, bool)>),
+    Composite(Parts),
+}
+
+/// What the caller checks for a constraint that contains others.
+#[derive(Clone, Copy)]
+pub(super) enum Parts {
+    /// Each item of the value.
+    Items,
+    /// The fields of `Collection`, and whether some can be extra or missing.
+    Fields(bool, bool),
+    /// The value itself, until a constraint fails.
+    Steps,
 }
 
 impl Check {
@@ -164,6 +191,24 @@ enum Kind {
     Count,
     Type,
     Regex,
+    Blank,
+    Time,
+    DateTime,
+    Luhn,
+    Iban,
+    Bic,
+    Isbn,
+    Hostname,
+    MacAddress,
+    CardScheme,
+    Cidr,
+    DivisibleBy,
+    Country,
+    Currency,
+    Language,
+    Locale,
+    Timezone,
+    Sequentially,
 }
 
 /// The class of the validator of a constraint.
@@ -198,10 +243,28 @@ pub(super) enum Validator {
     All,
     Collection,
     Unique,
+    Blank,
+    Time,
+    DateTime,
+    Luhn,
+    Iban,
+    Bic,
+    Isbn,
+    Hostname,
+    MacAddress,
+    CardScheme,
+    Cidr,
+    DivisibleBy,
+    Country,
+    Currency,
+    Language,
+    Locale,
+    Timezone,
+    Sequentially,
 }
 
 impl Validator {
-    pub(super) fn bit(self) -> u32 {
+    pub(super) fn bit(self) -> u64 {
         1 << self as u32
     }
 
@@ -246,7 +309,25 @@ impl Validator {
             Ip,
             All,
             Collection,
-            Unique
+            Unique,
+            Blank,
+            Time,
+            DateTime,
+            Luhn,
+            Iban,
+            Bic,
+            Isbn,
+            Hostname,
+            MacAddress,
+            CardScheme,
+            Cidr,
+            DivisibleBy,
+            Country,
+            Currency,
+            Language,
+            Locale,
+            Timezone,
+            Sequentially
         )
     }
 }
@@ -254,12 +335,15 @@ impl Validator {
 const FIELDS: usize = 7;
 const ALL: &[u8] = br"Symfony\Component\Validator\Constraints\All";
 const COLLECTION: &[u8] = br"Symfony\Component\Validator\Constraints\Collection";
+const SEQUENTIALLY: &[u8] = br"Symfony\Component\Validator\Constraints\Sequentially";
 const REQUIRED: &[u8] = br"Symfony\Component\Validator\Constraints\Required";
 const OPTIONAL: &[u8] = br"Symfony\Component\Validator\Constraints\Optional";
 
 /// Whether PHP applies this constraint again in each group.
 pub(super) fn is_composite(constraint: &Zval) -> bool {
-    has_class(constraint, ALL) || has_class(constraint, COLLECTION)
+    [ALL, COLLECTION, SEQUENTIALLY]
+        .iter()
+        .any(|class| has_class(constraint, class))
 }
 
 /// Whether a `Collection` needs this field.
@@ -284,7 +368,7 @@ pub(super) fn is_known(known: &mut Vec<Known>, constraint: &Zval) -> bool {
         })
     };
     match kind {
-        Kind::All => option(object, "constraints").is_some_and(all),
+        Kind::All | Kind::Sequentially => option(object, "constraints").is_some_and(all),
         Kind::Collection => option(object, "fields")
             .and_then(Zval::array)
             .is_some_and(|fields| {
@@ -446,6 +530,27 @@ impl Known {
                 b"Count" => (Kind::Count, &["min", "max", "divisibleBy"]),
                 b"Type" => (Kind::Type, &["type"]),
                 b"Regex" => (Kind::Regex, &["pattern", "normalizer", "match"]),
+                b"Blank" => (Kind::Blank, &[]),
+                b"Time" => (Kind::Time, &["withSeconds"]),
+                b"DateTime" => (Kind::DateTime, &["format"]),
+                b"Luhn" => (Kind::Luhn, &[]),
+                b"Iban" => (Kind::Iban, &[]),
+                b"Bic" => (Kind::Bic, &["mode", "iban", "ibanPropertyPath"]),
+                b"Isbn" => (Kind::Isbn, &["type", "message"]),
+                b"Hostname" => (Kind::Hostname, &["requireTld"]),
+                b"MacAddress" => (Kind::MacAddress, &["type", "normalizer"]),
+                b"CardScheme" => (Kind::CardScheme, &["schemes"]),
+                b"Cidr" => (
+                    Kind::Cidr,
+                    &["version", "normalizer", "netmaskMin", "netmaskMax"],
+                ),
+                b"DivisibleBy" => (Kind::DivisibleBy, &["value", "propertyPath"]),
+                b"Country" => (Kind::Country, &["alpha3"]),
+                b"Currency" => (Kind::Currency, &[]),
+                b"Language" => (Kind::Language, &["alpha3"]),
+                b"Locale" => (Kind::Locale, &["canonicalize"]),
+                b"Timezone" => (Kind::Timezone, &["zone", "countryCode", "intlCompatible"]),
+                b"Sequentially" => (Kind::Sequentially, &[]),
                 _ => return None,
             };
         let mut offsets = [0; FIELDS];
@@ -483,6 +588,24 @@ impl Known {
             Kind::All => Validator::All,
             Kind::Collection => Validator::Collection,
             Kind::Unique => Validator::Unique,
+            Kind::Blank => Validator::Blank,
+            Kind::Time => Validator::Time,
+            Kind::DateTime => Validator::DateTime,
+            Kind::Luhn => Validator::Luhn,
+            Kind::Iban => Validator::Iban,
+            Kind::Bic => Validator::Bic,
+            Kind::Isbn => Validator::Isbn,
+            Kind::Hostname => Validator::Hostname,
+            Kind::MacAddress => Validator::MacAddress,
+            Kind::CardScheme => Validator::CardScheme,
+            Kind::Cidr => Validator::Cidr,
+            Kind::DivisibleBy => Validator::DivisibleBy,
+            Kind::Country => Validator::Country,
+            Kind::Currency => Validator::Currency,
+            Kind::Language => Validator::Language,
+            Kind::Locale => Validator::Locale,
+            Kind::Timezone => Validator::Timezone,
+            Kind::Sequentially => Validator::Sequentially,
         }
     }
 }
@@ -529,6 +652,36 @@ fn scalar(value: &Zval) -> Option<DataType> {
 /// Whether the text is an address without any space or leading zero.
 fn is_address<T: std::str::FromStr>(text: &[u8]) -> bool {
     std::str::from_utf8(text).is_ok_and(|text| text.parse::<T>().is_ok())
+}
+
+/// Whether an IP address has this version. None leaves it to PHP.
+fn address(text: &[u8], version: &Zval) -> Option<bool> {
+    let (short, long) = match version.zend_str()?.as_bytes() {
+        b"4" => (true, false),
+        b"6" => (false, true),
+        b"all" => (true, true),
+        _ => return None,
+    };
+    if !text.contains(&b':') {
+        Some(short && is_address::<Ipv4Addr>(text))
+    } else if !long {
+        Some(false)
+    } else {
+        // PHP does not accept exactly the same texts.
+        (!text.contains(&b'.') && is_address::<Ipv6Addr>(text)).then_some(true)
+    }
+}
+
+/// `filter_var()`, which runs no PHP code.
+fn filter(value: &Zval, filter: i64, flags: i64) -> Option<bool> {
+    let result = Function::try_from_function("filter_var")?
+        .try_call(vec![value, &filter, &flags])
+        .ok()?;
+    Some(result.is_string())
+}
+
+fn coded(result: Result<(), &'static str>) -> Check {
+    result.map_or_else(|code| Check::Failed(Reason::Value(code)), |()| Check::Valid)
 }
 
 /// A value that UniqueValidator identifies by its type and its content.
@@ -639,7 +792,7 @@ fn characters(text: &[u8]) -> usize {
 impl<const PART: bool> Proof<'_, PART> {
     /// Whether PHP has already called these functions. If not, it also has to
     /// validate this value, so do not read a long text before.
-    fn has_called(&mut self, functions: u32, text: &[u8]) -> bool {
+    fn has_called(&mut self, functions: u64, text: &[u8]) -> bool {
         self.functions |= functions;
         text.len() < LONG || STARTED.get() & functions == functions
     }
@@ -680,6 +833,7 @@ impl<const PART: bool> Proof<'_, PART> {
                 !absent,
                 Reason::Value("ad32d13f-c3d4-423b-909a-857b961eb720"),
             ),
+            Kind::Sequentially => Check::Composite(Parts::Steps),
             _ if absent && !matches!(known.kind, Kind::Choice) => Check::Valid,
             Kind::Length => {
                 let text = value.zend_str()?.as_bytes();
@@ -939,27 +1093,12 @@ impl<const PART: bool> Proof<'_, PART> {
                 if text.is_empty() {
                     return Some(Check::Valid);
                 }
-                let (short, long) = match field(0).zend_str()?.as_bytes() {
-                    b"4" => (true, false),
-                    b"6" => (false, true),
-                    b"all" => (true, true),
-                    _ => return None,
-                };
                 self.functions |= FOR_IP;
-                let valid = if !text.contains(&b':') {
-                    short && is_address::<Ipv4Addr>(text)
-                } else if !long {
-                    false
-                } else if !text.contains(&b'.') && is_address::<Ipv6Addr>(text) {
-                    true
-                } else {
-                    // PHP does not accept exactly the same texts.
-                    return None;
-                };
+                let valid = address(text, field(0))?;
                 Check::new(valid, Reason::Value("b1b427ae-9f6f-41b0-aa9b-84511fbb3c5b"))
             }
-            Kind::All => Check::Composite(None),
-            Kind::Collection => Check::Composite(Some((field(0).bool()?, field(1).bool()?))),
+            Kind::All => Check::Composite(Parts::Items),
+            Kind::Collection => Check::Composite(Parts::Fields(field(0).bool()?, field(1).bool()?)),
             Kind::Unique => {
                 let values = value.array()?;
                 if !field(0).array()?.is_empty()
@@ -1102,6 +1241,209 @@ impl<const PART: bool> Proof<'_, PART> {
                 // The result is false after an error, which PCRE remembers.
                 Check::new(result.long() == Some(expected), Reason::Pattern)
             }
+            _ => return self.format(constraint, value),
+        })
+    }
+
+    /// The less common constraints, which most often only accept a text. They stay out of the function that
+    /// checks the most common ones, which would save more registers.
+    #[inline(never)]
+    fn format(&mut self, constraint: &ZendObject, value: &Zval) -> Option<Check> {
+        // A parameter would make the caller copy it for every constraint.
+        let known = Known::find(self.known, constraint)?;
+        // SAFETY: As in `check()`.
+        let field = |index: usize| unsafe { slot(constraint, known.offsets[index]) };
+        match known.kind {
+            Kind::Blank => {
+                return Some(Check::new(
+                    is_text(value, b""),
+                    Reason::Value("183ad2de-533d-4796-a439-6d3c3852b549"),
+                ));
+            }
+            // An integer without rest is the only certain division.
+            Kind::DivisibleBy => {
+                let (number, limit) = (value.long()?, field(0).long()?);
+                if !field(1).is_null() {
+                    return None;
+                }
+                self.functions |= FOR_DIVISIBLE;
+                let (number, limit) = (number.checked_abs()?, limit.checked_abs()?);
+                return Some(Check::new(
+                    limit != 0 && number % limit == 0,
+                    Reason::Comparison("6d99d6c3-1464-4ccf-bdc7-14d083cf455c"),
+                ));
+            }
+            _ => (),
+        }
+        let text = value.zend_str()?.as_bytes();
+        if text.is_empty() {
+            return Some(Check::Valid);
+        }
+        let exists = |found: Option<bool>, code| Some(Check::new(found?, Reason::Value(code)));
+        let countries =
+            |long: bool, text: &[u8]| listed_code(List::Countries(long, user_assigned()?), text);
+        Some(match known.kind {
+            Kind::Time => {
+                self.functions |= FOR_TIME;
+                if !self.forgets_pattern_error() {
+                    return None;
+                }
+                coded(match formats::time(text, field(0).bool()?) {
+                    None => Err("9d27b2bb-f755-4fbf-b725-39b1edbdebdf"),
+                    Some(false) => Err("8532f9e1-84b2-4d67-8989-0818bc38533b"),
+                    Some(true) => Ok(()),
+                })
+            }
+            Kind::DateTime => {
+                self.functions |= FOR_DATETIME;
+                Check::Failed(Reason::Undecided(false))
+            }
+            Kind::Luhn => {
+                self.functions |= FOR_LUHN;
+                coded(formats::luhn(text))
+            }
+            Kind::Iban => {
+                self.functions |= FOR_IBAN;
+                let (result, pattern) = formats::iban(text)?;
+                if pattern && !self.forgets_pattern_error() {
+                    return None;
+                }
+                coded(result)
+            }
+            Kind::Bic => {
+                if !field(1).is_null() || !field(2).is_null() {
+                    return None;
+                }
+                self.functions |= FOR_BIC;
+                let mode = field(0).zend_str()?.as_bytes();
+                coded(formats::bic(text, mode, |country| {
+                    countries(false, country)
+                })?)
+            }
+            Kind::Isbn => {
+                self.functions |= FOR_ISBN;
+                let kind = match field(0) {
+                    kind if kind.is_null() => None,
+                    kind => Some(kind.zend_str()?.as_bytes()),
+                };
+                let message = match kind {
+                    _ if !field(1).is_null() => "message",
+                    Some(b"isbn10") => "isbn10Message",
+                    Some(b"isbn13") => "isbn13Message",
+                    _ => "bothIsbnMessage",
+                };
+                match formats::isbn(text, kind) {
+                    Ok(()) => Check::Valid,
+                    Err(code) => Check::Failed(Reason::Message(message, code)),
+                }
+            }
+            Kind::Hostname => {
+                self.functions |= FOR_HOSTNAME;
+                let last = text.rsplit(|&byte| byte == b'.').next()?;
+                let reserved: [&[u8]; 4] = [b"example", b"invalid", b"localhost", b"test"];
+                let valid = filter(value, FILTER_DOMAIN, FILTER_HOSTNAME)?
+                    && (!field(0).bool()? || text.contains(&b'.') && !reserved.contains(&last));
+                Check::new(valid, Reason::Value("7057ffdb-0af4-4f7e-bd5e-e9acfa6d7a2d"))
+            }
+            Kind::MacAddress => {
+                if !field(1).is_null() {
+                    return None;
+                }
+                self.functions |= FOR_MAC;
+                let valid = filter(value, FILTER_MAC, 0)?
+                    && formats::mac(text, field(0).zend_str()?.as_bytes())?;
+                Check::new(valid, Reason::Value("a183fbff-6968-43b4-82a2-cc5cf7150036"))
+            }
+            Kind::CardScheme => {
+                self.functions |= FOR_CARD;
+                if !text.iter().all(u8::is_ascii_digit) {
+                    // PHP also accepts other notations.
+                    return (!text.iter().any(u8::is_ascii_digit)).then_some(Check::Failed(
+                        Reason::Value("a2ad9231-e827-485f-8a1e-ef4d9a6d5c2e"),
+                    ));
+                }
+                let schemes = field(0);
+                let schemes = match schemes.array() {
+                    Some(schemes) => packed(schemes)?,
+                    None => std::slice::from_ref(schemes),
+                };
+                let mut valid = false;
+                for scheme in schemes {
+                    valid |= formats::card(text, scheme.dereference().zend_str()?.as_bytes())?;
+                }
+                if schemes.is_empty() || !self.forgets_pattern_error() {
+                    return None;
+                }
+                Check::new(valid, Reason::Value("a8faedbf-1c2f-4695-8d22-55783be8efed"))
+            }
+            Kind::Cidr => {
+                if !field(1).is_null() {
+                    return None;
+                }
+                self.functions |= FOR_CIDR;
+                let wrong = Check::Failed(Reason::Plain("5649e53a-5afb-47c5-a360-ffbab3be8567"));
+                let Some(slash) = text.iter().position(|&byte| byte == b'/') else {
+                    return Some(wrong);
+                };
+                let (ip, mask) = (&text[..slash], &text[slash + 1..]);
+                if ip.is_empty() || mask.is_empty() || !mask.iter().all(u8::is_ascii_digit) {
+                    return Some(wrong);
+                }
+                if !address(ip, field(0))? {
+                    return Some(wrong);
+                }
+                let mask: i64 = std::str::from_utf8(mask).ok()?.parse().ok()?;
+                let (min, mut max) = (field(2).long()?, field(3).long()?);
+                if !ip.contains(&b':') {
+                    max = max.min(32);
+                }
+                Check::new((min..=max).contains(&mask), Reason::Mask(max))
+            }
+            Kind::Country => exists(
+                countries(field(0).bool()?, text),
+                "8f900c12-61bd-455d-9398-996cd040f7f0",
+            )?,
+            Kind::Currency => exists(
+                listed_code(List::Currencies, text),
+                "69945ac1-2db4-405f-bec7-d2772f73df52",
+            )?,
+            Kind::Language => {
+                let names = if field(0).bool()? {
+                    Names::LongLanguages
+                } else {
+                    Names::Languages
+                };
+                exists(named(names, text), "ee65fec4-9a20-4202-9f39-ca558cd7bdf7")?
+            }
+            Kind::Locale => {
+                let code = "a0af4293-1f1a-4a1c-a328-979cba6182a2";
+                if !field(0).bool()? {
+                    return exists(named(Names::Locales, text), code);
+                }
+                self.functions |= FOR_LOCALE;
+                let plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"_-".contains(byte);
+                // PHP also accepts a codeset and a modifier.
+                if !text.iter().all(plain) || !self.forgets_pattern_error() {
+                    return None;
+                }
+                let locale = canonicalize(std::str::from_utf8(text).ok()?)?;
+                exists(named(Names::Locales, locale.zend_str()?.as_bytes()), code)?
+            }
+            Kind::Timezone => {
+                if field(2).bool()? {
+                    return None;
+                }
+                self.functions |= FOR_ZONE;
+                let (zone, country) = (field(0).long()?, field(1));
+                let code = match (country.str(), zone) {
+                    (Some("" | "0"), _) => return None,
+                    (Some(_), _) => "c4a22222-dc92-4fc0-abb0-d95b268c7d0b",
+                    (None, ALL_ZONES) => "5ce113e6-5e64-4ea2-90fe-d2233956db13",
+                    _ => "b57767b1-36c0-40ac-a3d7-629420c775b8",
+                };
+                exists(listed_code(List::Zones(zone, country.string()), text), code)?
+            }
+            _ => return None,
         })
     }
 

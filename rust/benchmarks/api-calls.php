@@ -189,6 +189,21 @@ final class ApiEntry
     }
 }
 
+final class ApiBankAccount
+{
+    public function __construct(
+        #[Assert\Country]
+        public string $country = 'FR',
+        #[Assert\Iban]
+        public string $iban = 'FR7630006000011234567890189',
+        #[Assert\DateTime]
+        public string $date = '2027-01-02 03:04:05',
+        #[Assert\Timezone]
+        public string $timezone = 'Europe/Paris',
+    ) {
+    }
+}
+
 enum ApiStatus: string
 {
     case Paid = 'paid';
@@ -330,6 +345,7 @@ if ('serializer' === $group) {
     $field = new ApiOrder('ada', new ApiLine('A-1', 2));
     $lines = [...$list, $invalid];
     $constraints = [new Assert\NotBlank(), new Assert\Email()];
+    $payments = array_map(static fn () => new ApiBankAccount(), range(1, 20));
     $basket = static fn (int $count) => new ApiBasket('ada@example.com', array_map(static fn (int $i) => new ApiLine('A-'.$i, $i), range(1, $count)));
     [$basket3, $basket50] = [$basket(3), $basket(50)];
     $payload = ['email' => 'ada@example.com', 'lines' => [['sku' => 'A-1', 'quantity' => 2], ['sku' => 'A-2', 'quantity' => 1]]];
@@ -348,6 +364,7 @@ if ('serializer' === $group) {
         'validValue' => [1, static fn () => $validator->validate('ada@example.com', $constraints)],
         'validCallback3' => [2, static fn () => $validator->validate($basket3)],
         'validCallback50' => [20, static fn () => $validator->validate($basket50)],
+        'validCodes20' => [20, static fn () => $validator->validate($payments)],
         'validCollection' => [2, static fn () => $validator->validate($payload, $shape)],
     ];
 } elseif ('yaml' === $group) {

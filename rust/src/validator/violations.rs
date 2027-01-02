@@ -118,7 +118,7 @@ impl Failure {
         }
     }
 
-    /// Parse the JSON values in the order of PHP, which also sets the last error,
+    /// Parse the JSON values and the dates in the order of PHP, which also sets the last error,
     /// and keep the violations.
     pub(super) fn decide(failures: Vec<Self>) -> Option<Vec<Self>> {
         let validate = Function::try_from_function("json_validate")?;
@@ -129,6 +129,16 @@ impl Failure {
                 let (constraint, value) =
                     unsafe { (&*failure.constraint, failure.value.as_ref()?) };
                 if repeated && decided.iter().any(|other| other.is_for(constraint, value)) {
+                    continue;
+                }
+                if let Some(format) = option(constraint.object()?, "format") {
+                    for code in date_errors(format, value)? {
+                        decided.push(Self {
+                            reason: Reason::Date(code),
+                            path: failure.path.clone(),
+                            ..failure
+                        });
+                    }
                     continue;
                 }
                 if validate.try_call(vec![value]).ok()?.bool()? {
@@ -156,6 +166,26 @@ impl Failure {
         let (message, code) = match self.reason {
             Reason::Value(code) => {
                 parameters.add("{{ value }}", format(value)?)?;
+                ("message", code)
+            }
+            Reason::Message(message, code) => {
+                parameters.add("{{ value }}", format(value)?)?;
+                (message, code)
+            }
+            Reason::Plain(code) => ("message", code),
+            Reason::Mask(max) => {
+                let mut highest = Zval::new();
+                highest.set_long(max);
+                parameters.add("{{ min }}", copy(option("netmaskMin")?))?;
+                parameters.add("{{ max }}", highest)?;
+                (
+                    "netmaskRangeViolationMessage",
+                    "b9f14a51-acbd-401a-a078-8c6b204ab32f",
+                )
+            }
+            Reason::Date(code) => {
+                parameters.add("{{ value }}", format(value)?)?;
+                parameters.add("{{ format }}", format(option("format")?)?)?;
                 ("message", code)
             }
             // The caller decides before it describes.
@@ -321,6 +351,43 @@ impl Failure {
             text(code.as_bytes()),
         ])
     }
+}
+
+/// The codes of the violations of DateTimeValidator. The class of PHP also
+/// remembers these errors for the application.
+fn date_errors(format: &Zval, value: &Zval) -> Option<Vec<&'static str>> {
+    const FORMAT: &str = "1a9da513-2640-4f84-9b6a-4d99dcddc628";
+    if value.zend_str()?.as_bytes().contains(&0) {
+        return Some(vec![FORMAT]);
+    }
+    let class = "DateTimeImmutable";
+    drop(
+        Function::try_from_method(class, "createFromFormat")?
+            .try_call(vec![format, value])
+            .ok()?,
+    );
+    let errors = Function::try_from_method(class, "getLastErrors")?
+        .try_call(vec![])
+        .ok()?;
+    let Some(errors) = errors.array() else {
+        return Some(Vec::new());
+    };
+    if errors.get("error_count")?.long()? > 0 {
+        return Some(vec![FORMAT]);
+    }
+    let trailing = format.zend_str()?.as_bytes().ends_with(b"+");
+    let warnings = errors.get("warnings")?.array()?;
+    Some(
+        warnings
+            .values()
+            .filter_map(|warning| match warning.str() {
+                Some("Trailing data") if trailing => None,
+                Some("The parsed date was invalid") => Some("d52afa47-620d-4d99-9f08-f4d85b36e33c"),
+                Some("The parsed time was invalid") => Some("5e797c9d-74f7-4098-baa3-94390c447b27"),
+                _ => Some(FORMAT),
+            })
+            .collect(),
+    )
 }
 
 struct Parameters(ZBox<ZendHashTable>);

@@ -617,6 +617,7 @@ pub fn symfony_rust_validate_properties(
     groups: &Zval,
     position: i64,
 ) -> PhpResult<Zval> {
+    super::codes::load();
     let node = Node {
         context,
         object,

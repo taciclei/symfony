@@ -13,7 +13,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [Config](#config-resources) | 80/81 | 1 | +51.41% | -2.76% | +94.59% |
 | [DependencyInjection](#compile-finalization) | 495/497 | 2 | +39.50% | -0.75% | +91.62% |
 | [Serializer](#serializer-calls) | 25/25 | 0 | +87.24% | +59.13% | +97.03% |
-| [Validator](#validator-calls) | 10/11 | 1 | +94.16% | -1.36% | +96.82% |
+| [Validator](#validator-calls) | 11/12 | 1 | +93.47% | -0.71% | +96.56% |
 | [PropertyAccess](#property-calls) | 3/4 | 1 | +68.47% | -0.70% | +84.84% |
 | [Yaml](#yaml-calls) | 3/4 | 1 | +48.33% | -3.08% | +97.08% |
 | [JsonPath](#json-path-calls) | 8/8 | 0 | +68.62% | +1.51% | +86.69% |
@@ -95,7 +95,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [foundation-calls](#foundation-calls) | 2026-12-31 | [`0d40efeff9`](https://github.com/taciclei/symfony/commit/0d40efeff91a98e5b72de3eb4c4160e901848a85) | 20/21 | +15.73% |
 | [container-calls](#container-calls) | 2026-12-30 | [`b98046594b`](https://github.com/taciclei/symfony/commit/b98046594b1c9d99cc0fb624c99162ee69a22e83) | 1/1 | +21.71% |
 | [serializer-calls](#serializer-calls) | 2027-01-02 | [`33fb6ea334`](https://github.com/taciclei/symfony/commit/33fb6ea334c4c504501837ba057aed98d9e6afee) | 25/25 | +87.24% |
-| [validator-calls](#validator-calls) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 10/11 | +94.16% |
+| [validator-calls](#validator-calls) | 2027-01-02 | [`4929b8fbe5`](https://github.com/taciclei/symfony/commit/4929b8fbe5f3054fa167f4242bb91ce58abafda3) | 11/12 | +93.47% |
 | [property-calls](#property-calls) | 2026-12-31 | [`0d40efeff9`](https://github.com/taciclei/symfony/commit/0d40efeff91a98e5b72de3eb4c4160e901848a85) | 3/4 | +68.47% |
 | [yaml-calls](#yaml-calls) | 2026-12-31 | [`0d40efeff9`](https://github.com/taciclei/symfony/commit/0d40efeff91a98e5b72de3eb4c4160e901848a85) | 3/4 | +48.33% |
 | [json-path-calls](#json-path-calls) | 2026-12-27 | [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) | 8/8 | +68.62% |
@@ -3233,24 +3233,25 @@ Serializer · 2027-01-02 · [`33fb6ea334`](https://github.com/taciclei/symfony/c
 
 ### validator-calls
 
-Validator · 2026-12-28 · [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/validator-calls.json)
+Validator · 2027-01-02 · [`4929b8fbe5`](https://github.com/taciclei/symfony/commit/4929b8fbe5f3054fa167f4242bb91ce58abafda3) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/validator-calls.json)
 
 <details>
-<summary>All 11 cases, slowest relative results first</summary>
+<summary>All 12 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| validListConstraint20 | 200,881.125 | 201,584.750 | 203,621.458 | -1.36% | 7/11 |
-| invalidObject | 15,104.042 | 15,345.296 | 4,039.238 | +73.26% | 11/11 |
-| validCallback3 | 23,208.917 | 23,451.533 | 4,906.117 | +78.86% | 11/11 |
-| invalidField | 12,092.708 | 11,971.671 | 1,717.688 | +85.80% | 11/11 |
-| validValue | 3,016.521 | 2,927.000 | 427.479 | +85.83% | 11/11 |
-| validCollection | 21,486.250 | 19,781.725 | 1,253.817 | +94.16% | 11/11 |
-| validObject | 11,255.071 | 11,748.025 | 655.300 | +94.18% | 11/11 |
-| validGroups | 12,585.100 | 12,340.513 | 666.017 | +94.71% | 11/11 |
-| invalidList20 | 215,444.834 | 213,906.500 | 10,139.875 | +95.29% | 11/11 |
-| validCallback50 | 274,633.834 | 262,167.250 | 12,689.418 | +95.38% | 11/11 |
-| validList20 | 196,947.250 | 193,256.083 | 6,261.375 | +96.82% | 11/11 |
+| validListConstraint20 | 185,978.875 | 187,869.500 | 187,308.083 | -0.71% | 3/11 |
+| invalidObject | 13,682.700 | 13,721.408 | 3,811.613 | +72.14% | 11/11 |
+| validCallback3 | 21,283.942 | 21,225.275 | 4,775.100 | +77.56% | 11/11 |
+| validValue | 2,777.125 | 2,817.438 | 415.254 | +85.05% | 11/11 |
+| invalidField | 11,313.725 | 11,306.462 | 1,690.067 | +85.06% | 11/11 |
+| validCollection | 18,872.267 | 19,095.700 | 1,297.058 | +93.13% | 11/11 |
+| validObject | 10,508.546 | 10,408.712 | 650.925 | +93.81% | 11/11 |
+| validGroups | 11,475.250 | 11,649.421 | 647.821 | +94.35% | 11/11 |
+| invalidList20 | 197,346.917 | 197,028.625 | 10,249.417 | +94.81% | 11/11 |
+| validCallback50 | 250,809.582 | 247,945.250 | 12,627.334 | +94.97% | 11/11 |
+| validCodes20 | 773,488.584 | 781,141.250 | 31,123.000 | +95.98% | 11/11 |
+| validList20 | 186,015.542 | 183,987.209 | 6,396.459 | +96.56% | 11/11 |
 
 </details>
 
