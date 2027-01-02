@@ -124,6 +124,7 @@ struct Write {
 
 struct Choices {
     groups: String,
+    attributes: Option<Zval>,
     collect: bool,
     convert: Option<bool>,
     filter: bool,
@@ -168,16 +169,24 @@ fn put(context: &mut Zval, name: &str, value: Zval) -> PhpResult {
 fn options(context: &ZendHashTable) -> Option<Choices> {
     let mut result = Choices {
         groups: String::new(),
+        attributes: None,
         collect: false,
         convert: None,
         filter: false,
         extra: None,
         target: None,
     };
+    let mut ignored = String::new();
     let plain = visit(context, |entry| {
         let value = entry.value;
         match entry.key.and_then(|key| key.as_str().ok()) {
             Some("groups") => group_key(value.dereference(), &mut result.groups),
+            Some("ignored_attributes") => ignored_key(value.dereference(), &mut ignored),
+            Some(ATTRIBUTES) => {
+                let value = value.dereference();
+                result.attributes = Some(copy(value));
+                value.is_null() || selectable(value, 0)
+            }
             Some("cache_key") => value.str().is_some_and(|key| !matches!(key, "" | "0")),
             // The constructor and the properties extend the path "0" differently.
             Some(PATH) => value.str().is_some_and(|path| path != "0"),
@@ -211,11 +220,12 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
             None => false,
         }
     });
+    result.groups.push_str(&ignored);
     if let Some(extra) = result.extra {
         // The rows of a plan depend on this option.
         result
             .groups
-            .push_str(if extra { "\0\0+" } else { "\0\0-" });
+            .push_str(if extra { "\x01+" } else { "\x01-" });
     }
     plain.then_some(result)
 }
@@ -295,6 +305,9 @@ impl Denormalizer {
                 "cache_key",
                 text(&format!("{key}-{attribute}"))?,
             )?;
+            if let Some(below) = self.base.options.below(&text(&attribute)?) {
+                limit(&mut context, below)?;
+            }
         }
         Ok(context)
     }
@@ -1640,10 +1653,22 @@ impl Denormalizer {
 
     fn nested(&mut self, value: Zval, class: &str, context: Zval) -> PhpResult<Zval> {
         let parent = std::mem::replace(&mut self.context, copy(&context));
+        let level = self.base.options.attributes.take();
+        let limited = level.is_some();
+        if limited {
+            // The same class can have other attributes at this level.
+            self.allowed = Default::default();
+            let chosen = entry(&context, ATTRIBUTES).map(copy);
+            self.base.options.select(chosen.unwrap_or_default());
+        }
         self.depth += 1;
         let result = self.apply(&value, class);
         self.depth -= 1;
         self.context = parent;
+        if limited {
+            self.allowed = Default::default();
+            self.base.options.restore(level);
+        }
         if let Some(object) = result? {
             return Ok(object);
         }
@@ -2211,7 +2236,13 @@ pub fn symfony_rust_denormalize_object(
     {
         return Ok(None);
     }
-    let key = plan_key(class, None, &choices.groups);
+    let mut options = Options {
+        shared: choices.groups.len(),
+        groups: choices.groups,
+        ..Options::default()
+    };
+    options.restore(choices.attributes);
+    let key = plan_key(class, None, &options.groups);
     let plan = stored(normalizer, &key);
     // PHP builds the objects of this class, or reports the value in the way.
     if plan
@@ -2220,11 +2251,6 @@ pub fn symfony_rust_denormalize_object(
     {
         return Ok(None);
     }
-    let options = Options {
-        groups: choices.groups,
-        skip_null: None,
-        counters: false,
-    };
     let Some(base) = Run::open(normalizer, format, context, options) else {
         return Ok(None);
     };
