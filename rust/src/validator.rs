@@ -39,6 +39,7 @@ const PROPERTY: &[u8] = br"Symfony\Component\Validator\Mapping\PropertyMetadata"
 
 /// These translators, with their standard formatter and a loaded catalogue, run
 /// no code that can reach the validated objects.
+const VALID: &[u8] = br"Symfony\Component\Validator\Constraints\Valid";
 const TRANSLATOR: &[u8] = br"Symfony\Component\Translation\Translator";
 const SERVICE: &[u8] = br"Symfony\Component\Translation\DependencyInjection\Translator";
 const FORMATTER: &[u8] = br"Symfony\Component\Translation\Formatter\MessageFormatter";
@@ -1038,11 +1039,14 @@ fn same_key<'a>(values: &'a ZendHashTable, entry: &Entry) -> Option<&'a Zval> {
     }
 }
 
-/// The nested constraints that PHP applies in this group.
+/// The constraints that PHP applies in this group. `Valid` has no group here.
 fn select<'a>(constraints: &'a [Zval], group: &[u8]) -> Option<Vec<&'a Zval>> {
     let mut selected: Vec<&Zval> = Vec::with_capacity(constraints.len());
     for constraint in constraints {
         let constraint = constraint.dereference();
+        if has_class(constraint, VALID) {
+            continue;
+        }
         let object = constraint.object()?;
         // PHP warns about the group "*", and ignores a repeated constraint.
         for name in packed(option(object, "groups")?.array()?)? {
@@ -1467,13 +1471,8 @@ fn prove_constraints(
     groups: &Zval,
     cause: &mut Cause,
 ) -> Option<Outcome> {
-    let group = match Groups::read(groups)? {
-        Groups::Default => b"Default".as_slice(),
-        Groups::Named([name]) => name.dereference().zend_str()?.as_bytes(),
-        // PHP applies the same constraint again in another group.
-        Groups::Named(_) => return None,
-    };
-    let [contexts, _, validators, _] = validator_parts(validator)?;
+    let groups = Groups::read(groups)?;
+    let [contexts, metadata, validators, initializers] = validator_parts(validator)?;
     let [translator, domain] = context_translator(contexts)?;
     let mut known = CONSTRAINTS.take();
     let proved = (|known: &mut Vec<constraints::Known>| {
@@ -1481,26 +1480,53 @@ fn prove_constraints(
             Some(list) => packed(list)?,
             None => std::slice::from_ref(constraints),
         };
+        // `Valid` is no constraint to apply, but asks for the objects of the value.
+        let valid = |constraint: &Zval| has_class(constraint.dereference(), VALID);
+        let cascades = list.iter().any(valid);
         // Do not read the value before an unknown constraint.
-        if !list
-            .iter()
-            .all(|constraint| constraints::is_known(known, constraint.dereference()))
-        {
+        if !list.iter().all(|constraint| {
+            if valid(constraint) {
+                constraints::cascades_always(constraint)
+            } else {
+                constraints::is_known(known, constraint.dereference())
+            }
+        }) {
             return None;
         }
-        let selected = select(list, group)?;
         let validators = created_validators(validators)?;
-        // No object is validated here, so this proof needs no metadata.
-        let mut proof = Proof::<false>::new(Groups::Default, validators, validators, known);
+        // Without any object to validate, this proof needs no metadata.
+        let objects = if cascades { value.array() } else { None };
+        let metadata = match objects {
+            Some(_) if has_initializers(initializers)? => return None,
+            Some(_) => loaded_metadata(metadata)?,
+            None if cascades && !value.is_null() => return None,
+            None => validators,
+        };
+        let mut proof = Proof::<false>::new(groups, metadata, validators, known);
         proof.translator = Some(translator);
         let path = Path {
             parent: None,
             step: Step::Start(b""),
         };
         proof.limit = FEW;
-        let proved = proof.nested(&selected, value, &path, group);
+        // Without an object, PHP repeats a constraint in each of its groups.
+        let apply = |proof: &mut Proof<false>, group: &[u8]| {
+            let selected = select(list, group)?;
+            proof.nested(&selected, value, &path, group)
+        };
+        let mut proved = match groups {
+            Groups::Default => apply(&mut proof, b"Default"),
+            Groups::Named(names) => names.iter().try_for_each(|name| {
+                let name = name.dereference().zend_str()?;
+                apply(&mut proof, name.as_bytes())
+            }),
+        };
+        if let Some(objects) = objects {
+            proved = proved.and_then(|()| proof.objects_in(objects, None, 0));
+            cause.pending = proof.pending;
+        }
         // Do not read a long list again and again.
-        cause.certain = proof.items > FEW;
+        cause.certain = proof.items > FEW || proof.open;
         if proof.stopped {
             can_replace(proof.functions, &mut cause.first)?;
         }
@@ -1510,6 +1536,10 @@ fn prove_constraints(
     CONSTRAINTS.set(known);
     let (functions, failures) = proved?;
     can_replace(functions, &mut cause.first)?;
+    if cause.pending {
+        cause.first = true;
+        return None;
+    }
     describe_all(functions, failures, translator, domain)
 }
 
@@ -1639,7 +1669,25 @@ pub fn symfony_rust_validate_constraints(
     match outcome {
         Some(Outcome::Valid) => result.set_bool(true),
         Some(Outcome::Violations(violations)) => return violations,
-        _ => ENCODINGS.set(true),
+        _ => {
+            ENCODINGS.set(true);
+            // PHP can still ask for the properties of the objects.
+            let list = match constraints.array() {
+                Some(list) => packed(list).unwrap_or_default(),
+                None => std::slice::from_ref(constraints),
+            };
+            let null = Zval::new();
+            if value.is_array()
+                && !cause.first
+                && !cause.pending
+                && list
+                    .iter()
+                    .any(|constraint| has_class(constraint.dereference(), VALID))
+                && nodes::has_properties(validator, value, groups.unwrap_or(&null).dereference())
+            {
+                result.set_null();
+            }
+        }
     }
     result
 }

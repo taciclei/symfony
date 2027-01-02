@@ -85,11 +85,12 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Serializer | Create 20 objects with a date and an enumeration | 129 | 129 | 40.0 | 69% |
 | Serializer | Report three values of a wrong type | 18.8 | 18.8 | 7.70 | 59% |
 | Serializer | Turn 20 objects with `#[SerializedPath]` into arrays | 146 | 144 | 5.51 | 96% |
-| Validator | Validate 20 nested objects | 186 | 184 | 6.40 | 97% |
-| Validator | Validate 20 objects with a country, an IBAN, a date and a time zone | 773 | 781 | 31.1 | 96% |
-| Validator | Validate an object with errors | 13.7 | 13.7 | 3.81 | 72% |
-| Validator | Validate a basket of 50 lines and its callback | 251 | 248 | 12.6 | 95% |
-| Validator | Validate an array with `Collection` | 18.9 | 19.1 | 1.30 | 93% |
+| Validator | Validate 20 nested objects | 184 | 183 | 6.27 | 97% |
+| Validator | Validate 20 nested objects with an explicit `Valid` | 185 | 185 | 6.47 | 97% |
+| Validator | Validate 20 objects with a country, an IBAN, a date and a time zone | 771 | 770 | 30.2 | 96% |
+| Validator | Validate an object with errors | 13.7 | 13.6 | 3.80 | 72% |
+| Validator | Validate a basket of 50 lines and its callback | 248 | 249 | 12.6 | 95% |
+| Validator | Validate an array with `Collection` | 19.0 | 18.9 | 1.29 | 93% |
 | ObjectMapper | Map 100 objects | 1,178 | 1,064 | 157 | 87% |
 | PropertyAccess | Read a nested property | 0.94 | 0.90 | 0.15 | 84% |
 | Yaml | Parse a file of 20 services | 605 | 602 | 17.7 | 97% |
@@ -117,7 +118,7 @@ These calls were chosen as common uses. All 2,702 measured cases, including the 
 | [Config](rust/PERFORMANCE.md#config-resources) | 80 of 81 | 1 | 51% |
 | [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 39% |
 | [Serializer](rust/PERFORMANCE.md#serializer-calls) | 25 of 25 | 0 | 87% |
-| [Validator](rust/PERFORMANCE.md#validator-calls) | 11 of 12 | 1 | 93% |
+| [Validator](rust/PERFORMANCE.md#validator-calls) | 12 of 12 | 0 | 94% |
 | [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 3 of 4 | 1 | 68% |
 | [Yaml](rust/PERFORMANCE.md#yaml-calls) | 3 of 4 | 1 | 48% |
 | [JsonPath](rust/PERFORMANCE.md#json-path-calls) | 8 of 8 | 0 | 69% |

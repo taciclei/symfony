@@ -352,6 +352,15 @@ pub(super) fn is_required(field: &Zval) -> Option<bool> {
     (required || has_class(field, OPTIONAL)).then_some(required)
 }
 
+/// Whether this constraint `Valid` has no group and the default options.
+pub(super) fn cascades_always(constraint: &Zval) -> bool {
+    constraint.dereference().object().is_some_and(|constraint| {
+        // PHP leaves this property without any value if there is no group.
+        option(constraint, "groups").is_none_or(Zval::is_null)
+            && option(constraint, "traverse").and_then(Zval::bool) == Some(true)
+    })
+}
+
 /// Whether Rust knows this constraint and the ones that it contains.
 pub(super) fn is_known(known: &mut Vec<Known>, constraint: &Zval) -> bool {
     let Some(object) = constraint.object() else {

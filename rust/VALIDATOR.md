@@ -15,7 +15,8 @@
 - `Country`, `Currency`, `Language`, `Locale` and `Timezone`. [Rust](src/validator/codes.rs) does not contain these codes: PHP answers the first time, and Rust remembers the answers of the Intl component until the end of the request.
 - `Sequentially`, for a value that is not an object.
 - `All` and `Collection` with the constraints above, when no item is an object, and `Unique` for numbers other than floats, texts, booleans and null. `Collection` can have `Required` and `Optional` fields, `allowExtraFields` and `allowMissingFields`, and can contain other ones.
-- These constraints given to `validate()`, for a value that is not an object and one group: `validate($data, new Collection([...]))`.
+- These constraints given to `validate()`, for a value that is not an object and any list of groups: `validate($data, new Collection([...]))`.
+- `Valid` without groups given to `validate()` for a list of objects: `validate($orders, new Valid())`. If the application has an object initializer, or if an object has a constraint that Rust does not know, Rust validates [the properties that it knows](#objects-that-rust-only-knows-in-part).
 
 ## Objects that Rust only knows in part
 
@@ -31,7 +32,7 @@ One callback, one custom constraint or one `Expression` used to leave the whole 
 
 - Every exception, and the creation and translation of each violation.
 - Invalid values if the application replaces the translator, its formatter or `Translator` itself, because this code could change the objects. Rust knows `Translator`, the service of applications, `IdentityTranslator` and the default translator of `ValidatorBuilder`. The translators of the debug mode are left to PHP.
-- Explicit constraints for an object or for several groups, group sequences, group names that start with a digit or a dash, constraints on a class or a getter, custom constraints, callbacks, normalizers and composite constraints other than `All`, `Collection` and `Sequentially`.
+- Explicit constraints for an object, group sequences, group names that start with a digit or a dash, constraints on a class or a getter, custom constraints, callbacks, normalizers and composite constraints other than `All`, `Collection` and `Sequentially`.
 - `Expression`, `When`, `AtLeastOneOf`, `CssColor`, `Charset`, `WordCount`, comparisons of dates, and objects that are converted to a text.
 - URLs with an IPv6 address, other characters than ASCII, a port of five digits or a protocol that is a pattern, IPv6 addresses that Rust does not recognize, and the private or public versions of `Ip`.
 - Validators that an application replaces or extends, and lazy, traversable or partly initialized objects.
