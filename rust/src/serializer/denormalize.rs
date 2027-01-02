@@ -37,6 +37,7 @@ const INVALID: &str = r"Symfony\Component\Serializer\Exception\NotNormalizableVa
 const MISSING: &str =
     r"Symfony\Component\Serializer\Exception\MissingConstructorArgumentsException";
 const UNION: &str = "_union_member";
+const POPULATE: &str = "object_to_populate";
 const TYPE: &str = r"Symfony\Component\TypeInfo\Type\";
 const NO_PROPERTY: &str = r"Symfony\Component\PropertyAccess\Exception\NoSuchPropertyException";
 
@@ -127,6 +128,8 @@ struct Choices {
     convert: Option<bool>,
     filter: bool,
     extra: Option<bool>,
+    // The object that receives the values, instead of a new one.
+    target: Option<Zval>,
 }
 
 struct Denormalizer {
@@ -145,6 +148,8 @@ struct Denormalizer {
     extra: Option<bool>,
     // The context of the current object, as in denormalize().
     context: Zval,
+    // The object that receives the values, until the first object is read.
+    target: Option<Zval>,
     ready: bool,
     depth: usize,
     // The last class whose attributes were listed, this list, and the type
@@ -167,6 +172,7 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
         convert: None,
         filter: false,
         extra: None,
+        target: None,
     };
     let plain = visit(context, |entry| {
         let value = entry.value;
@@ -190,6 +196,11 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
             }
             // PHP builds the objects that have unknown keys.
             Some("extra_attributes_exceptions") => true,
+            Some(POPULATE) => {
+                let value = value.dereference();
+                result.target = value.is_object().then(|| copy(value));
+                value.is_object() || value.is_null()
+            }
             // PHP receives every value that does not match its type.
             Some("disable_type_enforcement") => value.is_bool(),
             Some("allow_extra_attributes") => {
@@ -230,6 +241,8 @@ impl Denormalizer {
         }
         self.ready = true;
         let mut context = copy(&self.context);
+        // Neither the key of the cache nor the children use this option.
+        drop(crate::registry::remove(&mut context, &text(POPULATE)?)?);
         put(&mut context, "_read_attributes", Zval::from(false))?;
         if context
             .array()
@@ -1150,7 +1163,12 @@ impl Denormalizer {
         let Some(rows) = known.array() else {
             return Ok(None);
         };
+        let target = self.target.take();
         if let Some(map) = packed(rows) {
+            // The class of an existing object replaces the map.
+            if target.is_some() {
+                return Ok(None);
+            }
             return match mapped(map, entries) {
                 Some(mapped) => self.find_and_apply(data, &mapped, Some(class)),
                 None => Ok(None),
@@ -1162,7 +1180,11 @@ impl Denormalizer {
         let parameters = rows.get("").map(copy).unwrap_or_default();
         let paths = rows.get_index(0).map(copy).unwrap_or_default();
         drop(known);
-        let parameters = parameters.array().and_then(packed).unwrap_or_default();
+        let mut parameters = parameters.array().and_then(packed).unwrap_or_default();
+        if target.is_some() {
+            // Every value is written, also those of the constructor.
+            parameters = &[];
+        }
         let gathered = match paths.array().and_then(packed) {
             Some(paths) => {
                 let Some((mut first, rest)) = gather(data, paths)? else {
@@ -1235,6 +1257,9 @@ impl Denormalizer {
         let Some(writes) = self.writes(&key, entry, entries, parameters)? else {
             return Ok(None);
         };
+        if let Some(object) = target {
+            return self.write(&object, writes).map(|()| Some(object));
+        }
         let errors = self.errors();
         let mut values = Vec::with_capacity(arguments.len());
         for (attribute, step, own, raw) in arguments {
@@ -2130,6 +2155,21 @@ fn assign(object: &Zval, attribute: &Zval, value: &Zval) -> PhpResult<bool> {
     Ok(false)
 }
 
+// Whether an object has exactly this class, and is neither lazy nor a proxy.
+fn plain(object: &Zval, class: &str) -> bool {
+    const PROXY: &str = r"Doctrine\Persistence\Proxy";
+    object.object().is_some_and(|object| {
+        let entry = object.get_class_entry();
+        entry.name() == Some(class)
+            && !object.is_lazy()
+            && !entry
+                .interfaces()
+                .into_iter()
+                .flatten()
+                .any(|interface| interface.name() == Some(PROXY))
+    })
+}
+
 // Null leaves the whole object to PHP, before any user code has run.
 #[php_function]
 pub fn symfony_rust_denormalize_object(
@@ -2163,6 +2203,14 @@ pub fn symfony_rust_denormalize_object(
     if !is(normalizer, &[OBJECT]) {
         return Ok(None);
     }
+    // PHP chooses the class of the other objects.
+    if choices
+        .target
+        .as_ref()
+        .is_some_and(|object| !plain(object, class))
+    {
+        return Ok(None);
+    }
     let key = plan_key(class, None, &choices.groups);
     let plan = stored(normalizer, &key);
     // PHP builds the objects of this class, or reports the value in the way.
@@ -2189,6 +2237,7 @@ pub fn symfony_rust_denormalize_object(
         collect: choices.collect,
         extra: choices.extra,
         context: copy(context),
+        target: choices.target,
         base,
         ready: false,
         depth: 0,
