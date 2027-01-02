@@ -386,6 +386,8 @@ struct Options {
     preserve: bool,
     // Whether PHP counts the depth of the attributes that have a limit.
     depths: bool,
+    // Whether some attributes have a callback.
+    callbacks: bool,
     // The chosen attributes at the current level, or null without a choice.
     // None if the context does not have this option.
     attributes: Option<Zval>,
@@ -462,6 +464,29 @@ fn selectable(attributes: &Zval, depth: usize) -> bool {
     })
 }
 
+// Whether PHP accepts these callbacks. None if there are none.
+fn callbacks(value: &Zval) -> Option<bool> {
+    let Some(callbacks) = value.array() else {
+        return (!value.is_null()).then_some(false);
+    };
+    (!callbacks.is_empty()).then(|| {
+        visit(callbacks, |entry| {
+            entry.key.is_some_and(|key| key.as_str().is_ok())
+                && entry.value.dereference().is_callable()
+        })
+    })
+}
+
+// Whether the context has a callback for this attribute.
+fn has_callback(context: &Zval, attribute: &Zval) -> bool {
+    context
+        .array()
+        .and_then(|context| find_bytes(context, b"callbacks"))
+        .and_then(|callbacks| callbacks.dereference().array())
+        .zip(attribute.zend_str())
+        .is_some_and(|(callbacks, name)| find(callbacks, name).is_some())
+}
+
 // Add the attributes to ignore to a key.
 fn ignored_key(names: &Zval, key: &mut String) -> bool {
     key.push_str("\x01i");
@@ -519,6 +544,11 @@ fn options(context: &ZendHashTable) -> Option<Options> {
             Some("enable_max_depth") => {
                 result.depths = value.bool() == Some(true);
                 value.is_bool() || value.is_null()
+            }
+            Some("callbacks") => {
+                let callbacks = callbacks(value);
+                result.callbacks = callbacks.is_some();
+                callbacks != Some(false)
             }
             // PHP handles the cycles.
             Some("circular_reference_handler") => true,
@@ -1479,15 +1509,25 @@ impl Run {
         let plan = rows.as_chunks::<4>().0;
         values.reserve(plan.len());
         let mut undecided = false;
+        let callbacks = self.options.callbacks;
+        // The context of the callbacks for the attributes without options.
+        let mut shared = None;
         for (index, row) in plan.iter().enumerate() {
             if let Some(Some(property)) = known.get(index)
                 && let Some(value) = property.read(data)
             {
-                values.push((index, copy(value)));
+                let mut value = copy(value);
+                if callbacks {
+                    value = self.callback(data, row, value, &mut shared)?;
+                }
+                values.push((index, value));
                 continue;
             }
             if row[2].is_string() || row[2].is_array() {
-                let value = self.mapped_type(data, &row[2])?;
+                let mut value = self.mapped_type(data, &row[2])?;
+                if callbacks {
+                    value = self.callback(data, row, value, &mut shared)?;
+                }
                 // The list can also have the property itself.
                 match values
                     .iter_mut()
@@ -1506,7 +1546,7 @@ impl Run {
                     unsafe { symfony_zend_public_slot(data.dereference(), name).as_ref() }
                 });
             let slot = slot.or_else(|| getter::read(data, row[2].long()?));
-            let value = if let Some(slot) = slot {
+            let mut value = if let Some(slot) = slot {
                 copy(slot)
             } else {
                 undecided |= row[2].bool() == Some(false);
@@ -1531,12 +1571,61 @@ impl Run {
                     }
                 }
             };
+            if callbacks {
+                value = self.callback(data, row, value, &mut shared)?;
+            }
             values.push((index, value));
         }
         if undecided {
             self.refine(data, rows)?;
         }
         Ok(())
+    }
+
+    // The value that the callback of an attribute returns.
+    #[cold]
+    #[inline(never)]
+    fn callback(
+        &mut self,
+        data: &Zval,
+        row: &[Zval; 4],
+        value: Zval,
+        shared: &mut Option<Zval>,
+    ) -> PhpResult<Zval> {
+        if !has_callback(&self.context, &row[0]) {
+            return Ok(value);
+        }
+        self.hold();
+        let context = match shared {
+            Some(context) if row[3].is_null() => copy(context),
+            _ => {
+                let id = data
+                    .dereference()
+                    .object()
+                    .map_or(0, |object| object.handle);
+                self.path.push((i64::from(id), None, copy(&row[3])));
+                let context = self.child_context();
+                self.path.pop();
+                let context = context?;
+                if row[3].is_null() {
+                    *shared = Some(copy(&context));
+                }
+                context
+            }
+        };
+        let result = attributes::callback(
+            &self.normalizer,
+            [&value, data, &row[0], &self.format, &context],
+        );
+        drop((value, context));
+        self.direct.check();
+        let result = result?;
+        // It can be a new object, which ends before the list.
+        // SAFETY: Every value has its type.
+        if u32::from(unsafe { result.u1.v.type_ }) >= IS_ARRAY {
+            self.hold_answers();
+        }
+        Ok(result)
     }
 
     fn assemble(&mut self, data: &Zval, id: i64, rows: &[Zval]) -> PhpResult<Zval> {

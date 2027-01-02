@@ -227,9 +227,22 @@ An input with a scalar in the middle of a path is always an error. It takes 3.1 
 
 A random comparison of 200,000 sequences of calls with overlapping paths, groups, names, maps, objects and invalid data found the same results, errors and order of the calls. The [tests](tests/SerializedPathTest.php) run on both backends.
 
+## Callbacks and default arguments
+
+`ObjectNormalizer` keeps its plan when the context has `callbacks`. Rust calls `applyCallbacks()` only for the attributes that have one, with the same value, object or class, format and context as PHP. Every kind of callable works, including one that takes its argument by reference. `default_constructor_arguments` gives its value in place of a missing argument.
+
+PHP handles the whole object in these cases:
+
+- a callback that is not callable, so that PHP reports it;
+- a callback whose name is another spelling of the attribute, such as `first_name` for `firstName`, when PHP writes a property;
+- a callback for a property with [date options](#default-context-context-uids-and-unions) or that nothing can write;
+- `callbacks` together with `filter_bool`.
+
+A random comparison of 360,000 calls in both directions found the same results, errors, contexts and order of the calls. The [tests](tests/SerializerCallbacksTest.php) run on both backends.
+
 ## Limits
 
-Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, date and JSON options. It also accepts the [date options of an attribute](#default-context-context-uids-and-unions). PHP keeps callbacks, the maximum depth, [some nested paths](#nested-paths), the other options of `#[Context]`, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
+Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, `callbacks`, `default_constructor_arguments`, date and JSON options. It also accepts the [date options of an attribute](#default-context-context-uids-and-unions). PHP keeps the callbacks of the default context, the maximum depth, [some nested paths](#nested-paths), the other options of `#[Context]`, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
 
 A plan stays valid for the life of the normalizer. Changing the metadata of a class after its first normalization has no effect on the plan.
 

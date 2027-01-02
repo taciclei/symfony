@@ -75,16 +75,18 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 
 | Component | Call | Original Symfony | Fork, no extension | Fork, with the extension | Time saved |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Serializer | Serialize a list of 20 objects to JSON | 207 | 206 | 6.15 | 97% |
-| Serializer | Serialize the chosen attributes of 20 objects to JSON | 129 | 128 | 6.61 | 95% |
-| Serializer | Create an object from JSON | 22.2 | 22.1 | 3.83 | 83% |
-| Serializer | Update an existing object | 23.3 | 23.1 | 2.97 | 87% |
-| Serializer | Create 20 objects with setters and an `addTag()` method | 820 | 819 | 33.6 | 96% |
-| Serializer | Create 20 objects of two types from an array | 259 | 260 | 27.7 | 89% |
-| Serializer | Create 20 objects when only their constructor gives the types | 88.8 | 88.1 | 23.1 | 74% |
-| Serializer | Create 20 objects with a date and an enumeration | 129 | 129 | 40.0 | 69% |
-| Serializer | Report three values of a wrong type | 18.8 | 18.8 | 7.70 | 59% |
-| Serializer | Turn 20 objects with `#[SerializedPath]` into arrays | 146 | 144 | 5.51 | 96% |
+| Serializer | Serialize a list of 20 objects to JSON | 211 | 209 | 6.29 | 97% |
+| Serializer | Serialize the chosen attributes of 20 objects to JSON | 131 | 131 | 6.99 | 95% |
+| Serializer | Create an object from JSON | 22.4 | 22.2 | 3.90 | 83% |
+| Serializer | Update an existing object | 23.7 | 23.7 | 3.00 | 87% |
+| Serializer | Create 20 objects with setters and an `addTag()` method | 829 | 833 | 33.7 | 96% |
+| Serializer | Create 20 objects of two types from an array | 266 | 265 | 28.1 | 89% |
+| Serializer | Create 20 objects when only their constructor gives the types | 90.4 | 88.9 | 23.6 | 74% |
+| Serializer | Create 20 objects with a date and an enumeration | 132 | 132 | 40.8 | 69% |
+| Serializer | Report three values of a wrong type | 19.7 | 20.3 | 8.04 | 59% |
+| Serializer | Turn 20 objects into arrays with a callback | 315 | 314 | 20.3 | 94% |
+| Serializer | Create 20 objects with a default argument from the context | 188 | 189 | 23.6 | 87% |
+| Serializer | Turn 20 objects with `#[SerializedPath]` into arrays | 148 | 145 | 5.72 | 96% |
 | Validator | Validate 20 nested objects | 184 | 183 | 6.27 | 97% |
 | Validator | Validate 20 nested objects with an explicit `Valid` | 185 | 185 | 6.47 | 97% |
 | Validator | Validate 20 objects with a country, an IBAN, a date and a time zone | 771 | 770 | 30.2 | 96% |
@@ -107,7 +109,7 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Routing | Match a route in a deep tree | 3.36 | – | 0.30 | 91% |
 | Config | Validate a mixed configuration tree | 2.94 | – | 0.55 | 81% |
 
-These calls were chosen as common uses. All 2,702 measured cases, including the slower ones:
+These calls were chosen as common uses. All 2,704 measured cases, including the slower ones:
 
 | Component | Faster cases | Slower cases | Median time saved |
 | --- | ---: | ---: | ---: |
@@ -117,7 +119,7 @@ These calls were chosen as common uses. All 2,702 measured cases, including the 
 | [HttpKernel](rust/PERFORMANCE.md#kernel-events) | 119 of 121 | 2 | 29% |
 | [Config](rust/PERFORMANCE.md#config-resources) | 80 of 81 | 1 | 51% |
 | [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 39% |
-| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 25 of 25 | 0 | 87% |
+| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 27 of 27 | 0 | 87% |
 | [Validator](rust/PERFORMANCE.md#validator-calls) | 12 of 12 | 0 | 94% |
 | [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 3 of 4 | 1 | 68% |
 | [Yaml](rust/PERFORMANCE.md#yaml-calls) | 3 of 4 | 1 | 48% |

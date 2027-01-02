@@ -102,6 +102,15 @@ fn call<const N: usize>(
     Ok(result)
 }
 
+/// Give a value to the callback of its attribute, as the normalizer does.
+pub(super) fn callback(normalizer: &Zval, arguments: [&Zval; 5]) -> PhpResult<Zval> {
+    call(
+        method(normalizer, b"applycallbacks")?,
+        normalizer,
+        arguments,
+    )
+}
+
 /// Whether an attribute without a value caused the exception.
 fn uninitialized() -> bool {
     ExecutorGlobals::get().exception().is_some_and(|error| {

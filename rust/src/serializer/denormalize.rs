@@ -93,6 +93,8 @@ const UNION_OF: i64 = 10;
 // The class of a parameter without a known type.
 const ARGUMENT: i64 = 11;
 
+const ARGUMENTS: &str = "default_constructor_arguments";
+
 enum Step {
     Keep(Zval),
     Nested(Zval, String),
@@ -126,6 +128,8 @@ struct Write {
 struct Choices {
     groups: String,
     attributes: Option<Zval>,
+    callbacks: bool,
+    defaults: bool,
     collect: bool,
     convert: Option<bool>,
     filter: bool,
@@ -144,6 +148,10 @@ struct Denormalizer {
     convert: bool,
     // Whether "on", "yes" and similar strings are accepted as booleans.
     filter: bool,
+    // Whether some attributes have a callback.
+    callbacks: bool,
+    // Whether the context gives some missing arguments.
+    defaults: bool,
     // Whether invalid values are added to a list instead of thrown.
     collect: bool,
     // The option of this call, before the one of the normalizer.
@@ -171,6 +179,8 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
     let mut result = Choices {
         groups: String::new(),
         attributes: None,
+        callbacks: false,
+        defaults: false,
         collect: false,
         convert: None,
         filter: false,
@@ -188,7 +198,10 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
                 result.attributes = Some(copy(value));
                 value.is_null() || selectable(value, 0)
             }
-            Some("cache_key") => value.str().is_some_and(|key| !matches!(key, "" | "0")),
+            Some("cache_key") => {
+                value.bool() == Some(false)
+                    || value.str().is_some_and(|key| !matches!(key, "" | "0"))
+            }
             // The constructor and the properties extend the path "0" differently.
             Some(PATH) => value.str().is_some_and(|path| path != "0"),
             Some("key_type" | "value_type" | "_read_attributes" | UNION) => true,
@@ -211,6 +224,20 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
                 result.target = value.is_object().then(|| copy(value));
                 value.is_object() || value.is_null()
             }
+            Some("callbacks") => {
+                let callbacks = callbacks(value.dereference());
+                result.callbacks = callbacks.is_some();
+                callbacks != Some(false)
+            }
+            Some(ARGUMENTS) => {
+                let value = value.dereference();
+                result.defaults = !value.is_null();
+                let given = |class: &Zval| class.is_null() || class.is_array();
+                value.is_null()
+                    || value.array().is_some_and(|classes| {
+                        visit(classes, |class| given(class.value.dereference()))
+                    })
+            }
             // PHP receives every value that does not match its type.
             Some("disable_type_enforcement") => value.is_bool(),
             Some("allow_extra_attributes") => {
@@ -221,6 +248,8 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
             None => false,
         }
     });
+    // PHP converts the argument that its callback returns.
+    let plain = plain && !(result.callbacks && result.filter);
     result.groups.push_str(&ignored);
     if let Some(extra) = result.extra {
         // The rows of a plan depend on this option.
@@ -300,12 +329,12 @@ impl Denormalizer {
         put(&mut context, PATH, text(&path)?)?;
         merge(&mut context, own)?;
         if child {
-            let key = read("cache_key").ok_or_else(|| PhpException::from("Missing cache key."))?;
-            put(
-                &mut context,
-                "cache_key",
-                text(&format!("{key}-{attribute}"))?,
-            )?;
+            // PHP has no key when it cannot serialize an option, such as a closure.
+            let key = match read("cache_key") {
+                Some(key) => text(&format!("{key}-{attribute}"))?,
+                None => Zval::from(false),
+            };
+            put(&mut context, "cache_key", key)?;
             if let Some(below) = self.base.options.below(&text(&attribute)?) {
                 limit(&mut context, below)?;
             }
@@ -818,10 +847,13 @@ impl Denormalizer {
                 })
                 .transpose();
         }
+        // The row must not depend on the names of the callbacks.
+        let mut common = copy(&context);
+        drop(crate::registry::remove(&mut common, &text("callbacks")?)?);
         let declared = scoped(
             normalizer,
             "getAttributeForMetadata",
-            vec![&name, &attribute, &context],
+            vec![&name, &attribute, &common],
         )?;
         let Some(own) = self.own(&name, &declared, &context)? else {
             return Ok(None);
@@ -1241,6 +1273,7 @@ impl Denormalizer {
                 let missing = |row: &Zval| {
                     let row = row.array().and_then(packed).unwrap_or_default();
                     row.len() == 10
+                        && self.argument(class, &row[6]).is_none()
                         && row[8].bool() == Some(false)
                         && [&first, &rest]
                             .iter()
@@ -1264,7 +1297,12 @@ impl Denormalizer {
             };
             let provided = row[4].bool() == Some(true);
             let value = lookup_string(entries, &row[6]).filter(|_| provided);
+            let given = match value {
+                Some(_) => None,
+                None => self.argument(class, &row[6]),
+            };
             let step = match value {
+                None if given.is_some() => given.map(Step::Keep),
                 // PHP evaluates it at this point, each time.
                 None if row[8].is_null() => Some(Step::Default(copy(&name), position)),
                 Some(value) if value.is_null() && row[7].bool() == Some(true) => {
@@ -1297,22 +1335,37 @@ impl Denormalizer {
                 }
                 _ => return Ok(None),
             };
+            let mut called = value.is_some_and(|value| !value.is_null())
+                && self.callbacks
+                && has_callback(&self.context, &row[1]);
+            let step = match (step, value) {
+                // PHP does not call it if the object becomes null.
+                (Step::Argument(..), Some(value)) if called => {
+                    Step::Parameter(copy(value), copy(&name), position)
+                }
+                (step, _) => step,
+            };
+            // PHP calls it for the values that it reads.
+            called &= !matches!(step, Step::Parameter(..));
             // An invalid argument reaches the constructor unchanged.
             let raw = value.map(copy).unwrap_or_default();
-            arguments.push((copy(&row[1]), step, copy(&row[5]), raw));
+            arguments.push((copy(&row[1]), step, copy(&row[5]), raw, called));
         }
         let Some(writes) = self.writes(&key, entry, entries, parameters)? else {
             return Ok(None);
         };
         if let Some(object) = target {
-            return self.write(&object, writes).map(|()| Some(object));
+            return self.write(&object, entry, writes).map(|()| Some(object));
         }
         let errors = self.errors();
         let mut values = Vec::with_capacity(arguments.len());
-        for (attribute, step, own, raw) in arguments {
+        for (attribute, step, own, raw, called) in arguments {
             let missing = matches!(step, Step::Missing(..));
             let default = matches!(step, Step::Default(..));
-            let value = self.run(&attribute, &own, step);
+            let mut value = self.run(&attribute, &own, step);
+            if called {
+                value = value.and_then(|value| self.callback(entry, &attribute, &own, value));
+            }
             let value = if default {
                 value?
             } else {
@@ -1337,12 +1390,12 @@ impl Denormalizer {
             result => Some(result?),
         };
         if let Some(object) = created {
-            return self.write(&object, writes).map(|()| Some(object));
+            return self.write(&object, entry, writes).map(|()| Some(object));
         }
         // PHP also writes the arguments of a refused constructor as properties.
         let object = blank(entry)?;
         match self.writes(&key, entry, entries, &[])? {
-            Some(writes) => self.write(&object, writes)?,
+            Some(writes) => self.write(&object, entry, writes)?,
             None => return self.populate(data, class, object).map(Some),
         }
         Ok(Some(object))
@@ -1379,7 +1432,15 @@ impl Denormalizer {
             let Some(row) = row.array().and_then(packed).filter(|row| row.len() == 6) else {
                 return Ok(None);
             };
-            if row[0].long() == Some(IGNORED) {
+            let ignored = row[0].long() == Some(IGNORED);
+            if self.callbacks
+                && (self.ambiguous(&row[1], &row[5])
+                    // PHP also calls it for a property that nothing can write.
+                    || ignored && has_callback(&self.context, &row[1]))
+            {
+                return Ok(None);
+            }
+            if ignored {
                 continue;
             }
             let step = match self.step(row, value) {
@@ -1401,12 +1462,64 @@ impl Denormalizer {
         Ok(Some(writes))
     }
 
-    fn write(&mut self, object: &Zval, writes: Vec<Write>) -> PhpResult {
+    // The argument that the context gives in place of a missing one.
+    fn argument(&self, class: &str, key: &Zval) -> Option<Zval> {
+        if !self.defaults {
+            return None;
+        }
+        let classes = find_bytes(self.context.array()?, ARGUMENTS.as_bytes())?;
+        let values = find_bytes(classes.dereference().array()?, class.as_bytes())?;
+        lookup_string(values.dereference().array()?, key).map(copy)
+    }
+
+    // The value that the callback of an attribute returns.
+    #[cold]
+    #[inline(never)]
+    fn callback(
+        &mut self,
+        entry: &ClassEntry,
+        attribute: &Zval,
+        own: &Zval,
+        value: Zval,
+    ) -> PhpResult<Zval> {
+        let context = self.attribute_context(attribute, own, false)?;
+        let class = text(entry.name().unwrap_or_default())?;
+        attributes::callback(
+            &self.base.normalizer,
+            [&value, &class, attribute, &self.base.format, &context],
+        )
+    }
+
+    // Whether PHP could find the callback of this property under another
+    // spelling, or other options with this one.
+    #[cold]
+    #[inline(never)]
+    fn ambiguous(&self, attribute: &Zval, own: &Zval) -> bool {
+        if has_callback(&self.context, attribute) {
+            return !own.is_null();
+        }
+        let fold = |name: &str| name.replace(['_', ' '], "").to_ascii_lowercase();
+        let name = fold(attribute.str().unwrap_or_default());
+        let callbacks = entry(&self.context, "callbacks").and_then(Zval::array);
+        callbacks.is_some_and(|callbacks| {
+            !visit(callbacks, |entry| {
+                entry
+                    .key
+                    .and_then(|key| key.as_str().ok())
+                    .is_none_or(|key| fold(key) != name)
+            })
+        })
+    }
+
+    fn write(&mut self, object: &Zval, entry: &ClassEntry, writes: Vec<Write>) -> PhpResult {
         for write in writes {
             let value = self.run(&write.attribute, &write.own, write.step);
-            let Some(value) = self.caught(value)? else {
+            let Some(mut value) = self.caught(value)? else {
                 continue;
             };
+            if self.callbacks && has_callback(&self.context, &write.attribute) {
+                value = self.callback(entry, &write.attribute, &write.own, value)?;
+            }
             let direct = write.target.bool() == Some(true);
             if direct && assign(object, &write.attribute, &value)? {
                 continue;
@@ -2310,6 +2423,8 @@ pub fn symfony_rust_denormalize_object(
         markup,
         convert,
         filter: choices.filter,
+        callbacks: choices.callbacks,
+        defaults: choices.defaults,
         collect: choices.collect,
         extra: choices.extra,
         context: copy(context),

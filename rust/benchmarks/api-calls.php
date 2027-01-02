@@ -319,6 +319,8 @@ if ('serializer' === $group) {
         'denormalizeUntyped20' => [10, static fn () => $untyped->denormalize(array_fill(0, 20, ['sku' => 'A-1', 'quantity' => 2]), ApiLine::class.'[]')],
         'denormalizeValues20' => [10, static fn () => $untyped->denormalize(array_fill(0, 20, ['status' => 'paid', 'date' => '2026-01-02T03:04:05+00:00']), ApiEvent::class.'[]')],
         'chosenAttributes20' => [10, static fn () => $serializer->serialize($products, 'json', ['attributes' => ['id', 'name', 'price' => ['amount']]])],
+        'normalizeCallbacks20' => [10, static fn () => $serializer->normalize($products, 'json', ['callbacks' => ['price' => static fn (ApiPrice $price) => $price->amount]])],
+        'denormalizeArguments20' => [10, static fn () => $serializer->denormalize(array_fill(0, 20, ['sku' => 'A-1']), ApiLine::class.'[]', null, ['default_constructor_arguments' => [ApiLine::class => ['quantity' => 1]]])],
         'denormalizeMethods20' => [10, static fn () => $serializer->denormalize(array_fill(0, 20, ['title' => 'Rust', 'views' => 12, 'tags' => ['php', 'api']]), ApiEntry::class.'[]')],
         'populateObject' => [1, static fn () => $serializer->denormalize(['id' => 3, 'name' => 'Lamp', 'city' => ['name' => 'Lyon', 'quantity' => 4]], ApiStock::class, null, ['object_to_populate' => $stock])],
         'normalizePaths20' => [10, static fn () => $serializer->normalize($articleObjects)],
