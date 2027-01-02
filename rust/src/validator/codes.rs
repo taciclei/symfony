@@ -9,6 +9,7 @@ use ext_php_rs::types::Zval;
 use ext_php_rs::zend::{ExecutorGlobals, Function};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ffi::c_char;
 
 const COUNTRIES: &str = r"Symfony\Component\Intl\Countries";
 const CURRENCIES: &str = r"Symfony\Component\Intl\Currencies";
@@ -16,7 +17,7 @@ const LANGUAGES: &str = r"Symfony\Component\Intl\Languages";
 const LOCALES: &str = r"Symfony\Component\Intl\Locales";
 const ZONES: &str = r"Symfony\Component\Validator\Constraints\TimezoneValidator";
 /// The type of a class that PHP or an extension defines.
-const ZEND_INTERNAL_CLASS: u32 = 1;
+const ZEND_INTERNAL_CLASS: c_char = 1;
 /// The answers that Rust remembers.
 const ANSWERS: usize = 1024;
 
@@ -111,8 +112,7 @@ pub(super) fn listed(list: List, text: &[u8]) -> Option<bool> {
 
 /// Whether the class `Locale` comes from PHP, and not from a polyfill.
 fn has_locale() -> bool {
-    loaded_class("locale")
-        .is_some_and(|class| u32::from(class.type_.cast_unsigned()) == ZEND_INTERNAL_CLASS)
+    loaded_class("locale").is_some_and(|class| class.type_ == ZEND_INTERNAL_CLASS)
 }
 
 /// `Locale::canonicalize()`, which runs no PHP code.
