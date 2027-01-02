@@ -248,9 +248,9 @@ has taken their last byte. A new one is never refused: its controller has done i
 and after a new order, a 503 would tell the client to send it again. So the server closes
 other connections, the ones whose response had the fewest bytes per second since its
 start. Such a client has the right status, then a body that is shorter than its
-`content-length`, as after `reading`. A client that reads keeps its connection, unless
-all the others are faster. A response that is larger than `responses` still goes out, and
-closes all the others.
+`content-length`, as after `reading`. **A client that reads can also lose its connection**,
+if it is among the slowest ones when the clients together read too much. A response that is
+larger than `responses` still goes out, and closes the other large ones.
 
 Clients that ask for a large response and read only its status (`benchmarks/unread.py`
 with `examples/lists.rs`), and the largest resident memory of the server:
