@@ -156,6 +156,39 @@ final class ApiCustomer
     }
 }
 
+final class ApiArticle
+{
+    private string $title = '';
+    private ?int $views = null;
+    /** @var string[] */
+    private array $tags = [];
+
+    public function setTitle(string $title): void
+    {
+        $this->title = $title;
+    }
+
+    public function setViews(?int $views): void
+    {
+        $this->views = $views;
+    }
+
+    public function getTags(): array
+    {
+        return $this->tags;
+    }
+
+    public function addTag(string $tag): void
+    {
+        $this->tags[] = $tag;
+    }
+
+    public function removeTag(string $tag): void
+    {
+        $this->tags = array_values(array_diff($this->tags, [$tag]));
+    }
+}
+
 enum ApiStatus: string
 {
     case Paid = 'paid';
@@ -271,6 +304,7 @@ if ('serializer' === $group) {
         'denormalizeUntyped20' => [10, static fn () => $untyped->denormalize(array_fill(0, 20, ['sku' => 'A-1', 'quantity' => 2]), ApiLine::class.'[]')],
         'denormalizeValues20' => [10, static fn () => $untyped->denormalize(array_fill(0, 20, ['status' => 'paid', 'date' => '2026-01-02T03:04:05+00:00']), ApiEvent::class.'[]')],
         'chosenAttributes20' => [10, static fn () => $serializer->serialize($products, 'json', ['attributes' => ['id', 'name', 'price' => ['amount']]])],
+        'denormalizeMethods20' => [10, static fn () => $serializer->denormalize(array_fill(0, 20, ['title' => 'Rust', 'views' => 12, 'tags' => ['php', 'api']]), ApiArticle::class.'[]')],
         'populateObject' => [1, static fn () => $serializer->denormalize(['id' => 3, 'name' => 'Lamp', 'city' => ['name' => 'Lyon', 'quantity' => 4]], ApiStock::class, null, ['object_to_populate' => $stock])],
         'normalizePaths20' => [10, static fn () => $serializer->normalize($articleObjects)],
         'denormalizePaths20' => [10, static fn () => $serializer->denormalize($articles, ApiPost::class.'[]')],
