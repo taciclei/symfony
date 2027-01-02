@@ -10,12 +10,16 @@
 - `Uuid`, strict or not, with any list of versions, and `Ulid` in its three formats.
 - `EqualTo`, `NotEqualTo`, `IdenticalTo` and `NotIdenticalTo` between two numbers, texts or booleans, `IsTrue`, `IsFalse` and `IsNull`.
 - `Url` for ASCII texts of up to 1,000 bytes, `Date`, `Json` up to 64 KiB, and `Ip` in the versions `4`, `6` and `all`. PHP still parses the JSON with `json_validate()`, so `json_last_error()` does not change. Rust calls it last, when nothing else can leave the object to PHP, so no JSON is parsed twice. An object with a `Json` constraint and a translator that Rust does not know stays with PHP.
+- `Blank`, `Time`, `Luhn`, `Iban`, `Isbn`, `CardScheme`, `Hostname`, `MacAddress`, `Cidr`, `Bic` without an IBAN to compare, and `DivisibleBy` between two integers. The formats of IBAN and the exceptions of BIC are read from the constants of the PHP validators.
+- `DateTime` in every format. PHP still parses the date, last as for JSON, so `DateTimeImmutable::getLastErrors()` does not change.
+- `Country`, `Currency`, `Language`, `Locale` and `Timezone`. [Rust](src/validator/codes.rs) does not contain these codes: PHP answers the first time, and Rust remembers the answers of the Intl component until the end of the request.
+- `Sequentially`, for a value that is not an object.
 - `All` and `Collection` with the constraints above, when no item is an object, and `Unique` for numbers other than floats, texts, booleans and null. `Collection` can have `Required` and `Optional` fields, `allowExtraFields` and `allowMissingFields`, and can contain other ones.
 - These constraints given to `validate()`, for a value that is not an object and one group: `validate($data, new Collection([...]))`.
 
 ## Objects that Rust only knows in part
 
-One callback, one custom constraint or one `Currency` used to leave the whole object to PHP. Now `RecursiveContextualValidator` still visits this object, its class constraints and its unknown properties. Before each of them, [Rust](src/validator/nodes.rs) validates the properties that it knows, with their nested objects, in the same order.
+One callback, one custom constraint or one `Expression` used to leave the whole object to PHP. Now `RecursiveContextualValidator` still visits this object, its class constraints and its unknown properties. Before each of them, [Rust](src/validator/nodes.rs) validates the properties that it knows, with their nested objects, in the same order.
 
 - PHP code can run between two properties, so Rust reads the values again after it, and adds its violations to the context before the next one.
 - The context then remembers the same objects, groups, constraints and last node as after a validation by PHP. A custom constraint that reads it, validates a nested object or keeps the context sees no difference. If no PHP code can read the context any more, Rust does not write this state.
@@ -27,8 +31,8 @@ One callback, one custom constraint or one `Currency` used to leave the whole ob
 
 - Every exception, and the creation and translation of each violation.
 - Invalid values if the application replaces the translator, its formatter or `Translator` itself, because this code could change the objects. Rust knows `Translator`, the service of applications, `IdentityTranslator` and the default translator of `ValidatorBuilder`. The translators of the debug mode are left to PHP.
-- Explicit constraints for an object or for several groups, group sequences, group names that start with a digit or a dash, constraints on a class or a getter, custom constraints, callbacks, normalizers and composite constraints other than `All` and `Collection`.
-- `DateTime`, constraints with the data of Intl such as `Currency` and `Country`, comparisons of dates, and objects that are converted to a text.
+- Explicit constraints for an object or for several groups, group sequences, group names that start with a digit or a dash, constraints on a class or a getter, custom constraints, callbacks, normalizers and composite constraints other than `All`, `Collection` and `Sequentially`.
+- `Expression`, `When`, `AtLeastOneOf`, `CssColor`, `Charset`, `WordCount`, comparisons of dates, and objects that are converted to a text.
 - URLs with an IPv6 address, other characters than ASCII, a port of five digits or a protocol that is a pattern, IPv6 addresses that Rust does not recognize, and the private or public versions of `Ip`.
 - Validators that an application replaces or extends, and lazy, traversable or partly initialized objects.
 - Every validation of an application with its own object initializer. The one of DoctrineBundle is [supported](#doctrine).
