@@ -11,10 +11,12 @@ use symfony_app::http::header::{
     AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HeaderName, HeaderValue,
 };
 use symfony_app::http::{Method, StatusCode};
-use symfony_app::validator::{Count, NotBlank, Regex, Valid};
+use symfony_app::validator::{
+    All, Constraint, Count, DateTime, EqualTo, Groups, LessThan, NotBlank, Range, Regex, Valid,
+};
 use symfony_app::{
-    App, CurrentUser, Error, Json, Limits, MapRequestPayload, Path, Request, Response, Route,
-    State, Urls, hash_equals, payload,
+    App, CurrentUser, DateTimeImmutable, Error, Json, Limits, MapRequestPayload, Path, Request,
+    Response, Route, State, Urls, hash_equals, payload,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -310,6 +312,65 @@ fn a_wrong_constraint_fails_before_the_first_request() {
     );
 }
 
+#[test]
+fn the_other_mistakes_fail_before_the_first_request() {
+    fn prepare<T: ?Sized>(constraint: impl Constraint<T>) {
+        constraint.prepare();
+    }
+    let route = || Route::<()>::get("a", "/{b}", async |Path(_): Path<String>| Json(()));
+    let app = |route| drop(App::new(()).route(route));
+    let mistakes: [(&str, &dyn Fn()); 12] = [
+        ("date", &|| {
+            prepare::<DateTimeImmutable>(LessThan::new("+1 week"));
+        }),
+        ("time", &|| {
+            prepare::<DateTimeImmutable>(Range::between("today", "2026-01-01T99:99:99Z"));
+        }),
+        ("format", &|| prepare::<str>(DateTime::format("Y-m-d D"))),
+        ("Valid in All", &|| prepare::<[String]>(All(Valid))),
+        ("Groups in All", &|| {
+            prepare::<[String]>(All(Groups(&["a"], NotBlank)));
+        }),
+        ("Valid in a tuple", &|| prepare::<str>((NotBlank, Valid))),
+        ("Groups twice", &|| {
+            prepare::<str>(Groups(&["a"], Groups(&["a"], NotBlank)));
+        }),
+        ("date in a tuple", &|| {
+            prepare::<[DateTimeImmutable]>(All((NotBlank, EqualTo::new("x"))));
+        }),
+        ("unknown parameter", &|| app(route().default("c", 1))),
+        ("unknown parameter, null", &|| app(route().optional("c"))),
+        ("group twice", &|| {
+            app(route().validation_groups(&["a", "b", "a"]));
+        }),
+        ("syntax of a default value", &|| {
+            app(Route::get("a", "/{b?1}", async || Json(())));
+        }),
+    ];
+    for (name, mistake) in mistakes {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(mistake));
+        assert!(result.is_err(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_null_parameter_needs_an_option() {
+    let app = App::new(())
+        .route(Route::get("a", "/a/{b}", async |Path(b): Path<Option<i64>>| Json(b)).optional("b"))
+        .route(Route::get("c", "/c/{b}", async |Path(b): Path<i64>| Json(b)).optional("b"));
+    for (path, status, body) in [
+        ("/a", 200, "null"),
+        ("/a/7", 200, "7"),
+        ("/a/x", 404, ""),
+        ("/c/7", 200, "7"),
+        ("/c", 500, ""),
+    ] {
+        let response = app.handle(get(path)).await;
+        assert_eq!(response.status.as_u16(), status, "{path}");
+        assert!(status != 200 || text(&response) == body, "{path}");
+    }
+}
+
 #[tokio::test]
 async fn a_structure_can_contain_itself() {
     fn count(folder: &Folder) -> usize {
@@ -594,6 +655,73 @@ async fn the_values_of_the_bodies_have_a_limit() {
     assert!(accepted.ends_with("\r\n\r\n16000"), "{accepted}");
 }
 
+payload! {
+    struct Described {
+        note: String = "a".repeat(1000),
+        tags: Option<Vec<String>> = Some(vec!["a".repeat(1000)]),
+    }
+}
+
+payload! {
+    struct Descriptions {
+        items: Vec<Described> = Vec::new(),
+        codes: Vec<i64> = Vec::new(),
+        names: Vec<String> = Vec::new(),
+    }
+}
+
+/// The default values and the escape sequences are not in the lists.
+#[tokio::test]
+async fn the_hidden_bytes_of_the_values_have_a_limit() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let count = async |MapRequestPayload(all): MapRequestPayload<Descriptions>| {
+        Json([all.items.len(), all.codes.len(), all.names.len()])
+    };
+    let limits = Limits {
+        values: 1024 * 1024,
+        ..Limits::default()
+    };
+    let app = App::new(()).route(Route::post("count", "/count", count));
+    tokio::spawn(app.serve_with(limits, listener, std::future::pending()));
+    let send = async |body: String| {
+        let size = body.len();
+        let head = format!(
+            "POST /count HTTP/1.1\r\n{END}Content-Type: application/json\r\nContent-Length: {size}\r\n\r\n"
+        );
+        exchange(address, &(head + &body)).await
+    };
+    let items = |count| format!(r#"{{"items":[{}]}}"#, vec!["{}"; count].join(","));
+    let names = |count, start: &str| {
+        let names = (0..count).map(|name| format!(r#""{start}{name}":0"#));
+        let names = names.collect::<Vec<_>>().join(",");
+        format!(r#"{{"codes":{{{names}}}}}"#)
+    };
+    let (escaped, plain) = (r"\u0061".repeat(200), "a".repeat(1200));
+    let texts = |count| {
+        let texts = vec![format!("\"{escaped}\""); count].join(",");
+        format!(r#"{{"names":[{texts}]}}"#)
+    };
+    for (body, expected) in [
+        (items(300), "[300,0,0]"),
+        (names(300, &escaped), "[0,300,0]"),
+        (names(1000, &plain), "[0,1000,0]"),
+        // The same name again and again is there only once.
+        (
+            format!(r#"{{"codes":{{{}"a":0}}}}"#, r#""a":0,"#.repeat(50_000)),
+            "[0,1,0]",
+        ),
+        (texts(500), "[0,0,500]"),
+    ] {
+        let accepted = send(body).await;
+        assert!(accepted.ends_with(expected), "{accepted}");
+    }
+    for large in [items(1000), names(1000, &escaped), texts(1000)] {
+        let refused = send(large).await;
+        assert!(refused.starts_with("HTTP/1.1 413 "), "{refused}");
+    }
+}
+
 /// The answer repeats the wrong text, and takes more bytes than it.
 #[tokio::test]
 async fn the_validation_errors_that_nobody_reads_have_a_limit() {
@@ -629,6 +757,58 @@ async fn the_validation_errors_that_nobody_reads_have_a_limit() {
     let accepted = exchange(address, &large).await;
     assert!(accepted.starts_with("HTTP/1.1 422 "));
     assert!(accepted.len() > 12 * 1024 * 1024);
+}
+
+/// The controller has saved something, so its client must not read an error.
+#[tokio::test]
+async fn the_slowest_clients_lose_the_responses_that_take_too_much_memory() {
+    const SIZE: usize = 16 * 1024 * 1024;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let limits = Limits {
+        responses: 2 * SIZE + 100_000,
+        ..Limits::default()
+    };
+    let saved = Arc::new(AtomicUsize::new(0));
+    let app = App::new(saved.clone())
+        .route(Route::post(
+            "save",
+            "/save",
+            async |State(saved): State<Arc<AtomicUsize>>| {
+                saved.fetch_add(1, Ordering::Relaxed);
+                Ok::<_, Error>(Response::new(vec![b'a'; SIZE]).with_status(StatusCode::CREATED))
+            },
+        ))
+        .route(Route::get("small", "/small", async || Json("small")));
+    tokio::spawn(app.serve_with(limits, listener, std::future::pending()));
+    let save = format!("POST /save HTTP/1.1\r\n{END}Content-Length: 0\r\n\r\n");
+    let mut clients = Vec::new();
+    for _ in 0..5 {
+        // This client reads the status of its response, and nothing else.
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client.write_all(save.as_bytes()).await.unwrap();
+        let mut start = [0; 12];
+        client.read_exact(&mut start).await.unwrap();
+        assert_eq!(&start, b"HTTP/1.1 201");
+        clients.push(client);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(saved.load(Ordering::Relaxed), 5);
+    let small = format!("GET /small HTTP/1.1\r\n{END}\r\n");
+    assert!(exchange(address, &small).await.ends_with("\"small\""));
+    // A client that reads has its whole response, at the place of a slow one.
+    assert!(exchange(address, &save).await.len() > SIZE);
+    let mut whole = 0;
+    for mut client in clients {
+        let mut rest = Vec::new();
+        let _ = client.read_to_end(&mut rest).await;
+        whole += usize::from(rest.len() > SIZE);
+    }
+    assert_eq!(whole, 1);
+    // Their bytes are free again.
+    for _ in 0..3 {
+        assert!(exchange(address, &save).await.len() > SIZE);
+    }
 }
 
 #[tokio::test]

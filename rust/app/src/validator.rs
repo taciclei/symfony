@@ -8,6 +8,15 @@ use serde::{Serialize, Serializer};
 use symfony_shared::is_email;
 
 use crate::json::{Precision, float};
+use crate::payload::Payload;
+
+mod comparison;
+mod composite;
+mod text;
+
+pub use comparison::*;
+pub use composite::{All, Groups, Key, Unique};
+pub use text::{Date, DateTime, Ip, Time};
 
 /// A value that the constraints see.
 pub trait Subject {
@@ -20,6 +29,11 @@ pub trait Subject {
     fn is_blank(&self) -> bool {
         false
     }
+
+    /// What `Unique` compares.
+    fn key(&self) -> Key<'_> {
+        Key::Other { object: true }
+    }
 }
 
 impl Subject for str {
@@ -29,6 +43,10 @@ impl Subject for str {
 
     fn is_blank(&self) -> bool {
         self.is_empty()
+    }
+
+    fn key(&self) -> Key<'_> {
+        Key::Text(self)
     }
 }
 
@@ -40,11 +58,19 @@ impl Subject for bool {
     fn is_blank(&self) -> bool {
         !self
     }
+
+    fn key(&self) -> Key<'_> {
+        Key::Bool(*self)
+    }
 }
 
 impl Subject for i64 {
     fn format(&self) -> String {
         self.to_string()
+    }
+
+    fn key(&self) -> Key<'_> {
+        Key::Integer(*self)
     }
 }
 
@@ -58,15 +84,27 @@ impl Subject for f64 {
             float(*self, Precision::Text, 'E')
         }
     }
+
+    fn key(&self) -> Key<'_> {
+        if self.is_nan() {
+            return Key::Other { object: false };
+        }
+        // The two zeros are equal.
+        Key::Float(if *self == 0.0 { 0.0_f64 } else { *self }.to_bits())
+    }
 }
 
-impl<T> Subject for [T] {
+impl<T: Payload> Subject for [T] {
     fn format(&self) -> String {
         "array".into()
     }
 
     fn is_blank(&self) -> bool {
         self.is_empty()
+    }
+
+    fn key(&self) -> Key<'_> {
+        Key::List(self.iter().map(composite::key).collect())
     }
 }
 
@@ -169,8 +207,9 @@ impl Violation {
         let template = match (self.plural, self.template.split_once('|')) {
             (Some(1), Some((one, _))) => one,
             (Some(_), Some((_, many))) => many,
-            // The only one that the English translation of Symfony changes.
+            // The only ones that the English translation of Symfony changes.
             _ if self.template == UUID => "This value is not a valid UUID.",
+            _ if self.template == text::IP => "This value is not a valid IP address.",
             _ => self.template,
         };
         let mut message = template.to_owned();
@@ -241,6 +280,10 @@ impl std::fmt::Display for Path<'_> {
 pub struct Context<'a> {
     pub(crate) path: Path<'a>,
     pub(crate) violations: &'a mut Vec<Violation>,
+    /// Whether this constraint has already seen the property in another group.
+    pub(crate) again: bool,
+    /// Whether it must not add the same violations again.
+    pub(crate) done: bool,
 }
 
 impl Context<'_> {
@@ -287,6 +330,177 @@ pub trait Constraint<T: ?Sized>: Send + Sync {
     /// Whether the objects in this property are validated too.
     fn cascades(&self) -> bool {
         false
+    }
+
+    /// The groups of [`Groups`], or None for the default ones.
+    fn groups(&self) -> Option<&'static [&'static str]> {
+        None
+    }
+
+    /// Panic if the constraint is wrong. The application calls it when it starts.
+    fn prepare(&self) {}
+
+    /// Whether the constraint looks at the value again in each of its groups.
+    #[doc(hidden)]
+    fn repeats(&self) -> bool {
+        false
+    }
+}
+
+/// The validation groups of a request: the ones of the route, or "Default".
+#[derive(Clone, Copy)]
+pub struct ValidationGroups<'a> {
+    names: &'a [&'static str],
+    /// The first ones have already validated the object.
+    done: usize,
+    /// Whether "Default" is the only one.
+    default: bool,
+}
+
+impl<'a> ValidationGroups<'a> {
+    const DEFAULT: &'static str = "Default";
+
+    /// Like Symfony, no group is the default one.
+    pub fn new(names: &'a [&'static str]) -> Self {
+        let names = if names.is_empty() {
+            &[Self::DEFAULT]
+        } else {
+            names
+        };
+        Self {
+            names,
+            done: 0,
+            default: names == [Self::DEFAULT],
+        }
+    }
+}
+
+/// A constraint and its groups, or None for the default ones.
+struct Rule<T: ?Sized> {
+    groups: Option<&'static [&'static str]>,
+    /// Whether it is in "Default".
+    default: bool,
+    cascades: bool,
+    constraint: Box<dyn Constraint<T>>,
+}
+
+/// The constraints of a property of type `T`.
+pub(crate) struct Property<T: Payload> {
+    /// The name of the structure, which is also a group.
+    structure: &'static str,
+    rules: Vec<Rule<T::Value>>,
+    /// Whether the objects inside are validated in the same groups.
+    cascades: bool,
+}
+
+impl<T: Payload> Property<T> {
+    pub(crate) fn new(
+        structure: &'static str,
+        constraints: Vec<Box<dyn Constraint<T::Value>>>,
+    ) -> Self {
+        let cascading = constraints
+            .iter()
+            .filter(|constraint| constraint.cascades());
+        assert!(
+            cascading.count() < 2,
+            "A property of {structure} has Valid twice."
+        );
+        let rules = constraints.into_iter().map(|constraint| {
+            constraint.prepare();
+            let groups = constraint.groups();
+            Rule {
+                groups,
+                default: groups.is_none_or(|names| names.contains(&ValidationGroups::DEFAULT)),
+                cascades: constraint.cascades(),
+                constraint,
+            }
+        });
+        // As in Symfony, a Valid without groups comes after the other constraints.
+        let (after, rules): (Vec<_>, _) =
+            rules.partition(|rule| rule.groups.is_none() && rule.cascades);
+        Self {
+            structure,
+            rules,
+            cascades: !after.is_empty(),
+        }
+    }
+
+    /// `RecursiveContextualValidator::validateGenericNode()`
+    pub(crate) fn validate(
+        &self,
+        value: &T,
+        path: Path<'_>,
+        groups: ValidationGroups<'_>,
+        violations: &mut Vec<Violation>,
+    ) {
+        if groups.default {
+            // The same as below, without looking at the names.
+            for rule in self.rules.iter().filter(|rule| rule.default) {
+                if rule.cascades {
+                    value.validate(path, groups, violations);
+                } else {
+                    let mut context = Context {
+                        path,
+                        violations,
+                        again: false,
+                        done: false,
+                    };
+                    rule.constraint.validate(value.value(), &mut context);
+                }
+            }
+        } else {
+            self.validate_in(value, path, groups, violations);
+        }
+        if self.cascades {
+            value.validate(path, groups, violations);
+        }
+    }
+
+    fn validate_in(
+        &self,
+        value: &T,
+        path: Path<'_>,
+        groups: ValidationGroups<'_>,
+        violations: &mut Vec<Violation>,
+    ) {
+        for (index, group) in groups.names.iter().enumerate().skip(groups.done) {
+            let before = &groups.names[..index];
+            for rule in &self.rules {
+                let constraint = &rule.constraint;
+                let has = |group: &str| {
+                    let default = group == ValidationGroups::DEFAULT || group == self.structure;
+                    rule.default && default
+                        || rule.groups.is_some_and(|names| names.contains(&group))
+                };
+                if !has(group) {
+                    continue;
+                }
+                if rule.cascades {
+                    // The objects are validated in this group, after the other ones.
+                    let mut names: Vec<_> =
+                        before.iter().copied().filter(|name| has(name)).collect();
+                    let done = names.len();
+                    names.push(group);
+                    let groups = ValidationGroups {
+                        names: &names,
+                        done,
+                        default: false,
+                    };
+                    value.validate(path, groups, violations);
+                    continue;
+                }
+                let again = before.iter().any(|group| has(group));
+                if !again || constraint.repeats() {
+                    let mut context = Context {
+                        path,
+                        violations,
+                        again,
+                        done: again,
+                    };
+                    constraint.validate(value.value(), &mut context);
+                }
+            }
+        }
     }
 }
 
@@ -719,145 +933,6 @@ impl<T> Constraint<[T]> for Count {
         };
         let parameters = vec![("{{ count }}", count.into()), ("{{ limit }}", limit.into())];
         context.add_plural(template, code, parameters, limit);
-    }
-}
-
-/// A constraint that compares a number.
-trait Compare: Send + Sync {
-    /// The message and its parameters if the number is refused.
-    fn compare(&self, value: Number, context: &mut Context<'_>);
-}
-
-fn compare(
-    value: Number,
-    limit: Number,
-    accepts: fn(Ordering) -> bool,
-    (template, code): (&'static str, &'static str),
-    context: &mut Context<'_>,
-) {
-    if !value.compare(limit).is_some_and(accepts) {
-        context.add(
-            template,
-            code,
-            vec![
-                ("{{ value }}", value.format().into()),
-                ("{{ compared_value }}", limit.format().into()),
-                ("{{ compared_value_type }}", limit.name().into()),
-            ],
-        );
-    }
-}
-
-macro_rules! numbers {
-    ($($name:ident),*) => {$(
-        impl Constraint<i64> for $name {
-            fn validate(&self, value: Option<&i64>, context: &mut Context<'_>) {
-                if let Some(value) = value {
-                    self.compare(Number::Integer(*value), context);
-                }
-            }
-        }
-
-        impl Constraint<f64> for $name {
-            fn validate(&self, value: Option<&f64>, context: &mut Context<'_>) {
-                if let Some(value) = value {
-                    self.compare(Number::Float(*value), context);
-                }
-            }
-        }
-    )*};
-}
-
-numbers!(
-    Positive,
-    Range,
-    GreaterThan,
-    GreaterThanOrEqual,
-    LessThan,
-    LessThanOrEqual
-);
-
-/// A number above zero.
-pub struct Positive;
-
-impl Compare for Positive {
-    fn compare(&self, value: Number, context: &mut Context<'_>) {
-        let message = (
-            "This value should be positive.",
-            "778b7ae0-84d3-481a-9dec-35fdb64b1d78",
-        );
-        compare(value, Number::Integer(0), Ordering::is_gt, message, context);
-    }
-}
-
-macro_rules! comparisons {
-    ($($(#[$doc:meta])* $name:ident, $accepts:expr, $template:literal, $code:literal;)*) => {$(
-        $(#[$doc])*
-        pub struct $name(Number);
-
-        impl $name {
-            pub fn new(limit: impl Into<Number>) -> Self {
-                Self(limit.into())
-            }
-        }
-
-        impl Compare for $name {
-            fn compare(&self, value: Number, context: &mut Context<'_>) {
-                compare(value, self.0, $accepts, ($template, $code), context);
-            }
-        }
-    )*};
-}
-
-comparisons! {
-    /// A number above this one.
-    GreaterThan, Ordering::is_gt,
-        "This value should be greater than {{ compared_value }}.",
-        "778b7ae0-84d3-481a-9dec-35fdb64b1d78";
-    /// This number, or one above it.
-    GreaterThanOrEqual, Ordering::is_ge,
-        "This value should be greater than or equal to {{ compared_value }}.",
-        "ea4e51d1-3342-48bd-87f1-9e672cd90cad";
-    /// A number below this one.
-    LessThan, Ordering::is_lt,
-        "This value should be less than {{ compared_value }}.",
-        "079d7420-2d13-460c-8756-de810eeb37d2";
-    /// This number, or one below it.
-    LessThanOrEqual, Ordering::is_le,
-        "This value should be less than or equal to {{ compared_value }}.",
-        "30fbb013-d015-4232-8b3b-8f3be97a7e14";
-}
-
-/// A number between two others, which are accepted.
-pub struct Range {
-    min: Number,
-    max: Number,
-}
-
-impl Range {
-    pub fn between(min: impl Into<Number>, max: impl Into<Number>) -> Self {
-        Self {
-            min: min.into(),
-            max: max.into(),
-        }
-    }
-}
-
-impl Compare for Range {
-    fn compare(&self, value: Number, context: &mut Context<'_>) {
-        // PHP accepts a value that is not a number.
-        let outside = |order: Option<Ordering>| order.is_some_and(Ordering::is_lt);
-        if outside(value.compare(self.min)) || outside(self.max.compare(value)) {
-            context.add(
-                "This value should be between {{ min }} and {{ max }}.",
-                "04b91c99-a946-4221-afc5-e65ebac401eb",
-                vec![
-                    ("{{ value }}", value.format().into()),
-                    ("{{ min }}", self.min.format().into()),
-                    ("{{ max }}", self.max.format().into()),
-                ],
-            );
-        }
     }
 }
 

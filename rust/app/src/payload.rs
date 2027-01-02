@@ -11,10 +11,10 @@ use http::StatusCode;
 
 use crate::input::{Input, Map};
 use crate::limits::{FREE, Share};
-use crate::validator::{Constraint, Context, Path, Subject, Violation, is_full};
+use crate::validator::{Constraint, Path, Property, Subject, ValidationGroups, Violation, is_full};
 
 /// What PHP ignores around a number or a boolean.
-const BLANK: [char; 6] = [' ', '\t', '\n', '\r', '\x0b', '\x0c'];
+pub(crate) const BLANK: [char; 6] = [' ', '\t', '\n', '\r', '\x0b', '\x0c'];
 
 /// The integer that PHP gives to a function that expects one. A fraction is
 /// removed, and a text that is not a number has none.
@@ -75,12 +75,36 @@ pub trait Payload: Sized {
     /// None is the null of PHP.
     fn value(&self) -> Option<&Self::Value>;
 
+    /// The bytes that the value has outside of itself, to count the ones of a
+    /// default value. The others are counted when they are read.
+    fn memory(&self) -> usize {
+        0
+    }
+
     /// Validate the objects inside.
-    fn validate(&self, _path: Path<'_>, _violations: &mut Vec<Violation>) {}
+    fn validate(
+        &self,
+        _path: Path<'_>,
+        _groups: ValidationGroups<'_>,
+        _violations: &mut Vec<Violation>,
+    ) {
+    }
 
     /// Create the constraints when the application starts: a wrong one, such as
     /// an expression with an error, does not wait for a request to fail.
     fn prepare() {}
+
+    /// What a null of a form becomes in a property with this type: PHP reads it as
+    /// a boolean, which is false.
+    #[doc(hidden)]
+    fn from_null() -> Option<Self> {
+        None
+    }
+
+    #[doc(hidden)]
+    fn filter(self) -> Self {
+        self
+    }
 }
 
 /// The state of the conversion of a request.
@@ -94,6 +118,20 @@ pub struct Reader {
     share: Option<Arc<Share>>,
     /// Why the server had no memory for a value.
     full: Option<StatusCode>,
+}
+
+/// The memory of a text. The system gives 16 bytes at least.
+fn text_memory(bytes: usize) -> usize {
+    bytes.next_multiple_of(16)
+}
+
+/// The memory of a text that is not borrowed from the request.
+#[allow(clippy::ptr_arg, reason = "a &str does not say who owns it")]
+fn owned(text: &Cow<'_, str>) -> usize {
+    match text {
+        Cow::Borrowed(_) => 0,
+        Cow::Owned(text) => text_memory(text.capacity()),
+    }
 }
 
 /// Ask the server for more than one value at a time.
@@ -255,11 +293,16 @@ impl Payload for bool {
         let value = match input {
             Input::Bool(value) => Some(value),
             Input::Text(text) if reader.converts => {
-                symfony_shared::boolean(text.trim_matches(BLANK))
+                // filter_var() keeps the form feeds.
+                symfony_shared::boolean(text.trim_matches(&BLANK[..5]))
             }
             _ => None,
         };
         reader.expect(value, path)
+    }
+
+    fn from_null() -> Option<Self> {
+        Some(false)
     }
 
     fn value(&self) -> Option<&Self::Value> {
@@ -278,13 +321,17 @@ impl Payload for String {
         let Input::Text(text) = input else {
             return reader.expect(None, path);
         };
-        // The system gives 16 bytes at least.
-        let bytes = text.len().next_multiple_of(16);
+        // A text with escape sequences has the size that they had.
+        let bytes = owned(&text).max(text_memory(text.len()));
         reader.take(bytes).then(|| text.into_owned())
     }
 
     fn value(&self) -> Option<&Self::Value> {
         Some(self)
+    }
+
+    fn memory(&self) -> usize {
+        text_memory(self.capacity())
     }
 }
 
@@ -316,11 +363,15 @@ impl<T: Payload> Payload for Option<T> {
             _ => {}
         }
         // A text that is not a number has a message of its own.
-        let number = matches!(input, Input::Text(_))
-            && reader.converts
-            && matches!(&*T::name(), "int" | "float");
+        let text = reader.converts && matches!(input, Input::Text(_));
+        let number = text && matches!(&*T::name(), "int" | "float");
         let known = reader.violations.len();
         let value = T::read(input, path, reader);
+        if value.is_none() && text && T::from_null().is_some() {
+            // Symfony gives null for a text that is not a boolean.
+            reader.violations.truncate(known);
+            return Some(None);
+        }
         // The message about this value has all the types that it can have.
         if value.is_none()
             && T::KIND != Kind::Class
@@ -337,13 +388,26 @@ impl<T: Payload> Payload for Option<T> {
         Some(None)
     }
 
+    fn filter(self) -> Self {
+        self.or_else(T::from_null)
+    }
+
     fn value(&self) -> Option<&T::Value> {
         self.as_ref().and_then(T::value)
     }
 
-    fn validate(&self, path: Path<'_>, violations: &mut Vec<Violation>) {
+    fn memory(&self) -> usize {
+        self.as_ref().map_or(0, T::memory)
+    }
+
+    fn validate(
+        &self,
+        path: Path<'_>,
+        groups: ValidationGroups<'_>,
+        violations: &mut Vec<Violation>,
+    ) {
         if let Some(value) = self {
-            value.validate(path, violations);
+            value.validate(path, groups, violations);
         }
     }
 
@@ -408,9 +472,18 @@ impl<T: Payload> Payload for Vec<T> {
         Some(self)
     }
 
-    fn validate(&self, path: Path<'_>, violations: &mut Vec<Violation>) {
+    fn memory(&self) -> usize {
+        self.capacity() * size_of::<T>() + self.iter().map(T::memory).sum::<usize>()
+    }
+
+    fn validate(
+        &self,
+        path: Path<'_>,
+        groups: ValidationGroups<'_>,
+        violations: &mut Vec<Violation>,
+    ) {
         for (index, item) in self.iter().enumerate() {
-            item.validate(Path::Index(&path, index), violations);
+            item.validate(Path::Index(&path, index), groups, violations);
             if is_full(violations) {
                 break;
             }
@@ -429,19 +502,37 @@ fn last_values<'a>(items: Map<'a>, reader: &mut Reader) -> Vec<(Cow<'a, str>, In
 
     let mut positions = HashMap::new();
     let mut unique: Vec<(Cow<'a, str>, Input<'a>)> = Vec::new();
+    // What is free again for the values of the list, which are also counted when
+    // they are read.
+    let mut free = 0;
     for (key, item) in items {
+        let text = match &item {
+            Input::Text(text) => owned(text),
+            _ => 0,
+        };
+        // The names with escape sequences are there twice.
+        let name = owned(&key);
+        if !reader.take(ENTRY + 2 * name + text) {
+            return Vec::new();
+        }
         let position = *positions.entry(key.clone()).or_insert(unique.len());
         match unique.get_mut(position) {
-            Some(known) => known.1 = item,
-            None if reader.take(ENTRY) => reader.push(&mut unique, (key, item)),
-            None => {}
+            Some(known) => {
+                known.1 = item;
+                reader.room += ENTRY + 2 * name;
+                free += text;
+            }
+            None => {
+                reader.push(&mut unique, (key, item));
+                // The table ends with this function.
+                free += ENTRY + name + text;
+            }
         }
         if reader.full.is_some() {
             return Vec::new();
         }
     }
-    // The table ends here, so its memory is free for the values of the list.
-    reader.room += positions.len() * ENTRY;
+    reader.room += free;
     unique
 }
 
@@ -468,8 +559,18 @@ impl<'a> Fields<'a> {
         let path = Path::Property(&path, name);
         let value = self.0.as_mut().and_then(|fields| fields.remove(name));
         match (value, default) {
-            (Some(value), _) => T::read(value, path, reader),
-            (None, Some(default)) => Some(default()),
+            (Some(value), _) => {
+                let value = T::read(value, path, reader);
+                if reader.converts {
+                    value.map(T::filter)
+                } else {
+                    value
+                }
+            }
+            (None, Some(default)) => {
+                let value = default();
+                reader.take(value.memory()).then_some(value)
+            }
             (None, None) => T::missing(path, name, reader),
         }
     }
@@ -477,28 +578,28 @@ impl<'a> Fields<'a> {
 
 /// The constraints of a property, for `payload!`.
 #[doc(hidden)]
-pub type Constraints<T> = Vec<Box<dyn Constraint<<T as Payload>::Value>>>;
+pub struct Constraints<T: Payload>(Property<T>);
+
+impl<T: Payload> Constraints<T> {
+    pub fn new(structure: &'static str, list: Vec<Box<dyn Constraint<T::Value>>>) -> Self {
+        Self(Property::new(structure, list))
+    }
+
+    pub fn validate(
+        &self,
+        value: &T,
+        path: Path<'_>,
+        groups: ValidationGroups<'_>,
+        violations: &mut Vec<Violation>,
+    ) {
+        self.0.validate(value, path, groups, violations);
+    }
+}
 
 /// Check that the property accepts this constraint, for `payload!`.
 #[doc(hidden)]
 pub fn constraint<T: ?Sized, C: Constraint<T> + 'static>(constraint: C) -> Box<dyn Constraint<T>> {
     Box::new(constraint)
-}
-
-/// Validate a property, for `payload!`.
-#[doc(hidden)]
-pub fn validate<T: Payload>(
-    value: &T,
-    path: Path<'_>,
-    constraints: &Constraints<T>,
-    violations: &mut Vec<Violation>,
-) {
-    for constraint in constraints {
-        constraint.validate(value.value(), &mut Context { path, violations });
-    }
-    if constraints.iter().any(|constraint| constraint.cascades()) {
-        value.validate(path, violations);
-    }
 }
 
 /// Define a structure that a request can send, like a class whose constructor
@@ -567,12 +668,12 @@ macro_rules! payload {
 
             fn create() -> Constraints {
                 Constraints {
-                    $($field: ::std::vec![
+                    $($field: $crate::__private::Constraints::new(stringify!($name), ::std::vec![
                         $($($crate::__private::constraint::<
                             <$type as $crate::Payload>::Value,
                             _,
                         >($constraint)),+)?
-                    ],)*
+                    ]),)*
                 }
             }
 
@@ -606,21 +707,26 @@ macro_rules! payload {
                     ::std::option::Option::Some(self)
                 }
 
+                fn memory(&self) -> usize {
+                    0 $(+ $crate::Payload::memory(&self.$field))*
+                }
+
                 #[allow(unused_variables)]
                 fn validate(
                     &self,
                     path: $crate::validator::Path<'_>,
+                    groups: $crate::validator::ValidationGroups<'_>,
                     violations: &mut ::std::vec::Vec<$crate::validator::Violation>,
                 ) {
                     let constraints = CONSTRAINTS.get_or_init(create);
                     $(
-                        $crate::__private::validate(
+                        constraints.$field.validate(
                             &self.$field,
                             $crate::validator::Path::Property(
                                 &path,
                                 $crate::payload!(@name $field $($serialized)?),
                             ),
-                            &constraints.$field,
+                            groups,
                             violations,
                         );
                     )*

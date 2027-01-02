@@ -207,6 +207,110 @@ final class Rules
     ) {
     }
 }
+/** The comparisons, and the texts with a date or an address. */
+final class Bounds
+{
+    public function __construct(
+        #[Assert\GreaterThan('2026-01-01')] public readonly ?\DateTimeImmutable $after = null,
+        #[Assert\GreaterThanOrEqual('2026-01-01T12:00:00+02:00'), Assert\LessThanOrEqual('2026-12-31 23:59:59.5')] public readonly ?\DateTimeImmutable $within = null,
+        #[Assert\LessThan('today')] public readonly ?\DateTimeImmutable $past = null,
+        #[Assert\GreaterThan('now')] public readonly ?\DateTimeImmutable $future = null,
+        #[Assert\EqualTo('2026-05-01 09:30'), Assert\NotEqualTo('2026-05-01')] public readonly ?\DateTimeImmutable $exact = null,
+        #[Assert\NotEqualTo('2026-05-01')] public readonly ?\DateTimeImmutable $other = null,
+        #[Assert\Range(min: '1500-02-01', max: '2026-06-30')] public readonly ?\DateTimeImmutable $period = null,
+        #[Assert\GreaterThan('b')] public readonly ?string $word = null,
+        #[Assert\LessThanOrEqual('10')] public readonly ?string $version = null,
+        #[Assert\EqualTo('1.0')] public readonly ?string $same = null,
+        #[Assert\NotEqualTo('1e1'), Assert\GreaterThanOrEqual(''), Assert\LessThan('~')] public readonly ?string $different = null,
+        #[Assert\EqualTo(3)] public readonly ?int $three = null,
+        #[Assert\NotEqualTo(5), Assert\PositiveOrZero] public readonly ?int $notFive = null,
+        #[Assert\DivisibleBy(4), Assert\NegativeOrZero] public readonly ?int $fourth = null,
+        #[Assert\DivisibleBy(0.1)] public readonly ?int $step = null,
+        #[Assert\DivisibleBy(0.1), Assert\NotEqualTo(0.5)] public readonly ?float $tenth = null,
+        #[Assert\DivisibleBy(3), Assert\EqualTo(6), Assert\Negative] public readonly ?float $third = null,
+        #[Assert\IsTrue] public readonly ?bool $accepted = null,
+        #[Assert\IsFalse] public readonly ?bool $refused = null,
+        #[Assert\Date] public readonly string $date = '',
+        #[Assert\Time] public readonly string $time = '',
+        #[Assert\Time(withSeconds: false)] public readonly ?string $minutes = null,
+        #[Assert\DateTime] public readonly string $moment = '',
+        #[Assert\DateTime('j/n/Y \\a\t G:i')] public readonly ?string $written = null,
+        #[Assert\Ip] public readonly string $ip = '',
+        #[Assert\Ip(version: Assert\Ip::V6)] public readonly ?string $ipv6 = null,
+        #[Assert\Ip(version: Assert\Ip::ALL)] public readonly ?string $anyIp = null,
+        #[Assert\Ip(version: Assert\Ip::ALL_ONLY_PUBLIC)] public readonly ?string $publicIp = null,
+    ) {
+    }
+}
+/** The constraints of the values of a list. */
+final class Lists
+{
+    /**
+     * @param string[]             $texts
+     * @param int[]                $integers
+     * @param float[]              $floats
+     * @param bool[]               $booleans
+     * @param Status[]             $states
+     * @param \DateTimeImmutable[] $days
+     * @param Uuid[]               $links
+     * @param string[][]           $groups
+     * @param Money[]              $prices
+     * @param string[]|null        $emails
+     */
+    public function __construct(
+        #[Assert\Unique, Assert\All([new Assert\NotBlank(), new Assert\Length(max: 3)])] public readonly array $texts = [],
+        #[Assert\All(new Assert\Positive()), Assert\Unique] public readonly array $integers = [],
+        #[Assert\Unique, Assert\All([new Assert\DivisibleBy(0.5)])] public readonly array $floats = [],
+        #[Assert\Unique] public readonly array $booleans = [],
+        #[Assert\Unique] public readonly array $states = [],
+        #[Assert\Unique, Assert\All([new Assert\GreaterThan('2026-01-01'), new Assert\LessThan('2027-01-01')])] public readonly array $days = [],
+        #[Assert\Unique] public readonly array $links = [],
+        #[Assert\Unique, Assert\All([new Assert\Count(min: 1), new Assert\All([new Assert\Choice(choices: ['a', 'b'])])])] public readonly array $groups = [],
+        #[Assert\Unique, Assert\Valid] public readonly array $prices = [],
+        #[Assert\All(new Assert\Email())] public readonly ?array $emails = null,
+    ) {
+    }
+}
+final class Part
+{
+    public function __construct(
+        #[Assert\NotBlank] public readonly string $name = 'a',
+        #[Assert\Positive(groups: ['create'])] public readonly int $size = 1,
+        #[Assert\Length(max: 2, groups: ['Default', 'update', 'create'])] public readonly string $code = '',
+        #[Assert\NotBlank(groups: ['Part'])] public readonly string $own = '',
+    ) {
+    }
+}
+/** The validation groups. */
+final class Grouped
+{
+    /**
+     * @param string[]             $tags
+     * @param \DateTimeImmutable[] $days
+     * @param Part[]               $parts
+     */
+    public function __construct(
+        #[Assert\Length(max: 3), Assert\NotBlank(groups: ['create'])] public readonly string $title = '',
+        #[Assert\Positive(groups: ['create', 'update']), Assert\LessThan(5)] public readonly int $count = 1,
+        #[Assert\All([new Assert\NotBlank(), new Assert\Length(max: 2)], groups: ['create', 'update']), Assert\Count(min: 1, groups: ['Default', 'update'])] public readonly array $tags = ['a'],
+        #[Assert\All([new Assert\GreaterThan('2026-01-01')], groups: ['create', 'update'])] public readonly array $days = [],
+        #[Assert\Valid, Assert\Unique(groups: ['create'])] public readonly array $parts = [],
+        #[Assert\Valid(groups: ['update', 'create']), Assert\NotNull(groups: ['update'])] public readonly ?Part $main = new Part(),
+        #[Assert\Valid(groups: ['Default']), Assert\NotNull] public readonly ?Part $spare = new Part(),
+        #[Assert\NotBlank(groups: ['Grouped'])] public readonly ?string $own = 'a',
+    ) {
+    }
+}
+final class Target
+{
+    /**
+     * @param string[] $names
+     * @param string[] $values
+     */
+    public function __construct(public readonly string $route, public readonly array $names = [], public readonly array $values = [])
+    {
+    }
+}
 final class Holder
 {
     public function __construct(public readonly Money $price)
@@ -255,6 +359,108 @@ class Check extends AbstractController
     public function rulesQuery(#[MapQueryString] Rules $rules): JsonResponse
     {
         return $this->json($rules);
+    }
+
+    #[Route('/check/bounds', name: 'bounds', methods: 'POST')]
+    public function bounds(#[MapRequestPayload] Bounds $bounds): JsonResponse
+    {
+        return $this->json($bounds);
+    }
+
+    #[Route('/check/bounds', name: 'bounds_query', methods: 'GET')]
+    public function boundsQuery(#[MapQueryString] Bounds $bounds): JsonResponse
+    {
+        return $this->json($bounds);
+    }
+
+    #[Route('/check/lists', name: 'lists', methods: 'POST')]
+    public function lists(#[MapRequestPayload] Lists $lists): JsonResponse
+    {
+        return $this->json($lists);
+    }
+
+    #[Route('/check/groups', name: 'groups', methods: 'POST')]
+    public function groups(#[MapRequestPayload] Grouped $grouped): JsonResponse
+    {
+        return $this->json($grouped);
+    }
+
+    #[Route('/check/groups/create', name: 'groups_create', methods: 'POST')]
+    public function groupsCreate(#[MapRequestPayload(validationGroups: ['create'])] Grouped $grouped): JsonResponse
+    {
+        return $this->json($grouped);
+    }
+
+    #[Route('/check/groups/create', name: 'groups_query', methods: 'GET')]
+    public function groupsQuery(#[MapQueryString(validationGroups: 'create')] Grouped $grouped): JsonResponse
+    {
+        return $this->json($grouped);
+    }
+
+    #[Route('/check/groups/update', name: 'groups_update', methods: 'POST')]
+    public function groupsUpdate(#[MapRequestPayload(validationGroups: ['update', 'Default', 'create'])] Grouped $grouped): JsonResponse
+    {
+        return $this->json($grouped);
+    }
+
+    #[Route('/check/groups/all', name: 'groups_all', methods: 'POST')]
+    public function groupsAll(#[MapRequestPayload(validationGroups: ['Default', 'create', 'update', 'Grouped', 'none'])] Grouped $grouped): JsonResponse
+    {
+        return $this->json($grouped);
+    }
+
+    #[Route('/check/groups/own', name: 'groups_own', methods: 'POST')]
+    public function groupsOwn(#[MapRequestPayload(validationGroups: ['Grouped'])] Grouped $grouped): JsonResponse
+    {
+        return $this->json($grouped);
+    }
+
+    #[Route('/check/posts/{page}', name: 'posts', defaults: ['page' => 1], requirements: ['page' => '\d+'], methods: 'GET')]
+    public function posts(int $page): JsonResponse
+    {
+        return $this->json($page);
+    }
+
+    #[Route('/check/posts/{slug}', name: 'post', methods: 'PUT')]
+    public function post(string $slug): JsonResponse
+    {
+        return $this->json($slug);
+    }
+
+    #[Route('/check/archive/{year}/{month}/{status}', name: 'archive', defaults: ['year' => 2026, 'month' => null, 'status' => null], methods: 'GET')]
+    public function archive(int $year, ?int $month, ?Status $status): JsonResponse
+    {
+        return $this->json([$year, $month, $status]);
+    }
+
+    #[Route('/check/files/{name}.{format}', name: 'file', defaults: ['format' => 'json'], methods: 'GET')]
+    public function document(string $name, string $format): JsonResponse
+    {
+        return $this->json([$name, $format]);
+    }
+
+    #[Route('/check/important/{!page}', name: 'important', defaults: ['page' => 1], methods: 'GET')]
+    public function important(int $page): JsonResponse
+    {
+        return $this->json($page);
+    }
+
+    #[Route('/check/middle/{first}/x/{second}', name: 'middle', defaults: ['first' => 'a', 'second' => 'b'], methods: 'GET')]
+    public function middle(string $first, string $second): JsonResponse
+    {
+        return $this->json([$first, $second]);
+    }
+
+    #[Route('/check/free/{text}', name: 'free', defaults: ['text' => 'none'], requirements: ['text' => '.*'], methods: 'GET')]
+    public function free(string $text): JsonResponse
+    {
+        return $this->json($text);
+    }
+
+    #[Route('/check/urls', name: 'urls', methods: 'POST')]
+    public function urls(#[MapRequestPayload] Target $target): JsonResponse
+    {
+        return $this->json($this->generateUrl($target->route, array_combine($target->names, $target->values)));
     }
 
     #[Route('/check/items/{number}', name: 'item', methods: 'GET')]
@@ -356,7 +562,7 @@ class Kernel extends Base
 
     protected function configureContainer(ContainerConfigurator $c): void
     {
-        $c->extension('framework', ['secret' => 'essai', 'http_method_override' => false, 'handle_all_throwables' => true, 'php_errors' => ['log' => false], 'router' => ['utf8' => true], 'serializer' => ['enabled' => true], 'validation' => ['enabled' => true], 'property_info' => ['enabled' => true], 'cache' => ['app' => 'cache.adapter.filesystem']]);
+        $c->extension('framework', ['secret' => 'essai', 'http_method_override' => false, 'handle_all_throwables' => true, 'php_errors' => ['log' => false], 'router' => ['utf8' => true, 'strict_requirements' => true], 'serializer' => ['enabled' => true], 'validation' => ['enabled' => true], 'property_info' => ['enabled' => true], 'cache' => ['app' => 'cache.adapter.filesystem']]);
         $c->extension('security', ['providers' => ['m' => ['memory' => ['users' => ['ada' => ['roles' => ['ROLE_API']], 'bob' => ['roles' => ['ROLE_USER']]]]]], 'firewalls' => ['api' => ['pattern' => '^/api', 'stateless' => true, 'provider' => 'm', 'access_token' => ['token_handler' => TokenHandler::class]]], 'access_control' => [['path' => '^/api', 'roles' => 'ROLE_API']]]);
         $s = $c->services()->defaults()->autowire()->autoconfigure();
         $s->set(TokenHandler::class);

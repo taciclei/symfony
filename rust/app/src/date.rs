@@ -9,7 +9,7 @@ use serde::{Serialize, Serializer};
 
 use crate::input::Input;
 use crate::payload::{Kind, Payload, Reader};
-use crate::validator::{Path, Subject};
+use crate::validator::{Key, Path, Subject};
 
 const DAY: i64 = 86_400;
 
@@ -44,6 +44,36 @@ impl DateTimeImmutable {
         }
     }
 
+    /// The start of its day in UTC.
+    pub(crate) fn midnight(self) -> Self {
+        Self::from_timestamp(self.timestamp.div_euclid(DAY) * DAY, 0)
+    }
+
+    /// The local date and time in the messages of the validator, as
+    /// `\IntlDateFormatter` writes them in English: "Jan 31, 2026, 9:30\u{202f}AM".
+    pub(crate) fn pretty(self) -> String {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let local = self.timestamp.saturating_add(i64::from(self.offset));
+        let (day, time) = (local.div_euclid(DAY), local.rem_euclid(DAY));
+        // Before this day, it has the calendar of that time.
+        let [year, month, day] = if day < days([1582, 10, 15]) {
+            julian_date(day)
+        } else {
+            date(day)
+        };
+        // There is no year 0, and no "BC" in this format.
+        let year = if year < 1 { 1 - year } else { year };
+        let (hour, minute) = (time / 3600, time / 60 % 60);
+        format!(
+            "{} {day}, {year}, {}:{minute:02}\u{202f}{}",
+            MONTHS[month as usize - 1],
+            (hour + 11) % 12 + 1,
+            if hour < 12 { "AM" } else { "PM" }
+        )
+    }
+
     pub const fn timestamp(self) -> i64 {
         self.timestamp
     }
@@ -62,6 +92,15 @@ impl DateTimeImmutable {
     ///
     /// PHP reads other texts, such as "tomorrow" or "1 May 2026 Europe/Paris".
     pub fn parse(text: &str) -> Option<Self> {
+        Self::read(text, false)
+    }
+
+    /// The dates of the constructor of PHP, which refuses "99:99:99".
+    pub(crate) fn parse_strictly(text: &str) -> Option<Self> {
+        Self::read(text, true)
+    }
+
+    fn read(text: &str, strict: bool) -> Option<Self> {
         let mut text = Parser(text.as_bytes());
         let date = text.date()?;
         let Some(separator) = text.any(b"T ") else {
@@ -79,7 +118,7 @@ impl DateTimeImmutable {
         // The format of the serializer accepts "99:99:99", four days later. The
         // other ones have the limits of a calendar and of a clock.
         let exact = separator == b'T' && second.is_some() && microsecond.is_none();
-        if !(exact && offset.is_some()) && !is_loose(date, time, offset) {
+        if (strict || !(exact && offset.is_some())) && !is_loose(date, time, offset) {
             return None;
         }
         let (hours, minutes) = offset.unwrap_or_default();
@@ -124,6 +163,23 @@ fn date(days: i64) -> [i64; 3] {
         (1, month - 9)
     };
     [era * 400 + year + next, month, day]
+}
+
+/// The same with the Julian calendar, where each fourth year has a leap day.
+fn julian_date(days: i64) -> [i64; 3] {
+    // The years start in March, as above.
+    let days = days + 719_470;
+    let (period, day) = (days.div_euclid(1_461), days.rem_euclid(1_461));
+    let year = (day - day / 1_460) / 365;
+    let day = day - year * 365;
+    let month = (day * 5 + 2) / 153;
+    let day = day - (month * 153 + 2) / 5 + 1;
+    let (next, month) = if month < 10 {
+        (0, month + 3)
+    } else {
+        (1, month - 9)
+    };
+    [period * 4 + year + next, month, day]
 }
 
 fn is_loose(date: [i64; 3], time: [i64; 3], offset: Option<Offset>) -> bool {
@@ -250,7 +306,11 @@ impl Serialize for DateTimeImmutable {
     }
 }
 
-impl Subject for DateTimeImmutable {}
+impl Subject for DateTimeImmutable {
+    fn key(&self) -> Key<'_> {
+        Key::Date(self.timestamp, self.microsecond)
+    }
+}
 
 impl Payload for DateTimeImmutable {
     type Value = Self;
@@ -332,6 +392,23 @@ mod tests {
             (date.timestamp(), date.microsecond(), date.offset()),
             (1_767_222_000, 123, 3600)
         );
+    }
+
+    #[test]
+    fn a_date_in_a_message_is_in_english() {
+        // (new IntlDateFormatter('en', 2, 3, 'UTC'))->format($date)
+        for (text, expected) in [
+            ("2026-01-31T09:30:00+01:00", "Jan 31, 2026, 9:30\u{202f}AM"),
+            ("2026-12-01T00:05", "Dec 1, 2026, 12:05\u{202f}AM"),
+            ("2026-05-01T12:00", "May 1, 2026, 12:00\u{202f}PM"),
+            ("1582-10-15", "Oct 15, 1582, 12:00\u{202f}AM"),
+            ("1582-10-14", "Oct 4, 1582, 12:00\u{202f}AM"),
+            ("1000-02-29T23:59", "Feb 24, 1000, 11:59\u{202f}PM"),
+            ("0000-03-01", "Mar 3, 1, 12:00\u{202f}AM"),
+        ] {
+            let date = DateTimeImmutable::parse(text).unwrap();
+            assert_eq!(date.pretty(), expected, "{text}");
+        }
     }
 
     #[test]

@@ -69,12 +69,16 @@ async fn main() -> std::io::Result<()> {
 `examples/shop` is a complete example: `cargo run --release --example shop`.
 `examples/shop_sqlite` is the same API with a database. SQLite blocks its thread, so
 `store.rs` gives a thread to each connection, away from the threads of the network.
+`examples/shop_mysql` is the same API with MariaDB, on the network.
 
 | Symfony | Here |
 | --- | --- |
 | `#[Route]`, requirements, names | `Route::get()`, `post()`, `put()`, `patch()`, `delete()`, `requirement()` |
 | `generateUrl('list', ['page' => 2, 'sort' => 'name'])` | `urls.generate("list", (("page", 2), ("sort", "name")))` |
+| `#[Route(defaults: ['page' => 1])]`, and a null default value | `default("page", 1)`, `optional("page")` |
 | `#[MapRequestPayload]`, `#[MapQueryString]` | the arguments of the same names |
+| `validationGroups: ['create']` of these two | `validation_groups(&["create"])` of the route |
+| `#[NotBlank(groups: ['create'])]` | `Groups(&["create"], NotBlank)` |
 | A class with promoted properties and constraints | `payload!` |
 | Autowired services | `State<S>` |
 | `$this->json()` | `Json(value)` or `Response::json()`, with serde |
@@ -86,10 +90,11 @@ async fn main() -> std::io::Result<()> {
 A controller is an `async fn` with four arguments at most. It must not block its
 thread.
 
-The constraints are `NotNull`, `NotBlank`, `Email`, `Url`, `Uuid`, `Regex`, `Length`,
-`Count`, `Positive`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`,
-`LessThanOrEqual`, `Range`, `Choice` and `Valid`; implement `Constraint<T>` for
-another one. A constraint on a type that it does not support does not compile. A
+The constraints are `NotNull`, `NotBlank`, `IsTrue`, `IsFalse`, `Email`, `Url`, `Uuid`,
+`Ip`, `Date`, `Time`, `DateTime`, `Regex`, `Length`, `Count`, `Unique`, `All`,
+`EqualTo`, `NotEqualTo`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`,
+`LessThanOrEqual`, `Positive`, `PositiveOrZero`, `Negative`, `NegativeOrZero`, `Range`,
+`DivisibleBy`, `Choice` and `Valid`; implement `Constraint<T>` for another one. A constraint on a type that it does not support does not compile. A
 wrong expression panics when the application adds the route.
 
 ```rust
@@ -114,6 +119,38 @@ payload! {
     }
 }
 ```
+
+The comparisons also read dates and texts. `All` looks at each value of a list, and
+`Groups` keeps a constraint for some validation groups. With several constraints, both
+take a tuple:
+
+```rust
+use symfony_app::validator::{All, GreaterThan, Groups, Length, LessThan, NotBlank, Unique};
+use symfony_app::{App, DateTimeImmutable, Json, MapRequestPayload, Path, Route, payload};
+
+payload! {
+    struct Event {
+        #[assert(Length::max(100), Groups(&["publish"], NotBlank))]
+        title: String = String::new(),
+        #[assert(GreaterThan::new("today"), LessThan::new("2030-01-01"))]
+        starts_at: Option<DateTimeImmutable>,
+        #[assert(Unique, All((NotBlank, Length::max(20))))]
+        tags: Vec<String> = Vec::new(),
+    }
+}
+
+async fn publish(MapRequestPayload(event): MapRequestPayload<Event>) -> Json<String> {
+    Json(event.title)
+}
+
+let app = App::new(())
+    // "/events" is the first page, and so is the URL of this route without a page.
+    .route(Route::get("events", "/events/{page}", async |Path(page): Path<i64>| Json(page)).default("page", 1))
+    .route(Route::post("publish", "/events", publish).validation_groups(&["Default", "publish"]));
+```
+
+As in Symfony, a constraint without groups is in "Default" and in the group that has the
+name of its structure, and a route without groups validates "Default".
 
 ## Same answers as Symfony
 
@@ -140,7 +177,20 @@ original Symfony. The differences are on purpose:
   of this kind with "u", because PHP gives them more characters. An alphabet such as
   `\p{Greek}` has a few characters less than with PHP.
 - **Some constraints accept fewer types.** With Symfony, `Regex` also reads a number, and
-  `GreaterThan` also compares two dates or two texts. This does not compile here.
+  `GreaterThan` also compares a text with a number. This does not compile here.
+- **A date of a constraint is in ISO 8601 too**, or it is "now" or "today". Another text,
+  such as "+1 week", panics when the application starts. "today" is midnight in UTC. The
+  messages write a date as PHP does with `intl` and the locale "en": `Jan 31, 2026, 9:30 AM`.
+  Without `intl`, Symfony has another format. It answers 500 instead of writing the year
+  10000.
+- **`DateTime` reads the letters `d`, `j`, `m`, `n`, `Y`, `H`, `G`, `i` and `s`**, and `Ip` has the
+  versions 4, 6, all, and the same ones with public addresses only. Another format panics
+  when the application starts.
+- **The validation groups belong to the route**: its body and its query string have the same
+  ones. `Groups` is around `All`, and not inside. A property has one `Valid` at most. A wrong
+  place panics when the application starts.
+- **`default()` and `optional()` are only for the parameters of the path**, and the path does not
+  read `{page?1}` nor `{page<\d+>}`: this panics when the application starts.
 - **Every text is UTF-8.** The other bytes of a query string become `U+FFFD`, and a
   form with raw ones is a 400.
 - **`Urls` is always strict**, as Symfony is in debug mode: a wrong parameter is an
@@ -165,6 +215,7 @@ The server adds `content-length`, and `date` as PHP does. It has no `Server` nor
 | `bodies`: the ones of all the open requests | 64 MiB | 503 |
 | `values`: the lists and the texts made from a body | 128 MiB | 413 |
 | `all_values`: the ones of all the open requests | 256 MiB | 503 |
+| `responses`: the ones that the clients have not read | 128 MiB | The slowest connections close |
 | `head_time`, also between two requests | 30 s | The connection closes |
 | `body_time` | 60 s | 408 |
 | `controller`, with the firewall and the listeners | 30 s | 503 |
@@ -182,19 +233,49 @@ The server counts the bytes of a body when they arrive, and not when the client
 announces them. It also counts the lists and the texts of the structures before it
 makes them: in a structure with four optional texts, each `{}` of a list takes 96 bytes
 instead of 3. The first 16 KiB of each request are not counted, so a small request
-does not depend on the large ones. With its `memory_limit` of 128 MiB, Symfony fails
-before these limits: with 3 MiB of order lines, or 2 MiB of `{}`.
+does not depend on the large ones. The default values, the escaped names of an object
+and the size that a text had with its escape sequences count too. With its
+`memory_limit` of 128 MiB, Symfony fails before these limits: with 3 MiB of order lines,
+or 2 MiB of `{}`.
 
 A validation error repeats the wrong text, so it can take three times the size of the
 body. From 16 KiB, it counts in `all_values` until the client has read it. Without this,
 400 clients that send 140 KiB each and read nothing take 1428 MiB; here, the first 75
 have their error 422, the others a 503, and the server takes 538 MiB.
 
+The responses of the controllers count in `responses` from 16 KiB each, until the system
+has taken their last byte. A new one is never refused: its controller has done its work,
+and after a new order, a 503 would tell the client to send it again. So the server closes
+other connections, the ones whose response had the fewest bytes per second since its
+start. Such a client has the right status, then a body that is shorter than its
+`content-length`, as after `reading`. **A client that reads can also lose its connection**,
+if it is among the slowest ones when the clients together read too much. A response that is
+larger than `responses` still goes out, and closes the other large ones.
+
+Clients that ask for a large response and read only its status (`benchmarks/unread.py`
+with `examples/lists.rs`), and the largest resident memory of the server:
+
+| Clients and response | Before, MiB | Now, MiB | Connections closed |
+| --- | ---: | ---: | ---: |
+| 100 clients, 8 MiB | 818 | 142 | 85 |
+| 200 clients, 4 MiB | 819 | 139 | 169 |
+| 400 clients, 1 MiB | 422 | 140 | 273 |
+| 500 clients, 15 KiB | 4 | 4 | 0 |
+
+This is with `MallocLargeCache=0`. Without it, the allocator of macOS keeps memory that
+the server has given back: 657 MiB on the first line, and 658 with 300 clients. Linux was
+not measured. While these silent clients arrived, 10 or 33 per second with 8 MiB each,
+a client that read at 5 MB/s or more lost nothing. One at 1 MB/s kept its four
+responses in the first case, and lost its three ones in the second.
+
 What is not counted: the places of the values in the JSON text, up to 6 times the size
-of the body, while one thread of the network reads it; the default values of the
-structures and the escaped names of an object; the memory that the controllers take; and
-their responses, that a client can take `reading` to read. Lower `connections` and `body`
-on a small machine.
+of the body, while one thread of the network reads it; the values that `Unique` has
+already seen, about 76 MiB for a list of a million numbers, also if `Count` refuses it;
+the memory that the controllers take, also for a response that they have not returned
+yet; the responses that the application also keeps, such as a cache, or that it makes
+with `Bytes::from_owner()`; the ones below 16 KiB, one for each connection; and the part
+of a response that the system has in its own buffers. Lower `connections` and `body` on
+a small machine.
 
 The largest resident memory with bodies of 8 MiB (`benchmarks/memory.py`), for the shop,
 then for `examples/lists.rs`, whose lists take more memory than their JSON. "Before" is
@@ -314,8 +395,7 @@ With the queries, a request takes 5 to 8 times less processor than with Symfony,
 requests that do almost nothing. The invalid order does not use the database.
 
 **SQLite is a file on the same machine. A database on the network makes the
-difference smaller again**, because each request then waits for it, whatever the
-language. This was not measured.
+difference smaller again**, as the next section shows.
 
 What else these numbers depend on:
 
@@ -338,12 +418,111 @@ The part of SQLite comes from samples of the stacks in one more round, so it is 
 precise than the rest: a few hundred samples for some lines. It includes the reads and
 the writes of the file, and not the code of PDO or `rusqlite`.
 
+### With a database on the network
+
+1 January 2027, the same machine, MariaDB 11.8.2 and `benchmarks/mysql.py`. The database
+runs on this machine too. A small relay, `examples/relay.rs`, gives its answers later, as a
+longer network does: a round trip takes 0.02 ms without it, then about 0.6 ms and 2.2 ms.
+These are the three distances below. Both sides send exactly the same commands, which the
+log of the database confirms: one for a list or a product, and six for an order (the start of
+the transaction, four rows, and the commit). The answers have the same rows, but PHP also
+receives the names of the columns each time, about 500 bytes. Everywhere: TCP without TLS,
+connections that stay open, statements prepared by the server, `REPEATABLE READ`, and a log
+that InnoDB writes at each commit and flushes each second. PHP uses PDO, without Doctrine.
+
+**With as many connections to the database, the requests per second of an order or a product
+become almost the same when the database is far.** Here, 16 clients, and 16 PHP workers or
+16 connections for the 4 threads of the library; median of 5 rounds:
+
+| Request | Round trip | Symfony, req/s | extension | library | Symfony, median ms | extension | library | Symfony, 99th | extension | library |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| List of 30 | 0.02 ms | 8780 | 17889 | 23070 | 1.45 | 0.84 | 0.67 | 4.83 | 1.93 | 1.28 |
+| | 0.6 ms | 7399 | 13815 | 17346 | 2.06 | 1.14 | 0.91 | 4.00 | 1.54 | 1.22 |
+| | 2.2 ms | 4482 | 6393 | 6956 | 3.62 | 2.48 | 2.29 | 4.60 | 2.85 | 2.50 |
+| Product | 0.02 ms | 26871 | 34484 | 60989 | 0.57 | 0.45 | 0.25 | 1.15 | 0.80 | 0.41 |
+| | 0.6 ms | 16062 | 18077 | 22307 | 0.98 | 0.87 | 0.71 | 1.33 | 1.14 | 0.85 |
+| | 2.2 ms | 6465 | 6619 | 6823 | 2.47 | 2.43 | 2.35 | 2.78 | 2.65 | 2.51 |
+| New order | 0.02 ms | 12182 | 14531 | 17089 | 1.20 | 1.06 | 0.92 | 4.35 | 2.01 | 1.32 |
+| | 0.6 ms | 3829 | 3998 | 4201 | 4.15 | 3.97 | 3.78 | 4.72 | 4.47 | 4.27 |
+| | 2.2 ms | 1156 | 1168 | 1180 | 13.80 | 13.66 | 13.49 | 15.15 | 14.44 | 14.50 |
+| Invalid order | no query | 23968 | 33979 | 145003 | 0.58 | 0.42 | 0.11 | 1.88 | 1.14 | 0.20 |
+
+What a user of the API would see:
+
+- **Nothing, for a new order with a far database**: 2% more requests per second than
+  Symfony at 2.2 ms, and 10% at 0.6 ms. The order waits six times for the network, and
+  the language does not change that. Fewer round trips would.
+- **Almost nothing, for one product at 2.2 ms**: 6% more requests per second, and 0.1 ms less.
+- The list keeps a difference with Symfony, 1.6 times at 2.2 ms, because Symfony takes 0.9 ms of
+  processor to write it. **With the extension, this difference is only 9%.**
+
+The processor time of the server does not depend on the distance, so it keeps its difference.
+It matters for the size of the machine, and not for the time of one answer. The last column
+is the processor time of MariaDB for the same request to the library: it is as large as the one
+of the library, or larger. In µs, at 0.02, 0.6 and 2.2 ms:
+
+| Request | Symfony | with the extension | this library | MariaDB |
+| --- | ---: | ---: | ---: | ---: |
+| List of 30 | 910, 947, 859 | 257, 273, 238 | 79, 87, 67 | 288, 177, 126 |
+| Product | 256, 260, 236 | 170, 175, 161 | 46, 43, 41 | 54, 45, 42 |
+| New order | 473, 439, 414 | 313, 287, 271 | 141, 131, 135 | 227, 164, 152 |
+| Invalid order | 359, 363, 357 | 248, 248, 242 | 22, 22, 22 | 0 |
+
+So an order takes 3 times less processor than with Symfony, and 2 times less than with the
+extension.
+
+**The number of connections decides the rest.** A PHP worker waits with its query, so more
+requests at the same time need more workers, and their memory. At 2.2 ms, with 16 clients for
+the first line and 64 for the others:
+
+| Workers or connections | Product, req/s: Symfony | extension | library | Order, req/s: Symfony | extension | library | Memory, MiB: Symfony | extension | library |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 1650 | 1678 | 1754 | 291 | 294 | 295 | 133 | 146 | 9 |
+| 16 | 6581 | 6792 | 7056 | 1167 | 1181 | 1190 | 400 | 448 | 118 |
+| 64 | 19763 | 23527 | 28257 | 4696 | 4784 | 4915 | 1415 | 1628 | 79 |
+
+On each line, the orders are the same: this library is not faster with 4 connections than PHP with 4
+workers, and 16 workers do 4 times more than it. It can have 64 connections without 64
+processes, and that is its advantage here. The memory of the PHP workers counts the shared
+OPcache several times. The one of the library was 9 to 118 MiB in all these measurements:
+after many invalid orders, macOS still counts pages that the program has freed, and only
+0.2 MiB was really allocated.
+
+The requests without a query do not wait for the ones that have one. This is the median time of
+an invalid order, in ms, from four more clients, while the others send valid orders at 2.2 ms:
+
+| Other clients, workers or connections | Symfony | with the extension | this library |
+| --- | ---: | ---: | ---: |
+| 16, 4 | 45.9 | 50.4 | 0.06 |
+| 16, 16 | 1.5 | 1.2 | 0.06 |
+| 64, 16 | 42.0 | 41.4 | 0.06 |
+| 64, 64 | 0.9 | 0.7 | 0.08 |
+
+With enough PHP workers, this difference is under 2 ms too.
+
+What these numbers do not say:
+
+- The database, the relay, the clients and the servers share 10 cores. At 0.02 ms they
+  compete for them, so the processor time is safer than the requests per second.
+- The relay adds a fixed delay. A real network also varies, loses packets and encrypts. The
+  relay alone passes about 69000 round trips per second with 64 connections. The orders of
+  the library with 64 connections at 0.6 ms need 63000 of them, so this case was measured
+  but is not in the tables: the relay limits it.
+- With `innodb_flush_log_at_trx_commit = 1` (`--durable`), the orders at 0.02 ms were not
+  clearly slower: 11643, 13659 and 16799 per second. macOS does not wait for the disk in
+  `fsync()`. A server that does makes the difference smaller again.
+- The driver is [`mysql_async`](https://crates.io/crates/mysql_async), under the MIT or the
+  Apache 2.0 license, because a connection that waits for the network then needs no thread.
+  A blocking driver with its threads, as in `examples/shop_sqlite`, was not measured. If a
+  request ends before its query, this driver closes the connection, so the next request has to
+  open another one.
+
 ## What is missing
 
-Other constraints, groups and translations; optional parameters, hosts and
-conditions of routes; unions, time zones and other identifiers than `Uuid` in a
-payload; dates in the comparisons; XML, CSV and
-multipart bodies; sessions and other authenticators; configuration files, logs,
+Other constraints, the comparison with another property (`propertyPath`), the options
+`message`, `fields` and `normalizer`, sequences of groups and translations; hosts and
+conditions of routes; unions, time zones and other identifiers than `Uuid` in a payload;
+XML, CSV and multipart bodies; sessions and other authenticators; configuration files, logs,
 commands and a database layer; TLS and HTTP/2, which a proxy can give.
 
 ## Checks
@@ -374,3 +553,17 @@ Everything that they make is in `target/sqlite`. They compile one SQLite from th
 of `libsqlite3-sys`, with the option of `.cargo/config.toml`, and the four servers load it:
 this needs a PHP whose SQLite is a shared library. `SAMPLE=1` adds the part of SQLite, on
 macOS only. They were not tried on Linux.
+
+The same commands with MariaDB. They start a private server in `target/mysql`, with its own
+port, so they need its programs but not a running database:
+
+```console
+$ python3 benchmarks/mysql.py compare --symfony <symfony> --server symfony-server --extension symfony_rust.so --requests 10000 --seed 1
+$ python3 benchmarks/mysql.py measure --symfony <symfony> --server symfony-server --extension symfony_rust.so
+$ python3 benchmarks/mysql.py relay
+```
+
+`compare` also compares the commands that the database receives, and runs
+`tests/shop_mysql.rs`, which `cargo test` ignores. `measure` takes more than an hour: it
+measures again when other programs use more than two processors. `relay` measures the delays
+that the relay really adds.

@@ -37,7 +37,9 @@ pub struct Request {
     /// The path as the client wrote it, for a redirection.
     pub(crate) encoded_path: String,
     pub(crate) route: Option<&'static str>,
-    pub(crate) parameters: Vec<String>,
+    pub(crate) parameters: Vec<Option<String>>,
+    /// The validation groups of the route.
+    pub(crate) groups: &'static [&'static str],
     pub(crate) user: Option<User>,
     /// The memory of the values of the body and of the query string, until the
     /// request ends.
@@ -58,6 +60,7 @@ impl Request {
             body: Bytes::new(),
             route: None,
             parameters: Vec::new(),
+            groups: &[],
             user: None,
             values: None,
         }

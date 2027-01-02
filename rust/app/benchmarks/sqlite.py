@@ -12,6 +12,7 @@ databases. "measure" runs network.py. All the files go to target/sqlite: this co
 SQLite there, and every server loads it. PHP must load SQLite as a shared library."""
 
 import argparse
+import contextlib
 import http.client
 import json
 import os
@@ -152,9 +153,9 @@ def answer(connection, request):
     return response.status, {name: value for name, value in headers.items() if name not in SERVER}, body
 
 
-def compare(servers, directory, count, seed):
-    """Whether the answers and the databases are the same. The witness only knows a few requests."""
-    servers = {name: command for name, command in servers.items() if name != "witness"}
+@contextlib.contextmanager
+def run(servers):
+    """Start the servers, and give a connection to each of them."""
     started, connections = [], {}
     try:
         for port, (name, command) in enumerate(servers.items(), 18710):
@@ -173,7 +174,20 @@ def compare(servers, directory, count, seed):
                 sys.exit(f"The server {name} does not answer.")
             if process.poll() is not None:
                 sys.exit(f"The server {name} has stopped.")
-        requests, statuses, differences = Requests(seed), {}, {name: 0 for name in servers}
+        yield connections
+    finally:
+        for process in started:
+            if process.poll() is None:
+                process.send_signal(signal.SIGINT)
+                process.wait(20)
+
+
+def compare(servers, rows, count, seed):
+    """Whether the answers and the databases are the same. The witness only knows a few requests.
+    "rows" gives the orders and the lines that a server saved."""
+    servers = {name: command for name, command in servers.items() if name != "witness"}
+    requests, statuses, differences = Requests(seed), {}, {name: 0 for name in servers}
+    with run(servers) as connections:
         for _ in range(count):
             request = requests.next()
             answers = {name: answer(connection, request) for name, connection in connections.items()}
@@ -184,21 +198,19 @@ def compare(servers, directory, count, seed):
                     differences[name] += 1
                     if differences[name] <= 5:
                         print("DIFFERENCE", name, request, expected, found, sep="\n  ")
-    finally:
-        for process in started:
-            if process.poll() is None:
-                process.send_signal(signal.SIGINT)
-                process.wait(20)
-    saved = {}
-    for name in servers:
-        connection = sqlite3.connect(f"{directory}/{name}.sqlite")
-        saved[name] = [connection.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall() for table in ("orders", "order_lines")]
-        connection.close()
-    same = all(rows == saved["symfony"] for rows in saved.values())
+    saved = {name: rows(name) for name in servers}
+    same = all(found == saved["symfony"] for found in saved.values())
     print(f"seed {seed}:", ", ".join(f"{statuses[status]} x {status}" for status in sorted(statuses)))
     print("different answers:", ", ".join(f"{name} {number}" for name, number in differences.items() if name != "symfony"))
     print("orders and lines:", *map(len, saved["symfony"]), "- the same databases" if same else "- DIFFERENT databases")
     return same and not any(differences.values())
+
+
+def rows(path):
+    connection = sqlite3.connect(path)
+    found = [connection.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall() for table in ("orders", "order_lines")]
+    connection.close()
+    return found
 
 
 def main():
@@ -216,7 +228,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=WORK) as directory:
         servers = commands(options, libraries, programs, directory)
         if options.action == "compare":
-            return 0 if compare(servers, directory, options.requests, options.seed) else 1
+            return 0 if compare(servers, lambda name: rows(f"{directory}/{name}.sqlite"), options.requests, options.seed) else 1
         command = [sys.executable, str(HERE / "network.py"), str(programs / "load"), str(options.rounds)]
         command += [f"{name}={server}" for name, server in servers.items()]
         return subprocess.run(command, env={"TOKIO_WORKER_THREADS": "4", **os.environ}).returncode

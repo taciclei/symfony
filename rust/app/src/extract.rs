@@ -13,7 +13,7 @@ use crate::input::Input;
 use crate::payload::{Payload, Reader, integer};
 use crate::request::{Request, User};
 use crate::router::Router;
-use crate::validator::Path as Place;
+use crate::validator::{Path as Place, ValidationGroups};
 
 /// An argument of a controller, like an argument value resolver.
 pub trait FromRequest<S>: Sized {
@@ -69,10 +69,27 @@ impl<S> FromRequest<S> for CurrentUser {
 
 /// The parameters of the path, in their order: `Path<i64>` for one of them,
 /// `Path<(String, i64)>` for two, four at most. A value of another type is a 404.
+/// An `Option` is for a parameter whose default value is null.
 pub struct Path<T>(pub T);
 
 pub trait PathValue: Sized {
     fn parse(text: &str) -> Option<Self>;
+
+    /// The value of a parameter that the path leaves out, with
+    /// [`Route::optional()`](crate::Route::optional), or None if the type has no null.
+    fn null() -> Option<Self> {
+        None
+    }
+}
+
+impl<T: PathValue> PathValue for Option<T> {
+    fn parse(text: &str) -> Option<Self> {
+        T::parse(text).map(Some)
+    }
+
+    fn null() -> Option<Self> {
+        Some(None)
+    }
 }
 
 impl PathValue for i64 {
@@ -88,14 +105,22 @@ impl PathValue for String {
 }
 
 pub trait PathValues: Sized {
-    /// None if the route has another number of parameters.
-    fn parse(parameters: &[String]) -> Option<Option<Self>>;
+    /// None if the route has another number of parameters, or a null for a type
+    /// that has none.
+    fn parse(parameters: &[Option<String>]) -> Option<Option<Self>>;
+}
+
+fn path_value<T: PathValue>(text: &Option<String>) -> Option<Option<T>> {
+    match text {
+        Some(text) => Some(T::parse(text)),
+        None => T::null().map(Some),
+    }
 }
 
 impl<T: PathValue> PathValues for T {
-    fn parse(parameters: &[String]) -> Option<Option<Self>> {
+    fn parse(parameters: &[Option<String>]) -> Option<Option<Self>> {
         match parameters {
-            [value] => Some(T::parse(value)),
+            [value] => path_value(value),
             _ => None,
         }
     }
@@ -105,11 +130,12 @@ macro_rules! path_values {
     ($(($($name:ident),*))*) => {$(
         #[allow(non_snake_case)]
         impl<$($name: PathValue),*> PathValues for ($($name,)*) {
-            fn parse(parameters: &[String]) -> Option<Option<Self>> {
+            fn parse(parameters: &[Option<String>]) -> Option<Option<Self>> {
                 let [$($name),*] = parameters else {
                     return None;
                 };
-                Some((|| Some(($($name::parse($name)?,)*)))())
+                $(let $name = path_value::<$name>($name)?;)*
+                Some((|| Some(($($name?,)*)))())
             }
         }
     )*};
@@ -122,7 +148,7 @@ impl<S, T: PathValues> FromRequest<S> for Path<T> {
         match T::parse(&request.parameters) {
             Some(value) => value.map(Self).ok_or_else(Error::not_found),
             None => Err(Error::from(std::io::Error::other(
-                "The controller expects another number of parameters in the path",
+                "The controller expects other parameters in the path",
             ))),
         }
     }
@@ -192,7 +218,8 @@ fn read<T: Payload>(
     let mut violations = reader.violations;
     if let Some(value) = value {
         // The constraints only see an object whose types are right.
-        value.validate(Place::Root, &mut violations);
+        let groups = ValidationGroups::new(request.groups);
+        value.validate(Place::Root, groups, &mut violations);
         if violations.is_empty() {
             return Ok(value);
         }

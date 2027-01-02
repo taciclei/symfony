@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use crate::extract::PathValue;
 use crate::input::Input;
 use crate::payload::{Kind, Payload, Reader, integer};
-use crate::validator::{Path, Subject};
+use crate::validator::{Key, Path, Subject};
 
 /// An enumeration whose cases have a value. Write it with
 /// [`backed_enum!`](crate::backed_enum!).
@@ -17,6 +17,9 @@ pub trait BackedEnum: Copy + 'static {
 
     /// `$case->value`
     fn backing(self) -> Self::Backing;
+
+    /// `$case->name`
+    fn case(self) -> &'static str;
 
     /// `Status::tryFrom($value)`
     fn try_from_backing(value: Self::Backing) -> Option<Self> {
@@ -73,7 +76,15 @@ impl<T: BackedEnum> PathValue for T {
     }
 }
 
-impl<T: BackedEnum> Subject for T {}
+impl<T: BackedEnum> Subject for T {
+    fn format(&self) -> String {
+        self.case().into()
+    }
+
+    fn key(&self) -> Key<'_> {
+        Key::Case(self.case())
+    }
+}
 
 impl<T: BackedEnum> Payload for T {
     type Value = Self;
@@ -155,6 +166,12 @@ macro_rules! backed_enum {
             fn backing(self) -> Self::Backing {
                 match self {
                     $(Self::$case => $value,)+
+                }
+            }
+
+            fn case(self) -> &'static str {
+                match self {
+                    $(Self::$case => stringify!($case),)+
                 }
             }
         }

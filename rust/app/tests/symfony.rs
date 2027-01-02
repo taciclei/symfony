@@ -128,6 +128,173 @@ payload! {
     }
 }
 
+payload! {
+    /// The comparisons, and the texts with a date or an address.
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Bounds {
+        #[assert(GreaterThan::new("2026-01-01"))]
+        after: Option<DateTimeImmutable>,
+        #[assert(GreaterThanOrEqual::new("2026-01-01T12:00:00+02:00"), LessThanOrEqual::new("2026-12-31 23:59:59.5"))]
+        within: Option<DateTimeImmutable>,
+        #[assert(LessThan::new("today"))]
+        past: Option<DateTimeImmutable>,
+        #[assert(GreaterThan::new("now"))]
+        future: Option<DateTimeImmutable>,
+        #[assert(EqualTo::new("2026-05-01 09:30"), NotEqualTo::new("2026-05-01"))]
+        exact: Option<DateTimeImmutable>,
+        #[assert(NotEqualTo::new("2026-05-01"))]
+        other: Option<DateTimeImmutable>,
+        #[assert(Range::between("1500-02-01", "2026-06-30"))]
+        period: Option<DateTimeImmutable>,
+        #[assert(GreaterThan::new("b"))]
+        word: Option<String>,
+        #[assert(LessThanOrEqual::new("10"))]
+        version: Option<String>,
+        #[assert(EqualTo::new("1.0"))]
+        same: Option<String>,
+        #[assert(NotEqualTo::new("1e1"), GreaterThanOrEqual::new(""), LessThan::new("~"))]
+        different: Option<String>,
+        #[assert(EqualTo::new(3))]
+        three: Option<i64>,
+        #[serialized_name("notFive")]
+        #[assert(NotEqualTo::new(5), PositiveOrZero)]
+        not_five: Option<i64>,
+        #[assert(DivisibleBy::new(4), NegativeOrZero)]
+        fourth: Option<i64>,
+        #[assert(DivisibleBy::new(0.1))]
+        step: Option<i64>,
+        #[assert(DivisibleBy::new(0.1), NotEqualTo::new(0.5))]
+        tenth: Option<f64>,
+        #[assert(DivisibleBy::new(3), EqualTo::new(6), Negative)]
+        third: Option<f64>,
+        #[assert(IsTrue)]
+        accepted: Option<bool>,
+        #[assert(IsFalse)]
+        refused: Option<bool>,
+        #[assert(Date)]
+        date: String = String::new(),
+        #[assert(Time::new())]
+        time: String = String::new(),
+        #[assert(Time::without_seconds())]
+        minutes: Option<String>,
+        #[assert(DateTime::new())]
+        moment: String = String::new(),
+        #[assert(DateTime::format(r"j/n/Y \a\t G:i"))]
+        written: Option<String>,
+        #[assert(Ip::new())]
+        ip: String = String::new(),
+        #[assert(Ip::v6())]
+        ipv6: Option<String>,
+        #[serialized_name("anyIp")]
+        #[assert(Ip::all())]
+        any_ip: Option<String>,
+        #[serialized_name("publicIp")]
+        #[assert(Ip::all().only_public())]
+        public_ip: Option<String>,
+    }
+}
+
+payload! {
+    /// The constraints of the values of a list.
+    #[derive(Serialize)]
+    struct Lists {
+        #[assert(Unique, All((NotBlank, Length::max(3))))]
+        texts: Vec<String> = Vec::new(),
+        #[assert(All(Positive), Unique)]
+        integers: Vec<i64> = Vec::new(),
+        #[assert(Unique, All(DivisibleBy::new(0.5)))]
+        floats: Vec<f64> = Vec::new(),
+        #[assert(Unique)]
+        booleans: Vec<bool> = Vec::new(),
+        #[assert(Unique)]
+        states: Vec<Status> = Vec::new(),
+        #[assert(Unique, All((GreaterThan::new("2026-01-01"), LessThan::new("2027-01-01"))))]
+        days: Vec<DateTimeImmutable> = Vec::new(),
+        #[assert(Unique)]
+        links: Vec<Uuid> = Vec::new(),
+        #[assert(Unique, All((Count::min(1), All(Choice(&["a", "b"])))))]
+        groups: Vec<Vec<String>> = Vec::new(),
+        #[assert(Unique, Valid)]
+        prices: Vec<Money> = Vec::new(),
+        #[assert(All(Email))]
+        emails: Option<Vec<String>>,
+    }
+}
+
+payload! {
+    #[derive(Serialize)]
+    struct Part {
+        #[assert(NotBlank)]
+        name: String = "a".into(),
+        #[assert(Groups(&["create"], Positive))]
+        size: i64 = 1,
+        #[assert(Groups(&["Default", "update", "create"], Length::max(2)))]
+        code: String = String::new(),
+        #[assert(Groups(&["Part"], NotBlank))]
+        own: String = String::new(),
+    }
+}
+
+impl Default for Part {
+    fn default() -> Self {
+        Self {
+            name: "a".into(),
+            size: 1,
+            code: String::new(),
+            own: String::new(),
+        }
+    }
+}
+
+payload! {
+    /// The validation groups.
+    #[derive(Serialize)]
+    struct Grouped {
+        #[assert(Length::max(3), Groups(&["create"], NotBlank))]
+        title: String = String::new(),
+        #[assert(Groups(&["create", "update"], Positive), LessThan::new(5))]
+        count: i64 = 1,
+        #[assert(
+            Groups(&["create", "update"], All((NotBlank, Length::max(2)))),
+            Groups(&["Default", "update"], Count::min(1))
+        )]
+        tags: Vec<String> = vec!["a".into()],
+        #[assert(Groups(&["create", "update"], All(GreaterThan::new("2026-01-01"))))]
+        days: Vec<DateTimeImmutable> = Vec::new(),
+        #[assert(Valid, Groups(&["create"], Unique))]
+        parts: Vec<Part> = Vec::new(),
+        #[assert(Groups(&["update", "create"], Valid), Groups(&["update"], NotNull))]
+        main: Option<Part> = Some(Part::default()),
+        #[assert(Groups(&["Default"], Valid), NotNull)]
+        spare: Option<Part> = Some(Part::default()),
+        #[assert(Groups(&["Grouped"], NotBlank))]
+        own: Option<String> = Some("a".into()),
+    }
+}
+
+payload! {
+    /// The name of a route and its parameters.
+    struct Target {
+        route: String,
+        names: Vec<String> = Vec::new(),
+        values: Vec<String> = Vec::new(),
+    }
+}
+
+async fn grouped(MapRequestPayload(grouped): MapRequestPayload<Grouped>) -> Json<Grouped> {
+    Json(grouped)
+}
+
+async fn url(
+    urls: Urls,
+    MapRequestPayload(target): MapRequestPayload<Target>,
+) -> Result<Json<String>, Error> {
+    let names = target.names.iter().map(String::as_str);
+    let parameters: Vec<_> = names.zip(&target.values).collect();
+    Ok(Json(urls.generate(&target.route, &parameters[..])?))
+}
+
 async fn id(
     urls: Urls,
     Path((id, status, level)): Path<(Uuid, Status, Level)>,
@@ -211,6 +378,104 @@ fn app() -> App<shop::Products> {
             "/check/rules",
             async |MapQueryString(rules): MapQueryString<Rules>| Json(rules),
         ))
+        .route(Route::post(
+            "bounds",
+            "/check/bounds",
+            async |MapRequestPayload(bounds): MapRequestPayload<Bounds>| Json(bounds),
+        ))
+        .route(Route::get(
+            "bounds_query",
+            "/check/bounds",
+            async |MapQueryString(bounds): MapQueryString<Bounds>| Json(bounds),
+        ))
+        .route(Route::post(
+            "lists",
+            "/check/lists",
+            async |MapRequestPayload(lists): MapRequestPayload<Lists>| Json(lists),
+        ))
+        .route(Route::post("groups", "/check/groups", grouped))
+        .route(
+            Route::post("groups_create", "/check/groups/create", grouped)
+                .validation_groups(&["create"]),
+        )
+        .route(
+            Route::get(
+                "groups_query",
+                "/check/groups/create",
+                async |MapQueryString(grouped): MapQueryString<Grouped>| Json(grouped),
+            )
+            .validation_groups(&["create"]),
+        )
+        .route(
+            Route::post("groups_update", "/check/groups/update", grouped)
+                .validation_groups(&["update", "Default", "create"]),
+        )
+        .route(
+            Route::post("groups_all", "/check/groups/all", grouped)
+                .validation_groups(&["Default", "create", "update", "Grouped", "none"]),
+        )
+        .route(
+            Route::post("groups_own", "/check/groups/own", grouped).validation_groups(&["Grouped"]),
+        )
+        .route(
+            Route::get(
+                "posts",
+                "/check/posts/{page}",
+                async |Path(page): Path<i64>| Json(page),
+            )
+            .requirement("page", r"\d+")
+            .default("page", 1),
+        )
+        .route(Route::put(
+            "post",
+            "/check/posts/{slug}",
+            async |Path(slug): Path<String>| Json(slug),
+        ))
+        .route(
+            Route::get(
+                "archive",
+                "/check/archive/{year}/{month}/{status}",
+                async |Path(date): Path<(i64, Option<i64>, Option<Status>)>| Json(date),
+            )
+            .default("year", 2026)
+            .optional("month")
+            .optional("status"),
+        )
+        .route(
+            Route::get(
+                "file",
+                "/check/files/{name}.{format}",
+                async |Path(file): Path<(String, String)>| Json(file),
+            )
+            .default("format", "json"),
+        )
+        .route(
+            Route::get(
+                "important",
+                "/check/important/{!page}",
+                async |Path(page): Path<i64>| Json(page),
+            )
+            .default("page", 1),
+        )
+        .route(
+            Route::get(
+                "middle",
+                "/check/middle/{first}/x/{second}",
+                async |Path(texts): Path<(String, String)>| Json(texts),
+            )
+            .default("first", "a")
+            .default("second", "b"),
+        )
+        .route(
+            Route::get(
+                "free",
+                "/check/free/{text}",
+                async |Path(text): Path<String>| Json(text),
+            )
+            .requirement("text", ".*")
+            .default("text", "none"),
+        )
+        .route(Route::post("urls", "/check/urls", url))
         .route(Route::get(
             "item",
             "/check/items/{number}",
