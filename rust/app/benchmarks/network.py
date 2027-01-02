@@ -18,7 +18,9 @@ case: four clients send the invalid order while the others send valid ones, so i
 shows if the server answers during its queries. The processor time of this line is the one
 of both, for each invalid order."""
 
+import contextlib
 import ctypes
+import glob
 import os
 import re
 import shlex
@@ -76,6 +78,17 @@ def start(name, port):
 
 def processes():
     """The identifier, parent, processor time and memory of all the processes."""
+    if sys.platform != "darwin":
+        # ps only gives whole seconds on Linux.
+        rows = []
+        for path in glob.glob("/proc/[0-9]*/stat"):
+            with contextlib.suppress(OSError), open(path) as file:
+                # The name of the program can have spaces.
+                fields = file.read().rpartition(")")[2].split()
+                processor = (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+                memory = int(fields[21]) * os.sysconf("SC_PAGE_SIZE") // 1024
+                rows.append([path.split("/")[2], fields[1], str(processor), str(memory)])
+        return rows
     lines = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,time=,rss="], capture_output=True, text=True).stdout.split("\n")
     return [line.split() for line in lines if line]
 
