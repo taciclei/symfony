@@ -263,8 +263,9 @@ with `examples/lists.rs`), and the largest resident memory of the server:
 | 500 clients, 15 KiB | 4 | 4 | 0 |
 
 This is with `MallocLargeCache=0`. Without it, the allocator of macOS keeps memory that
-the server has given back: 657 MiB on the first line, and 658 with 300 clients. Linux was
-not measured. While these silent clients arrived, 10 or 33 per second with 8 MiB each,
+the server has given back: 657 MiB on the first line, and 658 with 300 clients. On Linux,
+the first two lines gave at most 158 and 240 MiB with the same connections closed, and the
+last two 15 and 12 MiB with none closed. While these silent clients arrived, 10 or 33 per second with 8 MiB each,
 a client that read at 5 MB/s or more lost nothing. One at 1 MB/s kept its four
 responses in the first case, and lost its three ones in the second.
 
@@ -517,6 +518,53 @@ What these numbers do not say:
   request ends before its query, this driver closes the connection, so the next request has to
   open another one.
 
+### On Linux
+
+2 January 2027, a machine of GitHub Actions with 4 cores of an AMD EPYC 7763, Ubuntu 24.04 and
+PHP 8.5.14, with `benchmarks/sqlite.py`, `benchmarks/mysql.py` and 5 rounds. First, 10000 random
+requests with SQLite and 10000 with MariaDB gave the same answers and the same rows as
+Symfony. All the tests passed.
+
+With SQLite, µs of processor per request:
+
+| Request | Clients | Symfony | with the extension | this library | witness |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| List of 30 | 1 | 1319 | 475 | 223 | 212 |
+| | 16 | 1999 | 627 | 220 | 210 |
+| Product | 1 | 442 | 321 | 103 | 93 |
+| | 16 | 570 | 385 | 42 | 38 |
+| New order | 1 | 632 | 406 | 120 | 108 |
+| | 16 | 886 | 553 | 82 | 79 |
+| Invalid order | 1 | 696 | 512 | 51 | 38 |
+| | 16 | 892 | 628 | 31 | 18 |
+
+**The difference depends on the load.** For one product, this library takes 4 times less
+processor than Symfony with one client, and 14 times less with 16. With 16 clients, a thread
+of the library answers several requests each time that it wakes up, and a PHP worker only one.
+With one client, nobody can do that, so the first line of each request is the fair one for a
+quiet server.
+
+With MariaDB, 16 clients, and 16 PHP workers or 16 connections, requests per second:
+
+| Request | Round trip added | Symfony | with the extension | this library |
+| --- | ---: | ---: | ---: | ---: |
+| List of 30 | none | 1219 | 2246 | 3178 |
+| | 2 ms | 1084 | 1902 | 2535 |
+| Product | none | 4971 | 6590 | 16870 |
+| | 2 ms | 3491 | 4401 | 6008 |
+| New order | none | 2709 | 3903 | 7565 |
+| | 2 ms | 1052 | 1141 | 1142 |
+
+**A new order with a far database is 9% faster than with Symfony, and not faster than with the
+extension.** For a product at the same distance, the library still does 1.7 times more than
+Symfony, where the Mac above showed 6%. The likely reason is that the PHP workers, the database
+and the clients share 4 slower cores, and fill them before the network limits them.
+
+These machines are virtual and shared, so compare the columns and not the absolute values. The
+JIT of PHP was on, unlike on the Mac. In a shorter run of the product and of the invalid order on
+another machine, turning it off changed the processor time of Symfony by less than 5%, and its
+`tracing` mode took up to 12% away.
+
 ## What is missing
 
 Other constraints, the comparison with another property (`propertyPath`), the options
@@ -552,7 +600,7 @@ $ SAMPLE=1 python3 benchmarks/sqlite.py measure --symfony <symfony> --server sym
 Everything that they make is in `target/sqlite`. They compile one SQLite from the sources
 of `libsqlite3-sys`, with the option of `.cargo/config.toml`, and the four servers load it:
 this needs a PHP whose SQLite is a shared library. `SAMPLE=1` adds the part of SQLite, on
-macOS only. They were not tried on Linux.
+macOS only. The [workflow](../../.github/workflows/rust-app.yml) runs the other commands on Linux.
 
 The same commands with MariaDB. They start a private server in `target/mysql`, with its own
 port, so they need its programs but not a running database:
