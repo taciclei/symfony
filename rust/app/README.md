@@ -424,13 +424,14 @@ runs on this machine too. A small relay, `examples/relay.rs`, gives its answers 
 longer network does: a round trip takes 0.02 ms without it, then about 0.6 ms and 2.2 ms.
 These are the three distances below. Both sides send exactly the same commands, which the
 log of the database confirms: one for a list or a product, and six for an order (the start of
-the transaction, four rows, and the commit). Everywhere: TCP without TLS, connections
+the transaction, four rows, and the commit). The answers have the same rows, but PHP also
+receives the names of the columns each time, about 500 bytes. Everywhere: TCP without TLS, connections
 that stay open, statements prepared by the server, `REPEATABLE READ`, and a log that InnoDB
 writes at each commit and flushes each second. PHP uses PDO, without Doctrine.
 
 **With as many connections to the database, the requests per second become almost the same
-when the database is far.** Here, 16 clients, and 16 PHP workers or 16 connections; median
-of 5 rounds:
+when the database is far.** Here, 16 clients, and 16 PHP workers or 16 connections for the 4
+threads of the library; median of 5 rounds:
 
 | Request | Round trip | Symfony, req/s | extension | library | Symfony, median ms | extension | library | Symfony, 99th | extension | library |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

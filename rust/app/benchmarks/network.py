@@ -13,9 +13,10 @@ calls of the system that SQLite makes, and not the code of its drivers.
 CONNECTIONS, 16 by default, is the number of clients, and CASES the start of the names of
 the requests. WATCH='name=pid ...' adds the processor time of other processes, such as a
 database. QUIET=2 measures again, after a pause, when the machine uses more than two
-processors just before or just after a measurement, while the servers wait. BUSY=1 adds a case: four clients send the invalid order while
-the others send valid ones, so its latency shows if the server answers during its queries. The
-processor time of this line is the one of both, for each invalid order."""
+processors just before or just after a measurement, while the servers wait. BUSY=1 adds a
+case: four clients send the invalid order while the others send valid ones, so its latency
+shows if the server answers during its queries. The processor time of this line is the one
+of both, for each invalid order."""
 
 import ctypes
 import os
