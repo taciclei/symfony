@@ -3568,7 +3568,7 @@ function symfony_rust_validate_value(object $validator, #[SensitiveParameter] mi
 {
 }
 
-function symfony_rust_validate_constraints(object $validator, #[SensitiveParameter] mixed $value, object|array $constraints, string|object|array|null $groups = null): bool|array
+function symfony_rust_validate_constraints(object $validator, #[SensitiveParameter] mixed $value, object|array $constraints, string|object|array|null $groups = null): bool|array|null
 {
 }
 
