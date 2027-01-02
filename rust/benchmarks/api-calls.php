@@ -40,6 +40,7 @@ use Symfony\Component\PropertyAccess\PropertyAccess;
 use Symfony\Component\PropertyAccess\PropertyPath;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\Serializer\Attribute\DiscriminatorMap;
+use Symfony\Component\Serializer\Attribute\MaxDepth;
 use Symfony\Component\Serializer\Attribute\SerializedPath;
 use Symfony\Component\Serializer\Encoder\CsvEncoder;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
@@ -282,6 +283,16 @@ final class ApiBasket
     }
 }
 
+final class ApiCategory
+{
+    #[MaxDepth(2)]
+    public ?self $parent = null;
+
+    public function __construct(public int $id, public string $name)
+    {
+    }
+}
+
 $cases = [];
 if ('serializer' === $group) {
     $serializer = new Serializer([
@@ -309,6 +320,14 @@ if ('serializer' === $group) {
     }
     $csv = $serializer->encode($rows, 'csv');
     $xml = $serializer->encode($rows, 'xml');
+    $categories = [];
+    for ($i = 0; $i < 20; ++$i) {
+        $categories[] = $category = new ApiCategory($i, 'Category '.$i);
+        for ($level = 0; $level < 3; ++$level) {
+            $category = $category->parent = new ApiCategory($level, 'Level '.$level);
+        }
+    }
+    $category = unserialize(serialize($categories[0]));
     $customers = [];
     for ($i = 0; $i < 20; ++$i) {
         $customers[] = new ApiCustomer($i, 'Customer '.$i, new DateTimeImmutable('@'.(1767225600 + $i)));
@@ -342,6 +361,9 @@ if ('serializer' === $group) {
         'denormalizeArguments20' => [10, static fn () => $serializer->denormalize(array_fill(0, 20, ['sku' => 'A-1']), ApiLine::class.'[]', null, ['default_constructor_arguments' => [ApiLine::class => ['quantity' => 1]]])],
         'denormalizeMethods20' => [10, static fn () => $serializer->denormalize(array_fill(0, 20, ['title' => 'Rust', 'views' => 12, 'tags' => ['php', 'api']]), ApiEntry::class.'[]')],
         'populateObject' => [1, static fn () => $serializer->denormalize(['id' => 3, 'name' => 'Lamp', 'city' => ['name' => 'Lyon', 'quantity' => 4]], ApiStock::class, null, ['object_to_populate' => $stock])],
+        'populateNested' => [1, static fn () => $serializer->denormalize(['name' => 'Lamp', 'parent' => ['name' => 'Home', 'parent' => ['id' => 5]]], ApiCategory::class, null, ['object_to_populate' => $category, 'deep_object_to_populate' => true])],
+        'requireAll' => [1, static fn () => $serializer->denormalize(['sku' => 'A-1', 'quantity' => 2], ApiLine::class, null, ['require_all_properties' => true])],
+        'serializeDepth20' => [10, static fn () => $serializer->serialize($categories, 'json', ['enable_max_depth' => true])],
         'normalizePaths20' => [10, static fn () => $serializer->normalize($articleObjects)],
         'denormalizePaths20' => [10, static fn () => $serializer->denormalize($articles, ApiPost::class.'[]')],
         'denormalizeErrors3' => [4, static function () use ($serializer, $invalid): array {

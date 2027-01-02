@@ -240,9 +240,21 @@ PHP handles the whole object in these cases:
 
 A random comparison of 360,000 calls in both directions found the same results, errors, contexts and order of the calls. The [tests](tests/SerializerCallbacksTest.php) run on both backends.
 
+## Nested objects
+
+With `enable_max_depth`, Rust counts the attributes that have `#[MaxDepth]`. Parent classes with the same limit share a counter, as in PHP. An attribute that is too deep is not read. The contexts of other normalizers contain the same counters.
+
+With `deep_object_to_populate`, Rust reads the current value of each typed attribute before it writes the new one. An object of exactly the expected class receives the values. PHP handles lazy objects, Doctrine proxies and other classes.
+
+With `require_all_properties`, a missing argument that accepts null is an error.
+
+PHP handles `max_depth_handler`, and the callbacks of a class with `#[MaxDepth]` or together with `deep_object_to_populate`.
+
+Random comparisons of 600,000 calls for the last two options and 150,000 for the first one found the same results, errors, contexts and calls of getters. The [tests](tests/SerializerDepthTest.php) run on both backends.
+
 ## Limits
 
-Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, `callbacks`, `default_constructor_arguments`, date and JSON options. It also accepts the [date options of an attribute](#default-context-context-uids-and-unions). PHP keeps the callbacks of the default context, the maximum depth, [some nested paths](#nested-paths), the other options of `#[Context]`, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
+Rust handles the built-in metadata factories and name converters, and the `groups`, `skip_null_values`, `callbacks`, `default_constructor_arguments`, `enable_max_depth`, `deep_object_to_populate`, `require_all_properties`, date and JSON options. It also accepts the [date options of an attribute](#default-context-context-uids-and-unions). PHP keeps the callbacks of the default context, `max_depth_handler`, [some nested paths](#nested-paths), the other options of `#[Context]`, custom class resolvers and any unknown option. Other normalizers receive the same context as before.
 
 A plan stays valid for the life of the normalizer. Changing the metadata of a class after its first normalization has no effect on the plan.
 

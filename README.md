@@ -79,6 +79,8 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Serializer | Serialize the chosen attributes of 20 objects to JSON | 131 | 131 | 6.99 | 95% |
 | Serializer | Create an object from JSON | 22.4 | 22.2 | 3.90 | 83% |
 | Serializer | Update an existing object | 23.7 | 23.7 | 3.00 | 87% |
+| Serializer | Update an object and the objects inside it | 30.1 | 30.0 | 4.17 | 86% |
+| Serializer | Serialize 20 objects with a maximum depth | 282 | 280 | 7.16 | 97% |
 | Serializer | Create 20 objects with setters and an `addTag()` method | 829 | 833 | 33.7 | 96% |
 | Serializer | Create 20 objects of two types from an array | 266 | 265 | 28.1 | 89% |
 | Serializer | Create 20 objects when only their constructor gives the types | 90.4 | 88.9 | 23.6 | 74% |
@@ -114,7 +116,7 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Routing | Match a route in a deep tree | 3.36 | – | 0.30 | 91% |
 | Config | Validate a mixed configuration tree | 2.94 | – | 0.55 | 81% |
 
-These calls were chosen as common uses. All 2,715 measured cases, including the slower ones:
+These calls were chosen as common uses. All 2,718 measured cases, including the slower ones:
 
 | Component | Faster cases | Slower cases | Median time saved |
 | --- | ---: | ---: | ---: |
@@ -124,7 +126,7 @@ These calls were chosen as common uses. All 2,715 measured cases, including the 
 | [HttpKernel](rust/PERFORMANCE.md#kernel-events) | 119 of 121 | 2 | 29% |
 | [Config](rust/PERFORMANCE.md#config-resources) | 80 of 81 | 1 | 51% |
 | [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 39% |
-| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 27 of 27 | 0 | 87% |
+| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 30 of 30 | 0 | 87% |
 | [Validator](rust/PERFORMANCE.md#validator-calls) | 12 of 12 | 0 | 94% |
 | [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 9 of 9 | 0 | 67% |
 | [Yaml](rust/PERFORMANCE.md#yaml-calls) | 4 of 5 | 1 | 95% |
