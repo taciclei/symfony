@@ -80,6 +80,8 @@ jobs:
         working-directory: rust/app
         run: |
           servers=(--symfony "$RUNNER_TEMP/symfony" --server ../server/target/release/symfony-server --extension ../target/release/libsymfony_rust.so)
+          # With one client, no server answers several requests each time it wakes up.
+          CONNECTIONS=1 python3 benchmarks/sqlite.py measure "${servers[@]}" --rounds "$ROUNDS"
           python3 benchmarks/sqlite.py measure "${servers[@]}" --rounds "$ROUNDS"
       - name: Measure with MariaDB
         working-directory: rust/app
