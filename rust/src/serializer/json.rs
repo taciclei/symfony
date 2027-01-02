@@ -641,6 +641,7 @@ impl Writer<'_> {
         };
         // PHP keeps the values until it has written the last one.
         let mut values = self.spare.pop().unwrap_or_default();
+        let counts = self.run.count(rows);
         self.run.read(data, rows, known, &mut values)?;
         self.run.path.push((id, None, Zval::null()));
         self.level += 1;
@@ -680,6 +681,7 @@ impl Writer<'_> {
             }
         }
         self.run.path.pop();
+        self.run.uncount(counts);
         self.level -= 1;
         let empty = self.text.len() == start;
         if let Some(last) = self.text.last_mut() {

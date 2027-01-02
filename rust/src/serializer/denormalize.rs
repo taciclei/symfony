@@ -36,6 +36,9 @@ const ENUMS: &str = r"Symfony\Component\Serializer\Normalizer\BackedEnumNormaliz
 const INVALID: &str = r"Symfony\Component\Serializer\Exception\NotNormalizableValueException";
 const MISSING: &str =
     r"Symfony\Component\Serializer\Exception\MissingConstructorArgumentsException";
+const DEEP: &str = "deep_object_to_populate";
+const UNINITIALIZED: &str =
+    r"Symfony\Component\PropertyAccess\Exception\UninitializedPropertyException";
 const UNION: &str = "_union_member";
 const POPULATE: &str = "object_to_populate";
 const TYPE: &str = r"Symfony\Component\TypeInfo\Type\";
@@ -123,6 +126,8 @@ struct Write {
     step: Step,
     // The options of the attribute, or null.
     own: Zval,
+    // Whether the attribute has a type.
+    typed: bool,
 }
 
 struct Choices {
@@ -134,6 +139,8 @@ struct Choices {
     convert: Option<bool>,
     filter: bool,
     extra: Option<bool>,
+    require: bool,
+    deep: bool,
     // The object that receives the values, instead of a new one.
     target: Option<Zval>,
 }
@@ -160,6 +167,12 @@ struct Denormalizer {
     context: Zval,
     // The object that receives the values, until the first object is read.
     target: Option<Zval>,
+    // Whether an argument that accepts null can still be missing.
+    require: bool,
+    // Whether the objects in the attributes also receive the values.
+    deep: bool,
+    // What the attribute contains, with the option above.
+    current: Option<Zval>,
     ready: bool,
     depth: usize,
     // The last class whose attributes were listed, this list, and the type
@@ -185,6 +198,8 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
         convert: None,
         filter: false,
         extra: None,
+        require: false,
+        deep: false,
         target: None,
     };
     let mut ignored = String::new();
@@ -224,6 +239,14 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
                 result.target = value.is_object().then(|| copy(value));
                 value.is_object() || value.is_null()
             }
+            Some("require_all_properties") => {
+                result.require = value.bool() == Some(true);
+                value.is_bool() || value.is_null()
+            }
+            Some(DEEP) => {
+                result.deep = value.bool() == Some(true);
+                value.is_bool() || value.is_null()
+            }
             Some("callbacks") => {
                 let callbacks = callbacks(value.dereference());
                 result.callbacks = callbacks.is_some();
@@ -250,12 +273,17 @@ fn options(context: &ZendHashTable) -> Option<Choices> {
     });
     // PHP converts the argument that its callback returns.
     let plain = plain && !(result.callbacks && result.filter);
+    // PHP also gives the current values to the callbacks.
+    let plain = plain && !(result.callbacks && result.deep);
     result.groups.push_str(&ignored);
     if let Some(extra) = result.extra {
         // The rows of a plan depend on this option.
         result
             .groups
             .push_str(if extra { "\x01+" } else { "\x01-" });
+    }
+    if result.require {
+        result.groups.push_str("\x01r");
     }
     plain.then_some(result)
 }
@@ -328,6 +356,9 @@ impl Denormalizer {
         };
         put(&mut context, PATH, text(&path)?)?;
         merge(&mut context, own)?;
+        if let Some(current) = &self.current {
+            put(&mut context, POPULATE, copy(current))?;
+        }
         if child {
             // PHP has no key when it cannot serialize an option, such as a closure.
             let key = match read("cache_key") {
@@ -758,7 +789,7 @@ impl Denormalizer {
             // Without a type, PHP reports the missing argument.
             // Null means that PHP must evaluate the default value each time.
             values.push(match default {
-                Some(_) => Zval::from(optional || typed && nulls),
+                Some(_) => Zval::from(optional || typed && nulls && !self.require),
                 None => Zval::null(),
             })?;
             values.push(default.unwrap_or_default())?;
@@ -1457,6 +1488,7 @@ impl Denormalizer {
                 target: copy(&row[4]),
                 step,
                 own: copy(&row[5]),
+                typed: row[0].long() != Some(RAW),
             });
         }
         Ok(Some(writes))
@@ -1513,6 +1545,12 @@ impl Denormalizer {
 
     fn write(&mut self, object: &Zval, entry: &ClassEntry, writes: Vec<Write>) -> PhpResult {
         for write in writes {
+            if self.deep {
+                self.current = match write.typed {
+                    true => self.current(object, &write)?,
+                    false => None,
+                };
+            }
             let value = self.run(&write.attribute, &write.own, write.step);
             let Some(mut value) = self.caught(value)? else {
                 continue;
@@ -1554,6 +1592,43 @@ impl Denormalizer {
             self.caught(result)?;
         }
         Ok(())
+    }
+
+    // What PHP gives to the normalizer of an attribute. It reads every one.
+    #[cold]
+    #[inline(never)]
+    fn current(&self, object: &Zval, write: &Write) -> PhpResult<Option<Zval>> {
+        let direct = write.target.bool() == Some(true);
+        if direct && matches!(write.step, Step::Keep(_)) {
+            return Ok(None);
+        }
+        let accessor = &self.base.accessor;
+        if let Some(value) = crate::property_access::peek(accessor, object, &write.attribute) {
+            return Ok(Some(value));
+        }
+        // PHP knows the type without this getter.
+        let class = text(
+            object
+                .object()
+                .and_then(|object| object.get_class_entry().name())
+                .unwrap_or_default(),
+        )?;
+        let property = self.type_property(&class)?;
+        if property.is_string() && property.str() == write.attribute.str() {
+            return Ok(None);
+        }
+        let error = match call(
+            accessor,
+            c"getvalue",
+            [copy(object), copy(&write.attribute)],
+        ) {
+            Err(error) => error,
+            value => return value.map(Some),
+        };
+        if let Err(error) = thrown(NO_PROPERTY, error) {
+            thrown(UNINITIALIZED, error)?;
+        }
+        Ok(None)
     }
 
     fn populate(&mut self, data: &Zval, class: &str, object: Zval) -> PhpResult<Zval> {
@@ -1815,7 +1890,20 @@ impl Denormalizer {
     }
 
     fn nested(&mut self, value: Zval, class: &str, context: Zval) -> PhpResult<Zval> {
-        let parent = std::mem::replace(&mut self.context, copy(&context));
+        let mut inner = copy(&context);
+        let current = self.current.take();
+        if self.deep {
+            let target = entry(&context, POPULATE).filter(|target| target.is_object());
+            // PHP chooses the class of the other objects.
+            if target.is_some_and(|target| !plain(target, class)) {
+                let result = self.delegate(value, class, context);
+                self.current = current;
+                return result;
+            }
+            self.target = target.map(copy);
+            drop(crate::registry::remove(&mut inner, &text(POPULATE)?)?);
+        }
+        let parent = std::mem::replace(&mut self.context, inner);
         let level = self.base.options.attributes.take();
         let limited = level.is_some();
         if limited {
@@ -1827,6 +1915,8 @@ impl Denormalizer {
         self.depth += 1;
         let result = self.apply(&value, class);
         self.depth -= 1;
+        self.target = None;
+        self.current = current;
         self.context = parent;
         if limited {
             self.allowed = Default::default();
@@ -1835,6 +1925,10 @@ impl Denormalizer {
         if let Some(object) = result? {
             return Ok(object);
         }
+        self.delegate(value, class, context)
+    }
+
+    fn delegate(&self, value: Zval, class: &str, context: Zval) -> PhpResult<Zval> {
         call(
             &self.base.serializer,
             c"denormalize",
@@ -2427,6 +2521,9 @@ pub fn symfony_rust_denormalize_object(
         defaults: choices.defaults,
         collect: choices.collect,
         extra: choices.extra,
+        require: choices.require,
+        deep: choices.deep,
+        current: None,
         context: copy(context),
         target: choices.target,
         base,

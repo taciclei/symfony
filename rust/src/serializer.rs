@@ -384,7 +384,7 @@ struct Options {
     counters: bool,
     // Whether an object without values stays an object.
     preserve: bool,
-    // Whether PHP counts the depth of the attributes that have a limit.
+    // Whether the attributes with a maximum depth are counted.
     depths: bool,
     // Whether some attributes have a callback.
     callbacks: bool,
@@ -568,6 +568,9 @@ fn options(context: &ZendHashTable) -> Option<Options> {
     result.groups.push_str(&ignored);
     if result.depths {
         result.groups.push_str("\x01d");
+        if result.callbacks {
+            result.groups.push('c');
+        }
     }
     result.shared = result.groups.len();
     if let Some(attributes) = result.attributes.take() {
@@ -676,6 +679,11 @@ struct Run {
     key: Vec<u8>,
     // The arrays around the current value.
     depth: usize,
+    // How many times PHP would have counted the attributes that have a limit,
+    // under the keys of its context.
+    counts: Vec<(Zval, i64)>,
+    // The rows of the next object that are too deep.
+    hidden: Vec<usize>,
 }
 
 impl Run {
@@ -699,6 +707,8 @@ impl Run {
             cache_key: OnceCell::new(),
             key: Vec::new(),
             depth: 0,
+            counts: Vec::new(),
+            hidden: Vec::new(),
         })
     }
 
@@ -723,6 +733,8 @@ impl Run {
             cache_key: OnceCell::new(),
             key: Vec::new(),
             depth: 0,
+            counts: Vec::new(),
+            hidden: Vec::new(),
         })
     }
 
@@ -789,6 +801,9 @@ impl Run {
             }
         }
         insert(&mut context, &name, counters)?;
+        for (key, count) in &self.counts {
+            insert(&mut context, key, count.into_zval(false)?)?;
+        }
         insert(
             &mut context,
             &"cache_key".into_zval(false)?,
@@ -903,10 +918,7 @@ impl Run {
         metadata: &Zval,
         context: &Zval,
     ) -> PhpResult<Option<(Zval, Zval)>> {
-        if !is(metadata, &[METADATA])
-            || self.options.depths
-                && !declared_field(metadata, METADATA, "maxDepth").is_some_and(Zval::is_null)
-        {
+        if !is(metadata, &[METADATA]) {
             return Ok(None);
         }
         if ["normalizationContexts", "serializedPaths"]
@@ -944,6 +956,94 @@ impl Run {
             crate::listener_array(&mut own)?.push(value)?;
         }
         Ok(Some((own, path)))
+    }
+
+    // The number of levels of an attribute, or null, and the key that counts
+    // them. None leaves the class to PHP.
+    fn limit(
+        &self,
+        data: &Zval,
+        factory: &Zval,
+        metadata: &Zval,
+        attribute: &Zval,
+    ) -> PhpResult<Option<(Zval, Zval)>> {
+        let maximum = |metadata: &Zval| {
+            is(metadata, &[METADATA])
+                .then(|| declared_field(metadata, METADATA, "maxDepth").map(copy))
+                .flatten()
+        };
+        let Some(limit) = maximum(metadata).filter(|limit| limit.is_null() || limit.is_long())
+        else {
+            return Ok(None);
+        };
+        if limit.is_null() {
+            return Ok(Some((limit, Zval::null())));
+        }
+        let class = data.dereference().object().map(ZendObject::get_class_entry);
+        // PHP gives a context without the next counters to the callbacks.
+        let Some(mut class) = class.filter(|_| !self.options.callbacks) else {
+            return Ok(None);
+        };
+        // The parents with the same limit share the counter.
+        while let Some(parent) = class.parent() {
+            let Some(name) = parent.name() else {
+                return Ok(None);
+            };
+            let metadata = call(factory, c"getmetadatafor", [name.into_zval(false)?])?;
+            let metadata = call(&metadata, c"getattributesmetadata", [])?;
+            let same = metadata
+                .array()
+                .and_then(|metadata| lookup_string(metadata, attribute))
+                .and_then(maximum)
+                .is_some_and(|other| other.long() == limit.long());
+            if !same {
+                break;
+            }
+            class = parent;
+        }
+        let (Some(class), Some(attribute)) = (class.name(), attribute.str()) else {
+            return Ok(None);
+        };
+        let key = format!("depth_{class}::{attribute}").into_zval(false)?;
+        Ok(Some((limit, key)))
+    }
+
+    // Count the attributes of an object that have a limit, as PHP does before
+    // it reads them. The result restores the counters of this level.
+    fn count(&mut self, rows: &[Zval]) -> Option<Vec<(Zval, i64)>> {
+        let limits = rows.as_chunks::<4>().1.get(1)?.array().and_then(packed)?;
+        let level = self.counts.iter().map(|(key, n)| (copy(key), *n)).collect();
+        for [index, key, limit] in limits.as_chunks::<3>().0 {
+            let known = self
+                .counts
+                .iter()
+                .position(|(other, _)| other.str() == key.str());
+            let count = match known {
+                Some(known) => Some(self.counts[known].1),
+                None => self
+                    .context
+                    .array()
+                    .and_then(|context| lookup_string(context, key))
+                    .and_then(Zval::long),
+            };
+            if count.is_some() && count == limit.long() {
+                self.hidden
+                    .extend(index.long().and_then(|index| usize::try_from(index).ok()));
+                continue;
+            }
+            let count = count.map_or(1, |count| count.wrapping_add(1));
+            match known {
+                Some(known) => self.counts[known].1 = count,
+                None => self.counts.push((copy(key), count)),
+            }
+        }
+        Some(level)
+    }
+
+    fn uncount(&mut self, level: Option<Vec<(Zval, i64)>>) {
+        if let Some(level) = level {
+            self.counts = level;
+        }
     }
 
     fn build(&self, data: &Zval, name: &str) -> PhpResult<Option<Zval>> {
@@ -1004,13 +1104,27 @@ impl Run {
         };
         let mut plan = Zval::new_array();
         let mut names = Vec::new();
+        let mut limits = Zval::new_array();
         let standard = access::standard(&self.accessor, "readInfoExtractor");
         for attribute in attributes.values() {
             let attribute = copy(attribute);
             if !attribute.is_string() {
                 return Ok(None);
             }
-            let own = match lookup_string(metadata, &attribute) {
+            let known = lookup_string(metadata, &attribute);
+            if self.options.depths
+                && let Some(metadata) = known
+            {
+                let Some((limit, key)) = self.limit(data, &factory, metadata, &attribute)? else {
+                    return Ok(None);
+                };
+                if !limit.is_null() {
+                    for value in [names.len().into_zval(false)?, key, limit] {
+                        crate::listener_array(&mut limits)?.push(value)?;
+                    }
+                }
+            }
+            let own = match known {
                 Some(metadata) => self.attribute_options(metadata, &context)?,
                 None => Some((Zval::null(), Zval::null())),
             };
@@ -1068,6 +1182,9 @@ impl Run {
             }
         }
         crate::listener_array(&mut plan)?.push(json::names(&names))?;
+        if !empty(Some(&limits)) {
+            crate::listener_array(&mut plan)?.push(limits)?;
+        }
         Ok(Some(plan))
     }
 
@@ -1508,11 +1625,15 @@ impl Run {
     ) -> PhpResult {
         let plan = rows.as_chunks::<4>().0;
         values.reserve(plan.len());
+        let hidden = std::mem::take(&mut self.hidden);
         let mut undecided = false;
         let callbacks = self.options.callbacks;
         // The context of the callbacks for the attributes without options.
         let mut shared = None;
         for (index, row) in plan.iter().enumerate() {
+            if hidden.contains(&index) {
+                continue;
+            }
             if let Some(Some(property)) = known.get(index)
                 && let Some(value) = property.read(data)
             {
@@ -1630,6 +1751,7 @@ impl Run {
 
     fn assemble(&mut self, data: &Zval, id: i64, rows: &[Zval]) -> PhpResult<Zval> {
         let mut values = Vec::new();
+        let counts = self.count(rows);
         self.read(data, rows, &[], &mut values)?;
         self.path.push((id, None, Zval::null()));
         let mut result = array_of(values.len());
@@ -1651,6 +1773,7 @@ impl Run {
             }
         }
         self.path.pop();
+        self.uncount(counts);
         if self.options.preserve && result.array().is_some_and(ZendHashTable::is_empty) {
             return empty_object();
         }

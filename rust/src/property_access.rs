@@ -712,6 +712,13 @@ fn is_name(path: &[u8]) -> bool {
     !path.iter().any(|byte| matches!(byte, b'.' | b'[' | b'?'))
 }
 
+/// The value of a name that an accessor already resolved, if no PHP code gives
+/// it.
+pub(crate) fn peek(accessor: &Zval, root: &Zval, name: &Zval) -> Option<Zval> {
+    let cache = resolved(accessor)?.cache;
+    property(root, cache, &mut false, |class| lookup_string(class, name)).map(copy)
+}
+
 /// What is left of a path for which `value()` returned `ask()`: an object
 /// and the name that `readProperty()` must read, or only the value. Null means
 /// that PHP must follow the whole path.
