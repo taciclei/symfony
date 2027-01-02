@@ -1,5 +1,6 @@
 use ext_php_rs::ffi::{
-    IS_OBJECT, ZEND_ACC_PUBLIC, ZEND_ACC_STATIC, zend_call_known_function, zend_property_info,
+    IS_OBJECT, ZEND_ACC_PUBLIC, ZEND_ACC_STATIC, ZEND_USER_FUNCTION, zend_call_known_function,
+    zend_property_info,
 };
 use ext_php_rs::types::ZendObject;
 use ext_php_rs::zend::{ClassEntry, Function};
@@ -90,6 +91,8 @@ enum Step {
     Parameter(Zval, Zval, usize),
     // The error of a missing argument.
     Missing(Zval, usize),
+    // A missing argument whose default value is an expression.
+    Default(Zval, usize),
 }
 
 struct Write {
@@ -602,7 +605,7 @@ impl Denormalizer {
         let Some(parameters) = parameters.array() else {
             return Ok(None);
         };
-        for parameter in parameters.values() {
+        for (position, parameter) in parameters.values().enumerate() {
             let truth =
                 |method| Ok::<_, PhpException>(call(parameter, method, [])?.bool() == Some(true));
             let attribute = call(parameter, c"getname", [])?;
@@ -637,13 +640,12 @@ impl Denormalizer {
             let nulls = truth(c"allowsnull")?;
             let typed = truth(c"hastype")?;
             let default = if optional {
-                call(parameter, c"getdefaultvalue", [])?
+                literal(entry, position)
+                    .then(|| call(parameter, c"getdefaultvalue", []))
+                    .transpose()?
             } else {
-                Zval::null()
+                Some(Zval::null())
             };
-            if !constant(&default) {
-                return Ok(None);
-            }
             let allowed = self.allows(&name, &attribute, &context)?;
             let mut form = None;
             if allowed {
@@ -677,8 +679,12 @@ impl Denormalizer {
             values.push(key)?;
             values.push(Zval::from(nulls))?;
             // Without a type, PHP reports the missing argument.
-            values.push(Zval::from(optional || typed && nulls))?;
-            values.push(default)?;
+            // Null means that PHP must evaluate the default value each time.
+            values.push(match default {
+                Some(_) => Zval::from(optional || typed && nulls),
+                None => Zval::null(),
+            })?;
+            values.push(default.unwrap_or_default())?;
             crate::listener_array(&mut rows)?.push(row)?;
         }
         Ok(Some(rows))
@@ -765,10 +771,14 @@ impl Denormalizer {
         let Some(own) = self.own(&name, &declared, &context)? else {
             return Ok(None);
         };
-        let direct = direct(entry, &attribute);
+        let direct = direct(entry, &attribute)
+            && access::standard(&self.base.accessor, "writeInfoExtractor")
+            && access::writes(&self.base.accessor, &name, &attribute, "property")?;
         let mut kind = scoped(normalizer, "getType", vec![&name, &attribute])?;
         if kind.is_null() {
-            if self.ignored(entry, &attribute) {
+            if self.ignored(entry, &attribute)
+                && access::writes(&self.base.accessor, &name, &attribute, "none")?
+            {
                 let none = Zval::null();
                 return row(IGNORED, &attribute, none, false, false, own).map(Some);
             }
@@ -797,14 +807,7 @@ impl Denormalizer {
             && entry.__call.is_null()
             && entry.properties_info.get(name).is_none()
             && !written_by_method(entry, name)
-            && declared_field(&self.base.accessor, ACCESSOR, "writeInfoExtractor").is_some_and(
-                |extractor| {
-                    is(
-                        extractor,
-                        &[r"Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor"],
-                    )
-                },
-            )
+            && access::standard(&self.base.accessor, "writeInfoExtractor")
     }
 
     // Decide how to write a value before running any user code. None leaves
@@ -1133,6 +1136,8 @@ impl Denormalizer {
             let provided = row[4].bool() == Some(true);
             let value = lookup_string(entries, &row[6]).filter(|_| provided);
             let step = match value {
+                // PHP evaluates it at this point, each time.
+                None if row[8].is_null() => Some(Step::Default(copy(&name), position)),
                 Some(value) if value.is_null() && row[7].bool() == Some(true) => {
                     Some(Step::Keep(Zval::null()))
                 }
@@ -1171,8 +1176,13 @@ impl Denormalizer {
         let mut values = Vec::with_capacity(arguments.len());
         for (attribute, step, own, raw) in arguments {
             let missing = matches!(step, Step::Missing(..));
+            let default = matches!(step, Step::Default(..));
             let value = self.run(&attribute, &own, step);
-            let value = self.caught(value)?.unwrap_or(raw);
+            let value = if default {
+                value?
+            } else {
+                self.caught(value)?.unwrap_or(raw)
+            };
             match &mut named {
                 Some(_) if missing => {}
                 Some(named) => insert(named, &attribute, value)?,
@@ -1226,7 +1236,11 @@ impl Denormalizer {
             if consumed {
                 continue;
             }
-            let row = self.row(plan, class, entry, &key)?;
+            let Ok(row) = self.row(plan, class, entry, &key) else {
+                // PHP reports a wrong mapping after it has created the object.
+                drop(caught()?);
+                return Ok(None);
+            };
             let Some(row) = row.array().and_then(packed).filter(|row| row.len() == 6) else {
                 return Ok(None);
             };
@@ -1361,6 +1375,10 @@ impl Denormalizer {
                     vec![&class, &parameter, attribute, &value, &context, format],
                 )
             }
+            Step::Default(class, position) => {
+                let parameter = parameter(&reflection(&class)?, position)?;
+                call(&parameter, c"getdefaultvalue", [])
+            }
             Step::Missing(class, position) => {
                 let parameter = parameter(&reflection(&class)?, position)?;
                 let kind = call(&parameter, c"gettype", [])?;
@@ -1413,9 +1431,10 @@ impl Denormalizer {
                 }
                 Ok(result)
             }
-            step @ (Step::Property(..) | Step::Parameter(..) | Step::Missing(..)) => {
-                self.php(attribute, own, step)
-            }
+            step @ (Step::Property(..)
+            | Step::Parameter(..)
+            | Step::Missing(..)
+            | Step::Default(..)) => self.php(attribute, own, step),
             step => {
                 let nested = matches!(step, Step::Nested(..));
                 let context = self.attribute_context(attribute, own, nested)?;
@@ -1703,15 +1722,34 @@ fn describe(mut kind: Zval) -> PhpResult<Option<(i64, Zval, bool)>> {
     Ok(Some((kind, detail, nullable)))
 }
 
-// These defaults can be reused for each new instance. Enumeration cases are
-// unique and have no destructor.
-fn constant(value: &Zval) -> bool {
-    if let Some(object) = value.object() {
-        return object.get_class_entry().ce_flags & ENUM != 0;
+/// Whether the default value of a parameter is written as a value, and not as an
+/// expression that PHP evaluates for each call: it can create an object, load a
+/// class or report a deprecated constant.
+fn literal(entry: &ClassEntry, position: usize) -> bool {
+    const RECV_INIT: u8 = 64;
+    const CONSTANT_AST: u8 = 11;
+    // SAFETY: The class owns its constructor and the instructions. PHP stores the
+    // literals at a distance from the instruction on 64-bit systems.
+    unsafe {
+        let Some(method) = entry.constructor.as_ref() else {
+            return false;
+        };
+        if u32::from(method.type_) != ZEND_USER_FUNCTION || method.op_array.opcodes.is_null() {
+            return false;
+        }
+        let code =
+            std::slice::from_raw_parts(method.op_array.opcodes, method.op_array.last as usize);
+        code.iter()
+            .find(|one| one.opcode == RECV_INIT && one.op1.num as usize == position + 1)
+            .and_then(|one| {
+                let distance = one.op2.constant.cast_signed() as isize;
+                std::ptr::from_ref(one)
+                    .byte_offset(distance)
+                    .cast::<Zval>()
+                    .as_ref()
+            })
+            .is_some_and(|value| value.u1.v.type_ != CONSTANT_AST)
     }
-    value
-        .array()
-        .is_none_or(|items| visit(items, |item| constant(item.value)))
 }
 
 fn row(
@@ -1757,6 +1795,7 @@ fn direct(entry: &ClassEntry, attribute: &Zval) -> bool {
         && info.flags & blocked == 0
         && info.hooks.is_null()
         && !written_by_method(entry, attribute.str().unwrap_or_default())
+        && !access::renamed(entry, attribute.str().unwrap_or_default())
 }
 
 fn written_by_method(entry: &ClassEntry, attribute: &str) -> bool {

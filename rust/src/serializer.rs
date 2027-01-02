@@ -14,6 +14,7 @@ use std::ffi::{CStr, CString, c_char};
 use crate::registry::{caught, copy, insert, pending_exception};
 use crate::values::{Layout, declared_field, lookup_string, packed, slot, visit};
 
+mod access;
 mod attributes;
 mod csv;
 mod date;
@@ -29,6 +30,8 @@ const OBJECT: &str = r"Symfony\Component\Serializer\Normalizer\ObjectNormalizer"
 const SERIALIZER: &str = r"Symfony\Component\Serializer\Serializer";
 const METADATA: &str = r"Symfony\Component\Serializer\Mapping\AttributeMetadata";
 const ACCESSOR: &str = r"Symfony\Component\PropertyAccess\PropertyAccessor";
+/// The plans that a normalizer keeps for its classes and groups.
+const PLANS: usize = 1000;
 const DISCRIMINATOR: &str = r"Symfony\Component\Serializer\Mapping\ClassDiscriminatorMapping";
 const DATES: &str = r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer";
 const ENUMS: &str = r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer";
@@ -705,6 +708,15 @@ impl Run {
             )
             .cast_mut();
             if let Some(plans) = plans.as_mut() {
+                if plans.array().is_some_and(|plans| plans.len() > PLANS) {
+                    // As PHP does with the attributes of too many groups.
+                    let mut recent = Zval::new_array();
+                    for (key, plan) in plans.array().into_iter().flatten().skip(PLANS / 2) {
+                        let key = crate::subscriber::event_name(key)?;
+                        insert(&mut recent, &key, copy(plan))?;
+                    }
+                    *plans = recent;
+                }
                 insert(plans, key, plan)?;
             }
         }
@@ -816,6 +828,7 @@ impl Run {
         };
         let mut plan = Zval::new_array();
         let mut names = Vec::new();
+        let standard = access::standard(&self.accessor, "readInfoExtractor");
         for attribute in attributes.values() {
             let attribute = copy(attribute);
             if !attribute.is_string() {
@@ -855,10 +868,23 @@ impl Run {
             let reading = if type_property.is_string() && attribute.str() == type_property.str() {
                 copy(&type_reading)
             } else {
-                Zval::from(attribute.zend_str().is_some_and(|name| {
-                    // SAFETY: The object owns its class. No PHP code runs.
-                    !unsafe { symfony_zend_property_method(data.dereference(), name) }
-                }))
+                // The accessor reads the others, with the method that its extractor chooses.
+                let direct = standard
+                    && attribute.zend_str().is_some_and(|name| {
+                        // SAFETY: The object owns its class. No PHP code runs.
+                        !unsafe { symfony_zend_property_method(data.dereference(), name) }
+                    })
+                    && attribute.str().is_some_and(|name| {
+                        let class = data.dereference().object().map(ZendObject::get_class_entry);
+                        class.is_some_and(|class| !access::renamed(class, name))
+                    });
+                Zval::from(
+                    direct && {
+                        let class = data.dereference().object().map(ZendObject::get_class_entry);
+                        let class = class.and_then(ClassEntry::name).unwrap_or_default();
+                        access::reads(&self.accessor, &class.into_zval(false)?, &attribute)?
+                    },
+                )
             };
             names.push(copy(&name));
             for value in [attribute, name, reading, own] {
