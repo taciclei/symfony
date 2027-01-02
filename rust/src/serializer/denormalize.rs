@@ -101,6 +101,9 @@ enum Step {
     Property(Zval, Zval),
     // The same for a parameter of the constructor, given by its position.
     Parameter(Zval, Zval, usize),
+    // The error of a value that has not the scalar type of its attribute: the class,
+    // the expected types and the type of the value.
+    Wrong(Zval, Vec<String>, &'static str),
     // The error of a missing argument.
     Missing(Zval, usize),
     // A missing argument whose default value is an expression.
@@ -959,6 +962,41 @@ impl Denormalizer {
     }
 
     // The value in the type of the attribute, or None if PHP must decide.
+    // The types that an error names, and the one of the value, if PHP only compares
+    // the type of this value.
+    fn wrong(&self, row: &[Zval], value: &Zval) -> Option<(Vec<String>, &'static str)> {
+        const ENFORCEMENT: &str = "disable_type_enforcement";
+        let value = value.dereference();
+        let (detail, nullable) = (row[2].str()?, row[3].bool()?);
+        let scalar = Scalar::parse(detail).filter(|scalar| *scalar != Scalar::Mixed)?;
+        let given = match () {
+            () if value.is_null() && !nullable => "null",
+            () if value.is_bool() => "bool",
+            () if value.is_long() => "int",
+            () if value.is_double() => "float",
+            () if value.is_string() => "string",
+            () if value.is_array() => "array",
+            () => return None,
+        };
+        let filtered = self.filter && scalar == Scalar::Bool;
+        if row[0].long() != Some(SCALAR) || self.markup || self.convert || filtered {
+            return None;
+        }
+        let option = |options: &Zval| options.array()?.get(ENFORCEMENT).map(copy);
+        let free = option(&self.context)
+            .filter(|free| !free.is_null())
+            .or_else(|| option(self.base.field("defaultContext")?));
+        if free.is_some_and(|free| !free.is_null() && free.bool() != Some(false)) {
+            return None;
+        }
+        let mut types = vec![detail.to_owned()];
+        if nullable {
+            types.push("null".to_owned());
+            types.sort_unstable();
+        }
+        Some((types, given))
+    }
+
     fn scalar(&self, scalar: Scalar, value: &Zval) -> Option<Zval> {
         if scalar.accepts(value) {
             return Some(copy(value));
@@ -1179,7 +1217,10 @@ impl Denormalizer {
                     if !self.collect && !few(entries, 0, prepared) {
                         return Ok(None);
                     }
-                    Step::Parameter(copy(value), copy(&name), position)
+                    match self.wrong(row, value) {
+                        Some((types, given)) => Step::Wrong(copy(&name), types, given),
+                        None => Step::Parameter(copy(value), copy(&name), position),
+                    }
                 }
                 (None, None) if self.collect => {
                     named = Some(Zval::new_array());
@@ -1273,7 +1314,10 @@ impl Denormalizer {
                 Some(step) => step,
                 // Without the collection, PHP usually stops at this value.
                 None if !self.collect && !few(entries, position + 1, 0) => return Ok(None),
-                None => Step::Property(copy(value.dereference()), text(class)?),
+                None => match self.wrong(row, value) {
+                    Some((types, given)) => Step::Wrong(text(class)?, types, given),
+                    None => Step::Property(copy(value.dereference()), text(class)?),
+                },
             };
             writes.push(Write {
                 attribute: copy(&row[1]),
@@ -1343,6 +1387,46 @@ impl Denormalizer {
                 Ok(None)
             }
             result => result.map(Some),
+        }
+    }
+
+    // The same error as validateAndDenormalize().
+    fn mismatch(
+        &self,
+        attribute: &Zval,
+        class: &Zval,
+        types: &[String],
+        given: &str,
+    ) -> PhpResult<Zval> {
+        let attribute = attribute.str().unwrap_or_default();
+        let message = format!(
+            "The type of the \"{attribute}\" attribute for class \"{}\" must be one of \"{}\" (\"{given}\" given).",
+            class.str().unwrap_or_default(),
+            types.join("\", \""),
+        );
+        let class = ClassEntry::try_find(INVALID)
+            .ok_or_else(|| PhpException::from("Missing serializer exception."))?;
+        let error = ZendObject::new(class).into_zval(false)?;
+        let arguments = [
+            text(&message)?,
+            0_i64.into_zval(false)?,
+            Zval::null(),
+            text(given)?,
+            types.to_vec().into_zval(false)?,
+            text(&self.path(attribute))?,
+            Zval::from(false),
+        ];
+        call(&error, c"__construct", arguments)?;
+        ext_php_rs::exception::throw_object(error)?;
+        Err(PhpException::from(message))
+    }
+
+    // The path of an attribute of the current object.
+    fn path(&self, attribute: &str) -> String {
+        let path = self.context.array().and_then(|context| context.get(PATH));
+        match path.and_then(|path| path.dereference().str()) {
+            Some(path) if !matches!(path, "" | "0") => format!("{path}.{attribute}"),
+            _ => attribute.to_owned(),
         }
     }
 
@@ -1453,6 +1537,7 @@ impl Denormalizer {
                 }
                 Ok(result)
             }
+            Step::Wrong(class, types, given) => self.mismatch(attribute, &class, &types, given),
             step @ (Step::Property(..)
             | Step::Parameter(..)
             | Step::Missing(..)
