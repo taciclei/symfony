@@ -37,6 +37,7 @@ const DATES: &str = r"Symfony\Component\Serializer\Normalizer\DateTimeNormalizer
 const ENUMS: &str = r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer";
 const PROPERTY_PATH: &str = r"Symfony\Component\PropertyAccess\PropertyPath";
 const COUNTERS: &str = "circular_reference_limit_counters";
+const ATTRIBUTES: &str = "attributes";
 // Leave deeper graphs to PHP, which checks its own stack limit.
 const DEPTH: usize = 64;
 // The marks of a lazy object, in its extra flags.
@@ -273,6 +274,16 @@ fn date_options(options: &Zval) -> bool {
     })
 }
 
+// Give their chosen attributes to the children, or remove the option.
+fn limit(context: &mut Zval, attributes: Zval) -> PhpResult {
+    let name = ATTRIBUTES.into_zval(false)?;
+    if attributes.is_null() {
+        drop(crate::registry::remove(context, &name)?);
+        return Ok(());
+    }
+    insert(context, &name, attributes)
+}
+
 fn merge(context: &mut Zval, options: &Zval) -> PhpResult {
     for (name, value) in options.array().into_iter().flat_map(ZendHashTable::iter) {
         insert(
@@ -370,6 +381,97 @@ struct Options {
     skip_null: Option<bool>,
     // Whether PHP is already normalizing an object around this value.
     counters: bool,
+    // Whether an object without values stays an object.
+    preserve: bool,
+    // Whether PHP counts the depth of the attributes that have a limit.
+    depths: bool,
+    // The chosen attributes at the current level, or null without a choice.
+    // None if the context does not have this option.
+    attributes: Option<Zval>,
+    // The length of the part of the groups that is the same at each level.
+    shared: usize,
+}
+
+impl Options {
+    // The key of the plans also depends on the attributes of the level.
+    fn select(&mut self, attributes: Zval) {
+        self.groups.truncate(self.shared);
+        if let Some(chosen) = attributes.array() {
+            self.groups.push_str("\x01a");
+            visit(chosen, |entry| {
+                let value = entry.value.dereference();
+                if let Some(name) = entry.key.and_then(|key| key.as_str().ok())
+                    && !value.is_null()
+                {
+                    name_key('k', name, &mut self.groups);
+                }
+                if let Some(name) = value.str() {
+                    name_key('v', name, &mut self.groups);
+                }
+                true
+            });
+        }
+        self.attributes = Some(attributes);
+    }
+
+    // The choice for the children of an attribute, if the context has this option.
+    fn below(&self, attribute: &Zval) -> Option<Zval> {
+        let chosen = self.attributes.as_ref()?.array();
+        let below = chosen.and_then(|chosen| lookup_string(chosen, attribute));
+        Some(below.map(copy).unwrap_or_default())
+    }
+
+    // Go to the children of an attribute, and return what restores this level.
+    fn descend(&mut self, attribute: &Zval) -> Option<Zval> {
+        if self.attributes.as_ref()?.is_null() {
+            return None;
+        }
+        let below = self.below(attribute)?;
+        let level = self.attributes.take();
+        self.select(below);
+        level
+    }
+
+    fn restore(&mut self, level: Option<Zval>) {
+        if let Some(level) = level {
+            self.select(level);
+        }
+    }
+}
+
+fn name_key(kind: char, name: &str, key: &mut String) {
+    key.push(kind);
+    key.push_str(&name.len().to_string());
+    key.push(':');
+    key.push_str(name);
+}
+
+// Whether the chosen attributes are only names, at each level.
+fn selectable(attributes: &Zval, depth: usize) -> bool {
+    attributes.array().is_some_and(|attributes| {
+        visit(attributes, |entry| {
+            let value = entry.value.dereference();
+            entry.key.is_none_or(|key| key.as_str().is_ok())
+                && match kind(value) {
+                    Some(ARRAY) => depth < DEPTH && selectable(value, depth + 1),
+                    Some(_) => !value.is_string() || value.str().is_some(),
+                    None => false,
+                }
+        })
+    })
+}
+
+// Add the attributes to ignore to a key.
+fn ignored_key(names: &Zval, key: &mut String) -> bool {
+    key.push_str("\x01i");
+    names.array().is_some_and(|names| {
+        visit(names, |entry| {
+            entry.value.dereference().str().is_some_and(|name| {
+                name_key('v', name, key);
+                true
+            })
+        })
+    })
 }
 
 fn group_key(value: &Zval, key: &mut String) -> bool {
@@ -378,7 +480,7 @@ fn group_key(value: &Zval, key: &mut String) -> bool {
         group.str().is_some_and(|group| {
             key.push('\0');
             key.push_str(group);
-            !group.contains('\0')
+            !group.contains(['\0', '\x01'])
         })
     };
     match value.array() {
@@ -388,11 +490,8 @@ fn group_key(value: &Zval, key: &mut String) -> bool {
 }
 
 fn options(context: &ZendHashTable) -> Option<Options> {
-    let mut result = Options {
-        groups: String::new(),
-        skip_null: None,
-        counters: false,
-    };
+    let mut result = Options::default();
+    let mut ignored = String::new();
     let plain = visit(context, |entry| {
         let value = entry.value.dereference();
         match entry.key.and_then(|key| key.as_str().ok()) {
@@ -402,7 +501,28 @@ fn options(context: &ZendHashTable) -> Option<Options> {
                 value.is_bool()
             }
             Some("_read_attributes") => value.bool() == Some(true),
-            Some("cache_key") => value.str().is_some_and(|key| !matches!(key, "" | "0")),
+            // PHP has no key when it cannot serialize an option, such as a closure.
+            Some("cache_key") => {
+                value.bool() == Some(false)
+                    || value.str().is_some_and(|key| !matches!(key, "" | "0"))
+            }
+            Some("ignored_attributes") => ignored_key(value, &mut ignored),
+            Some(ATTRIBUTES) => {
+                result.attributes = Some(copy(value));
+                value.is_null() || selectable(value, 0)
+            }
+            Some("preserve_empty_objects") => {
+                result.preserve = value.bool() == Some(true);
+                value.is_bool() || value.is_null()
+            }
+            Some("enable_max_depth") => {
+                result.depths = value.bool() == Some(true);
+                value.is_bool() || value.is_null()
+            }
+            // PHP handles the cycles.
+            Some("circular_reference_handler") => true,
+            // A counter of an object that PHP has read.
+            Some(name) if name.starts_with("depth_") => value.is_long(),
             Some(COUNTERS) => {
                 result.counters = true;
                 value.is_array()
@@ -411,7 +531,18 @@ fn options(context: &ZendHashTable) -> Option<Options> {
             None => false,
         }
     });
-    plain.then_some(result)
+    if !plain {
+        return None;
+    }
+    result.groups.push_str(&ignored);
+    if result.depths {
+        result.groups.push_str("\x01d");
+    }
+    result.shared = result.groups.len();
+    if let Some(attributes) = result.attributes.take() {
+        result.select(attributes);
+    }
+    Some(result)
 }
 
 fn converter(value: &Zval) -> bool {
@@ -604,9 +735,13 @@ impl Run {
         }
         let name = COUNTERS.into_zval(false)?;
         let mut counters = entry(&context, COUNTERS).map_or_else(Zval::new_array, copy);
-        let mut key = entry(&context, "cache_key")
-            .and_then(Zval::string)
-            .ok_or_else(|| PhpException::from("Missing cache key."))?;
+        let key = entry(&context, "cache_key").map(copy).unwrap_or_default();
+        let cached = key.bool() != Some(false);
+        let mut key = match key.string() {
+            Some(key) => key,
+            None if !cached => String::new(),
+            None => return Err(PhpException::from("Missing cache key.")),
+        };
         for (id, attribute, own) in &self.path {
             insert(
                 &mut counters,
@@ -626,8 +761,15 @@ impl Run {
         insert(
             &mut context,
             &"cache_key".into_zval(false)?,
-            key.into_zval(false)?,
+            if cached {
+                key.into_zval(false)?
+            } else {
+                Zval::from(false)
+            },
         )?;
+        if let Some(attributes) = &self.options.attributes {
+            limit(&mut context, copy(attributes))?;
+        }
         self.inherit(&mut context)?;
         Ok(context)
     }
@@ -730,7 +872,10 @@ impl Run {
         metadata: &Zval,
         context: &Zval,
     ) -> PhpResult<Option<(Zval, Zval)>> {
-        if !is(metadata, &[METADATA]) {
+        if !is(metadata, &[METADATA])
+            || self.options.depths
+                && !declared_field(metadata, METADATA, "maxDepth").is_some_and(Zval::is_null)
+        {
             return Ok(None);
         }
         if ["normalizationContexts", "serializedPaths"]
@@ -1128,9 +1273,7 @@ impl Run {
         };
         if array.is_empty() {
             return if self.empty_as_object() {
-                let class = ClassEntry::try_find("ArrayObject")
-                    .ok_or_else(|| PhpException::from("Missing ArrayObject class."))?;
-                Ok(class.new().into_zval(false)?)
+                empty_object()
             } else if array.nNextFreeElement == i64::MIN {
                 Ok(value)
             } else {
@@ -1407,7 +1550,9 @@ impl Run {
                 last.1 = Some(copy(&row[0]));
                 last.2 = copy(&row[3]);
             }
+            let level = self.options.descend(&row[0]);
             let value = self.value(value)?;
+            self.options.restore(level);
             if !(value.is_null() && self.skips_null()) {
                 match row[1].zend_str() {
                     Some(name) => add(&mut result, Some(name), 0, value)?,
@@ -1416,6 +1561,9 @@ impl Run {
             }
         }
         self.path.pop();
+        if self.options.preserve && result.array().is_some_and(ZendHashTable::is_empty) {
+            return empty_object();
+        }
         Ok(result)
     }
 
@@ -1566,6 +1714,12 @@ fn same(left: &Zval, right: &Zval) -> bool {
         (Some(left), Some(right)) => std::ptr::eq(left, right),
         _ => false,
     }
+}
+
+fn empty_object() -> PhpResult<Zval> {
+    let class = ClassEntry::try_find("ArrayObject")
+        .ok_or_else(|| PhpException::from("Missing ArrayObject class."))?;
+    Ok(class.new().into_zval(false)?)
 }
 
 fn uninitialized() -> bool {

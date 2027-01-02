@@ -12,7 +12,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [HttpKernel](#kernel-events) | 119/121 | 2 | +29.08% | -3.47% | +75.39% |
 | [Config](#config-resources) | 80/81 | 1 | +51.41% | -2.76% | +94.59% |
 | [DependencyInjection](#compile-finalization) | 495/497 | 2 | +39.50% | -0.75% | +91.62% |
-| [Serializer](#serializer-calls) | 22/22 | 0 | +85.42% | +58.84% | +97.13% |
+| [Serializer](#serializer-calls) | 24/24 | 0 | +86.81% | +60.42% | +97.05% |
 | [Validator](#validator-calls) | 10/11 | 1 | +94.16% | -1.36% | +96.82% |
 | [PropertyAccess](#property-calls) | 3/4 | 1 | +68.47% | -0.70% | +84.84% |
 | [Yaml](#yaml-calls) | 3/4 | 1 | +48.33% | -3.08% | +97.08% |
@@ -94,7 +94,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [dispatcher-calls](#dispatcher-calls) | 2026-12-31 | [`0d40efeff9`](https://github.com/taciclei/symfony/commit/0d40efeff91a98e5b72de3eb4c4160e901848a85) | 6/6 | +5.00% |
 | [foundation-calls](#foundation-calls) | 2026-12-31 | [`0d40efeff9`](https://github.com/taciclei/symfony/commit/0d40efeff91a98e5b72de3eb4c4160e901848a85) | 20/21 | +15.73% |
 | [container-calls](#container-calls) | 2026-12-30 | [`b98046594b`](https://github.com/taciclei/symfony/commit/b98046594b1c9d99cc0fb624c99162ee69a22e83) | 1/1 | +21.71% |
-| [serializer-calls](#serializer-calls) | 2027-01-02 | [`27b46bdd30`](https://github.com/taciclei/symfony/commit/27b46bdd3008ac2fc9079556aaa7f540fab2aa33) | 22/22 | +85.42% |
+| [serializer-calls](#serializer-calls) | 2027-01-02 | [`7d4dff1233`](https://github.com/taciclei/symfony/commit/7d4dff123308e94ee62b29195279ec385b409a93) | 24/24 | +86.81% |
 | [validator-calls](#validator-calls) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 10/11 | +94.16% |
 | [property-calls](#property-calls) | 2026-12-31 | [`0d40efeff9`](https://github.com/taciclei/symfony/commit/0d40efeff91a98e5b72de3eb4c4160e901848a85) | 3/4 | +68.47% |
 | [yaml-calls](#yaml-calls) | 2026-12-31 | [`0d40efeff9`](https://github.com/taciclei/symfony/commit/0d40efeff91a98e5b72de3eb4c4160e901848a85) | 3/4 | +48.33% |
@@ -3196,35 +3196,37 @@ DependencyInjection · 2026-12-30 · [`b98046594b`](https://github.com/taciclei/
 
 ### serializer-calls
 
-Serializer · 2027-01-02 · [`27b46bdd30`](https://github.com/taciclei/symfony/commit/27b46bdd3008ac2fc9079556aaa7f540fab2aa33) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/serializer-calls.json)
+Serializer · 2027-01-02 · [`7d4dff1233`](https://github.com/taciclei/symfony/commit/7d4dff123308e94ee62b29195279ec385b409a93) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/serializer-calls.json)
 
 <details>
-<summary>All 22 cases, slowest relative results first</summary>
+<summary>All 24 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| denormalizeErrors3 | 19,161.617 | 19,259.417 | 7,886.567 | +58.84% | 11/11 |
-| denormalizeValues20 | 129,932.917 | 128,635.958 | 40,270.958 | +69.01% | 11/11 |
-| messageStampsDecode | 32,966.363 | 32,865.029 | 8,639.904 | +73.79% | 11/11 |
-| denormalizeUntyped20 | 90,025.583 | 88,452.333 | 23,097.500 | +74.34% | 11/11 |
-| csvEncode100 | 84,835.458 | 85,751.500 | 21,140.917 | +75.08% | 11/11 |
-| messageEncode | 4,654.212 | 4,623.363 | 1,097.446 | +76.42% | 11/11 |
-| csvDecode100 | 95,086.250 | 95,049.458 | 22,411.500 | +76.43% | 11/11 |
-| messageStampsEncode | 11,772.421 | 11,547.433 | 2,633.387 | +77.63% | 11/11 |
-| messageDecode | 12,469.854 | 12,425.646 | 2,547.667 | +79.57% | 11/11 |
-| deserializeObject | 22,239.721 | 22,165.013 | 3,770.204 | +83.05% | 11/11 |
-| serializeArrays20 | 14,918.583 | 14,851.667 | 2,293.667 | +84.63% | 11/11 |
-| normalizeValues100 | 131,029.166 | 129,200.542 | 18,076.000 | +86.20% | 11/11 |
-| deserializeList20 | 228,105.583 | 228,559.375 | 28,938.292 | +87.31% | 11/11 |
-| denormalizeTypes20 | 260,952.541 | 261,746.250 | 28,103.958 | +89.23% | 11/11 |
-| xmlDecode100 | 681,571.375 | 680,429.084 | 69,138.000 | +89.86% | 11/11 |
-| denormalizePaths20 | 303,153.000 | 302,200.542 | 30,388.541 | +89.98% | 11/11 |
-| serializeObject | 11,009.375 | 10,874.712 | 925.021 | +91.60% | 11/11 |
-| normalizeGetters20 | 120,266.291 | 119,027.833 | 6,897.333 | +94.26% | 11/11 |
-| xmlEncode100 | 593,869.542 | 594,645.541 | 33,878.167 | +94.30% | 11/11 |
-| normalizeTypes20 | 84,079.708 | 82,858.917 | 4,572.959 | +94.56% | 11/11 |
-| normalizePaths20 | 147,207.541 | 144,518.083 | 5,527.917 | +96.24% | 11/11 |
-| serializeList20 | 208,909.459 | 207,136.250 | 6,006.125 | +97.13% | 11/11 |
+| denormalizeErrors3 | 19,511.450 | 19,566.333 | 7,723.517 | +60.42% | 11/11 |
+| denormalizeValues20 | 129,572.708 | 128,608.125 | 40,412.583 | +68.81% | 11/11 |
+| messageStampsDecode | 32,833.125 | 32,804.708 | 8,687.017 | +73.54% | 11/11 |
+| denormalizeUntyped20 | 89,148.208 | 88,372.958 | 23,239.042 | +73.93% | 11/11 |
+| csvEncode100 | 84,484.667 | 85,664.459 | 20,890.833 | +75.27% | 11/11 |
+| csvDecode100 | 94,686.916 | 94,964.417 | 22,413.375 | +76.33% | 11/11 |
+| messageEncode | 4,619.283 | 4,569.904 | 1,087.817 | +76.45% | 11/11 |
+| messageStampsEncode | 11,684.475 | 11,543.358 | 2,608.692 | +77.67% | 11/11 |
+| messageDecode | 12,411.333 | 12,336.650 | 2,547.392 | +79.48% | 11/11 |
+| deserializeObject | 22,119.233 | 22,025.421 | 3,888.500 | +82.42% | 11/11 |
+| serializeArrays20 | 14,825.666 | 14,735.667 | 2,240.625 | +84.89% | 11/11 |
+| normalizeValues100 | 130,526.792 | 127,995.667 | 17,686.000 | +86.45% | 11/11 |
+| deserializeList20 | 228,044.209 | 226,224.291 | 29,262.250 | +87.17% | 11/11 |
+| populateObject | 23,361.625 | 23,338.971 | 2,990.554 | +87.20% | 11/11 |
+| denormalizeTypes20 | 261,254.041 | 260,227.125 | 27,959.416 | +89.30% | 11/11 |
+| xmlDecode100 | 677,467.000 | 677,066.792 | 69,261.084 | +89.78% | 11/11 |
+| denormalizePaths20 | 300,305.292 | 300,888.792 | 30,414.667 | +89.87% | 11/11 |
+| serializeObject | 10,944.392 | 10,812.812 | 920.962 | +91.59% | 11/11 |
+| normalizeGetters20 | 119,698.959 | 118,211.542 | 6,955.375 | +94.19% | 11/11 |
+| xmlEncode100 | 590,321.417 | 592,662.875 | 33,838.167 | +94.27% | 11/11 |
+| normalizeTypes20 | 82,913.208 | 82,690.791 | 4,635.459 | +94.41% | 11/11 |
+| chosenAttributes20 | 129,237.959 | 128,198.958 | 6,650.542 | +94.85% | 11/11 |
+| normalizePaths20 | 145,504.250 | 144,393.084 | 5,622.000 | +96.14% | 11/11 |
+| serializeList20 | 207,376.083 | 205,756.250 | 6,113.709 | +97.05% | 11/11 |
 
 </details>
 

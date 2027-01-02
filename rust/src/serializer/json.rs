@@ -305,7 +305,7 @@ struct Writer<'a> {
     /// The arrays and objects around the current value.
     level: i64,
     /// The classes of the items of a list.
-    classes: Vec<(*const ClassEntry, Known)>,
+    classes: Vec<(*const ClassEntry, usize, Known)>,
     /// The memory for the values of the next objects.
     spare: Vec<Vec<(usize, Zval)>>,
 }
@@ -364,10 +364,10 @@ impl Writer<'_> {
         let class = value
             .object()
             .map_or(std::ptr::null_mut(), |object| object.ce);
-        let Some((_, known)) = self
+        let Some((_, _, known)) = self
             .classes
             .iter()
-            .find(|(known, _)| std::ptr::eq(*known, class))
+            .find(|(known, level, _)| std::ptr::eq(*known, class) && *level == self.level_of())
         else {
             return Ok(false);
         };
@@ -409,8 +409,17 @@ impl Writer<'_> {
             && let Some(object) = value.object()
             && let Some(known) = known(object)
         {
-            self.classes.push((object.ce, known));
+            self.classes.push((object.ce, self.level_of(), known));
         }
+    }
+
+    /// The chosen attributes, which the context keeps: the plan of a class
+    /// depends on them.
+    fn level_of(&self) -> usize {
+        let chosen = self.run.options.attributes.as_ref();
+        chosen
+            .and_then(Zval::array)
+            .map_or(0, |chosen| std::ptr::from_ref(chosen).addr())
     }
 
     fn date(&mut self, text: &[u8; date::LENGTH]) {
@@ -659,7 +668,10 @@ impl Writer<'_> {
                     last.1 = Some(copy(&row[0]));
                     last.2 = copy(&row[3]);
                 }
-                self.value(value)?
+                let level = self.run.options.descend(&row[0]);
+                let null = self.value(value)?;
+                self.run.options.restore(level);
+                null
             };
             if null && self.run.skips_null() {
                 self.text.truncate(before);
@@ -671,10 +683,18 @@ impl Writer<'_> {
         self.level -= 1;
         let empty = self.text.len() == start;
         if let Some(last) = self.text.last_mut() {
-            *last = if empty { b'[' } else { b'}' };
+            *last = match (empty, self.run.options.preserve) {
+                (true, false) => b'[',
+                (true, true) => b'{',
+                _ => b'}',
+            };
         }
         if empty {
-            self.text.push(b']');
+            self.text.push(if self.run.options.preserve {
+                b'}'
+            } else {
+                b']'
+            });
         }
         values.clear();
         // The end of a value can run a destructor.
