@@ -47,6 +47,8 @@ jobs:
           python3 rust/tools/fetch-baseline.py
           commit=$(python3 -c 'import json; print(json.load(open("rust/baseline.json"))["commit"])')
           git worktree add --detach "$RUNNER_TEMP/symfony" "$commit"
+          # Composer refuses this one for its security advisories, and the shop does not use it.
+          composer remove --dev --no-update --working-dir="$RUNNER_TEMP/symfony" predis/predis
           composer install --working-dir="$RUNNER_TEMP/symfony" --no-interaction --no-progress
       - name: Install MariaDB
         run: |
