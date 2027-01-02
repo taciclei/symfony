@@ -39,7 +39,7 @@ pub(super) fn luhn(text: &[u8]) -> Result<(), &'static str> {
             }
         })
         .sum();
-    if sum == 0 || sum % 10 != 0 {
+    if sum == 0 || !sum.is_multiple_of(10) {
         return Err("4d760774-3f50-4cd5-a6d5-b10a3299d8d3");
     }
     Ok(())
@@ -61,11 +61,14 @@ fn constant<'a>(class: &str, name: &str) -> Option<&'a ZendHashTable> {
     }
 }
 
+/// Whether a part of a format accepts a byte.
+type Test = fn(&u8) -> bool;
+
 /// Whether the text has this format: `\d{2}`, `[A-Z]{4}`, `[\dA-Z]{2}` and plain
 /// characters. None for another pattern.
 fn matches(mut format: &[u8], mut text: &[u8]) -> Option<bool> {
     while let Some(&first) = format.first() {
-        let classes: [(&[u8], fn(&u8) -> bool); 3] = [
+        let classes: [(&[u8], Test); 3] = [
             (br"\d{", u8::is_ascii_digit),
             (b"[A-Z]{", u8::is_ascii_uppercase),
             (br"[\dA-Z]{", |byte| {
@@ -226,7 +229,7 @@ fn isbn13(text: &[u8]) -> Result<(), &'static str> {
         .enumerate()
         .map(|(index, digit)| u32::from(digit - b'0') * if index % 2 == 0 { 1 } else { 3 })
         .sum();
-    if sum % 10 == 0 {
+    if sum.is_multiple_of(10) {
         Ok(())
     } else {
         Err(WRONG_SUM)

@@ -42,15 +42,20 @@ pub(super) enum Names {
 /// The default locale chooses the files that PHP reads.
 type Question = (Names, Vec<u8>, Vec<u8>);
 
+/// The codes of a list, or None for a list that PHP cannot give.
+type Codes = Option<HashSet<Vec<u8>>>;
+
+/// None for a question that PHP cannot answer.
+type Answers = HashMap<Question, Option<bool>>;
+
 enum Wanted {
     List(List),
     Name(Question),
 }
 
 thread_local! {
-    /// None for a list that PHP cannot give.
-    static LISTS: RefCell<HashMap<List, Option<HashSet<Vec<u8>>>>> = RefCell::new(HashMap::new());
-    static NAMES: RefCell<HashMap<Question, Option<bool>>> = RefCell::new(HashMap::new());
+    static LISTS: RefCell<HashMap<List, Codes>> = RefCell::new(HashMap::new());
+    static NAMES: RefCell<Answers> = RefCell::new(HashMap::new());
     static WANTED: RefCell<Vec<Wanted>> = const { RefCell::new(Vec::new()) };
     /// A request that only checks one code does not need any list.
     static MISSED: Cell<bool> = const { Cell::new(false) };
@@ -171,7 +176,7 @@ fn read(codes: &Zval, all: &mut HashSet<Vec<u8>>) -> Option<()> {
 }
 
 impl List {
-    fn load(&self) -> Option<HashSet<Vec<u8>>> {
+    fn load(&self) -> Codes {
         let mut all = HashSet::new();
         match self {
             Self::Countries(long, assigned) => {
