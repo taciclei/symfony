@@ -95,7 +95,9 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Validator | Validate an array with `Collection` | 19.0 | 18.9 | 1.29 | 93% |
 | ObjectMapper | Map 100 objects | 1,178 | 1,064 | 157 | 87% |
 | PropertyAccess | Read a nested property | 0.94 | 0.90 | 0.15 | 84% |
-| Yaml | Parse a file of 20 services | 605 | 602 | 17.7 | 97% |
+| Yaml | Parse a file of 20 services | 571 | 570 | 17.9 | 97% |
+| Yaml | Parse the same file with a named service | 574 | 573 | 18.0 | 97% |
+| Yaml | Parse a file with a block of text | 20.6 | 20.4 | 1.09 | 95% |
 | JsonPath | Filter 100 items | 434 | 433 | 82.2 | 81% |
 | JsonStreamer | Read a list of 1,000 objects | 11,631 | 12,208 | 5,271 | 55% |
 | JsonStreamer | Write a list of 1,000 objects | 411 | 413 | 130 | 68% |
@@ -109,7 +111,7 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Routing | Match a route in a deep tree | 3.36 | – | 0.30 | 91% |
 | Config | Validate a mixed configuration tree | 2.94 | – | 0.55 | 81% |
 
-These calls were chosen as common uses. All 2,704 measured cases, including the slower ones:
+These calls were chosen as common uses. All 2,705 measured cases, including the slower ones:
 
 | Component | Faster cases | Slower cases | Median time saved |
 | --- | ---: | ---: | ---: |
@@ -122,7 +124,7 @@ These calls were chosen as common uses. All 2,704 measured cases, including the 
 | [Serializer](rust/PERFORMANCE.md#serializer-calls) | 27 of 27 | 0 | 87% |
 | [Validator](rust/PERFORMANCE.md#validator-calls) | 12 of 12 | 0 | 94% |
 | [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 3 of 4 | 1 | 68% |
-| [Yaml](rust/PERFORMANCE.md#yaml-calls) | 3 of 4 | 1 | 48% |
+| [Yaml](rust/PERFORMANCE.md#yaml-calls) | 4 of 5 | 1 | 95% |
 | [JsonPath](rust/PERFORMANCE.md#json-path-calls) | 8 of 8 | 0 | 69% |
 | [JsonStreamer](rust/PERFORMANCE.md#json-streamer-calls) | 9 of 9 | 0 | 51% |
 | [Mime](rust/PERFORMANCE.md#mime-calls) | 5 of 5 | 0 | 39% |
@@ -130,7 +132,7 @@ These calls were chosen as common uses. All 2,704 measured cases, including the 
 | [ObjectMapper](rust/PERFORMANCE.md#object-mapper-calls) | 7 of 7 | 0 | 86% |
 | [Uid](rust/PERFORMANCE.md#uid-calls) | 8 of 8 | 0 | 80% |
 
-The slowest results are a controller without arguments (4% more time, or 4 ns), a YAML text that the original parser must read (3%) and writing the metadata of configuration resources (3%). Starting a kernel with PHP-FPM took between 3% less and 10% more time in three runs of the same code, on a busy computer. Rare calls outside this table are also slower: a listener that throws, and a child of `Request` or `HeaderBag` that overrides a method that Rust reads.
+The slowest results are a controller without arguments (4% more time, or 4 ns) and writing the metadata of configuration resources (3%). Starting a kernel with PHP-FPM took between 3% less and 10% more time in three runs of the same code, on a busy computer. Rare calls outside this table are also slower: a listener that throws, and a child of `Request` or `HeaderBag` that overrides a method that Rust reads.
 
 ### Latest changes
 

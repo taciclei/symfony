@@ -15,7 +15,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [Serializer](#serializer-calls) | 27/27 | 0 | +87.37% | +59.19% | +97.02% |
 | [Validator](#validator-calls) | 12/12 | 0 | +94.09% | +72.34% | +96.59% |
 | [PropertyAccess](#property-calls) | 3/4 | 1 | +68.47% | -0.70% | +84.84% |
-| [Yaml](#yaml-calls) | 3/4 | 1 | +48.33% | -3.08% | +97.08% |
+| [Yaml](#yaml-calls) | 4/5 | 1 | +94.69% | -0.42% | +96.87% |
 | [JsonPath](#json-path-calls) | 8/8 | 0 | +68.62% | +1.51% | +86.69% |
 | [JsonStreamer](#json-streamer-calls) | 9/9 | 0 | +51.40% | +2.29% | +68.28% |
 | [Mime](#mime-calls) | 5/5 | 0 | +39.00% | +22.93% | +91.47% |
@@ -97,7 +97,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [serializer-calls](#serializer-calls) | 2027-01-02 | [`85b2b7dfbc`](https://github.com/taciclei/symfony/commit/85b2b7dfbcd8becc455917bf014eb51d1e70f4fe) | 27/27 | +87.37% |
 | [validator-calls](#validator-calls) | 2027-01-02 | [`301f17dacc`](https://github.com/taciclei/symfony/commit/301f17dacc9ddd2689840f67db4e85bdb68cbb93) | 12/12 | +94.09% |
 | [property-calls](#property-calls) | 2026-12-31 | [`0d40efeff9`](https://github.com/taciclei/symfony/commit/0d40efeff91a98e5b72de3eb4c4160e901848a85) | 3/4 | +68.47% |
-| [yaml-calls](#yaml-calls) | 2026-12-31 | [`0d40efeff9`](https://github.com/taciclei/symfony/commit/0d40efeff91a98e5b72de3eb4c4160e901848a85) | 3/4 | +48.33% |
+| [yaml-calls](#yaml-calls) | 2027-01-02 | [`7b066000cf`](https://github.com/taciclei/symfony/commit/7b066000cfffc9e1c4b70c1f0af6d0e6a57eb36a) | 4/5 | +94.69% |
 | [json-path-calls](#json-path-calls) | 2026-12-27 | [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) | 8/8 | +68.62% |
 | [json-streamer-calls](#json-streamer-calls) | 2026-12-28 | [`fbddfe7693`](https://github.com/taciclei/symfony/commit/fbddfe769323ce8d5a0a0c0ebc17ff0f6e25c0da) | 9/9 | +51.40% |
 | [mime-calls](#mime-calls) | 2026-12-27 | [`00ae85efd8`](https://github.com/taciclei/symfony/commit/00ae85efd84aabf7dbdc4f4605e86eec63be5bba) | 5/5 | +39.00% |
@@ -3275,17 +3275,18 @@ PropertyAccess · 2026-12-31 · [`0d40efeff9`](https://github.com/taciclei/symfo
 
 ### yaml-calls
 
-Yaml · 2026-12-31 · [`0d40efeff9`](https://github.com/taciclei/symfony/commit/0d40efeff91a98e5b72de3eb4c4160e901848a85) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/yaml-calls.json)
+Yaml · 2027-01-02 · [`7b066000cf`](https://github.com/taciclei/symfony/commit/7b066000cfffc9e1c4b70c1f0af6d0e6a57eb36a) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/yaml-calls.json)
 
 <details>
-<summary>All 4 cases, slowest relative results first</summary>
+<summary>All 5 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| parseText | 21,290.575 | 21,346.967 | 21,945.908 | -3.08% | 4/11 |
-| dumpServices20 | 191,251.500 | 192,326.000 | 188,091.084 | +1.65% | 9/11 |
-| parseInline | 15,802.658 | 15,072.462 | 789.621 | +95.00% | 11/11 |
-| parseServices20 | 605,434.082 | 601,880.500 | 17,652.668 | +97.08% | 11/11 |
+| dumpServices20 | 181,211.000 | 183,245.500 | 181,975.584 | -0.42% | 3/11 |
+| parseInline | 14,361.267 | 14,403.667 | 820.837 | +94.28% | 11/11 |
+| parseText | 20,558.708 | 20,412.450 | 1,091.858 | +94.69% | 11/11 |
+| parseNamedServices20 | 573,519.750 | 573,059.168 | 18,045.250 | +96.85% | 11/11 |
+| parseServices20 | 571,155.334 | 569,969.500 | 17,890.166 | +96.87% | 11/11 |
 
 </details>
 
