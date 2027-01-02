@@ -82,6 +82,23 @@ final class ApiPrice
     }
 }
 
+final class ApiAddress
+{
+    public string $city = '';
+    public ?self $billing = null;
+    private string $street = '';
+
+    public function setStreet(string $street): void
+    {
+        $this->street = $street;
+    }
+
+    public function getStreet(): string
+    {
+        return $this->street;
+    }
+}
+
 final class ApiProduct
 {
     /** @param string[] $tags */
@@ -390,10 +407,17 @@ if ('serializer' === $group) {
     $accessor = PropertyAccess::createPropertyAccessor();
     $product = new ApiProduct(1, 'Product', new ApiPrice(100, 'EUR'), new DateTimeImmutable('@0'), ['new', 'sale']);
     $nested = ['items' => [['name' => 'first'], ['name' => 'second']]];
+    $address = new ApiAddress();
+    $address->billing = new ApiAddress();
     $cases = [
         'readProperty' => [1, static fn () => $accessor->getValue($product, 'name')],
         'readNested' => [1, static fn () => $accessor->getValue($product, 'price.currency')],
         'readIndex' => [1, static fn () => $accessor->getValue($nested, '[items][1][name]')],
+        'readable' => [1, static fn () => $accessor->isReadable($product, 'price.currency')],
+        'writeProperty' => [1, static fn () => $accessor->setValue($address, 'city', 'Paris')],
+        'writeSetter' => [1, static fn () => $accessor->setValue($address, 'street', 'Main street')],
+        'writeNested' => [1, static fn () => $accessor->setValue($address, 'billing.city', 'Lyon')],
+        'writeKey' => [1, static fn () => $accessor->setValue($nested, '[items][new]', 'third')],
         'parsePath' => [1, static fn () => new PropertyPath('items[1].price.amount')],
     ];
 } elseif ('json-path' === $group) {

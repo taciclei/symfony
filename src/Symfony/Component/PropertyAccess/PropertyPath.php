@@ -92,6 +92,15 @@ class PropertyPath implements \IteratorAggregate, PropertyPathInterface
         }
 
         $this->pathAsString = $propertyPath;
+
+        static $native = \function_exists('symfony_rust_path_parts');
+        if ($native && null !== $parts = symfony_rust_path_parts($propertyPath)) {
+            [$this->elements, $this->elementPositions, $this->isIndex, $this->isNullSafe] = $parts;
+            $this->length = \count($this->elements);
+
+            return;
+        }
+
         $position = 0;
         $remaining = $propertyPath;
 

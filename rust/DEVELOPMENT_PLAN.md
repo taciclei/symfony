@@ -982,6 +982,19 @@ run when Rust hands a read over, except the `__toString()` of a path class that
 overrides it, whose text PHP then reuses. CPU instructions per call on macOS
 arm64 with PHP 8.5.6:
 
+`PropertyAccessor::setValue()` and `new PropertyPath()` also use
+[Rust](src/property_access/write.rs). Rust writes public properties whose type
+accepts the value as it is, including behind other objects. For a setter or an
+array with one or two keys, it only returns the name or the keys and PHP makes
+the write, so that errors keep their trace. Adders and removers, arrays as
+values of an object, dates, conversions, hooks, lazy objects and the first write
+of each name stay in PHP. So do paths with a backslash or a line break.
+`isReadable()` uses the native read once the accessor knows the path. A negative
+answer takes about 5% longer. A local comparison of 480,000 random writes found
+the same values, errors and destructor order. Only the line number in messages
+of PHP that quote `PropertyAccessor.php` differs. The
+[tests](tests/PropertyPathWriteTest.php) run on both backends.
+
 | Read | Original Symfony | Extension before | Extension now | Without extension |
 | --- | ---: | ---: | ---: | ---: |
 | Public property | 3,402 | 3,410 | 1,634 | 3,397 |
