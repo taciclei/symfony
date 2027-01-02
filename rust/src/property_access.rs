@@ -8,6 +8,8 @@ use crate::values::{Layout, declared_field, lookup_string, private_offset, slot,
 use ext_php_rs::zend::ClassEntry;
 use std::cell::Cell;
 
+mod write;
+
 const PATH: &str = r"Symfony\Component\PropertyAccess\PropertyPath";
 const ACCESS: &str = r"Symfony\Component\PropertyInfo\PropertyReadInfo";
 
@@ -17,8 +19,8 @@ thread_local! {
     static PATH_LAYOUT: Cell<Layout<1>> = const { Cell::new(Layout::EMPTY) };
     static ACCESS_LAYOUT: Cell<Layout<3>> = const { Cell::new(Layout::EMPTY) };
     // The class of the last accessor, and the offsets of the fields below.
-    static ACCESSOR_FIELDS: Cell<(*const ClassEntry, [usize; 3])> =
-        const { Cell::new((std::ptr::null(), [0; 3])) };
+    static ACCESSOR_FIELDS: Cell<(*const ClassEntry, [usize; 4])> =
+        const { Cell::new((std::ptr::null(), [0; 4])) };
     // What the methods of the last accesses return.
     static METHODS: Table = const { [const { Cell::new(Name::EMPTY) }; 64] };
     // The last paths that need PHP code, with one of the answers below.
@@ -33,7 +35,8 @@ thread_local! {
 pub(crate) fn reset() {
     PATH_LAYOUT.set(Layout::EMPTY);
     ACCESS_LAYOUT.set(Layout::EMPTY);
-    ACCESSOR_FIELDS.set((std::ptr::null(), [0; 3]));
+    ACCESSOR_FIELDS.set((std::ptr::null(), [0; 4]));
+    write::reset();
     // Most requests never read a property path.
     if !WRITTEN.replace(false) {
         return;
@@ -52,7 +55,12 @@ pub(crate) fn reset() {
     });
 }
 
-const FIELDS: [&str; 3] = ["readPropertyCache", "ignoreInvalidIndices", "wildcardReads"];
+const FIELDS: [&str; 4] = [
+    "readPropertyCache",
+    "ignoreInvalidIndices",
+    "wildcardReads",
+    "writePropertyCache",
+];
 
 /// Only PHP can follow this path.
 const PATH_IN_PHP: i64 = 0;
@@ -255,6 +263,8 @@ struct Rules<'a> {
     keys_can_miss: bool,
     /// `[*]` gives all the items.
     wildcards: bool,
+    /// What the accessor knows to write.
+    mutators: &'a ZendHashTable,
 }
 
 /// The value of a key that PHP can convert to an integer.
@@ -387,6 +397,7 @@ pub fn symfony_rust_read_path(root: &Zval, path: &Zval, cache: &Zval) -> Option<
         cache: cache.dereference().array()?,
         keys_can_miss: false,
         wildcards: false,
+        mutators: cache.dereference().array()?,
     };
     // The accessor can expand the wildcards.
     let text = path.zend_str()?.as_bytes();
@@ -410,16 +421,18 @@ fn resolved(accessor: &Zval) -> Option<Rules<'_>> {
     }
     // SAFETY: The offsets belong to this class. A lazy object has undefined
     // slots, which are not arrays.
-    let [cache, keys_can_miss, wildcards] = offsets.map(|offset| unsafe { slot(object, offset) });
+    let [cache, keys_can_miss, wildcards, mutators] =
+        offsets.map(|offset| unsafe { slot(object, offset) });
     Some(Rules {
         cache: cache.array()?,
         keys_can_miss: keys_can_miss.bool() == Some(true),
         wildcards: wildcards.bool() != Some(false),
+        mutators: mutators.array()?,
     })
 }
 
 #[cold]
-fn locate(object: &ZendObject) -> Option<[usize; 3]> {
+fn locate(object: &ZendObject) -> Option<[usize; 4]> {
     // SAFETY: A live object keeps its class, and each class its parent and its
     // name.
     let offsets = unsafe {
@@ -428,7 +441,7 @@ fn locate(object: &ZendObject) -> Option<[usize; 3]> {
         while owner.name.as_ref()?.as_bytes() != ACCESSOR {
             owner = owner.__bindgen_anon_1.parent.as_ref()?;
         }
-        let mut offsets = [0; 3];
+        let mut offsets = [0; 4];
         for (offset, name) in offsets.iter_mut().zip(FIELDS) {
             *offset = private_offset(class, owner, name)?;
         }
@@ -804,5 +817,5 @@ pub(crate) fn register_direct() -> i32 {
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module.function(wrap_function!(symfony_rust_read_path))
+    write::register(module.function(wrap_function!(symfony_rust_read_path)))
 }

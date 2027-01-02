@@ -129,6 +129,36 @@ class PropertyAccessor implements PropertyAccessorInterface
 
     public function setValue(object|array &$objectOrArray, string|PropertyPathInterface $propertyPath, mixed $value): void
     {
+        static $native = \function_exists('symfony_rust_write_value');
+        if ($native && (!\is_array($value) || \is_array($objectOrArray)) && false !== $name = symfony_rust_write_value($this, $objectOrArray, $propertyPath, $value)) {
+            if (true === $name) {
+                return;
+            }
+            if (\is_array($objectOrArray)) {
+                if (\is_string($name)) {
+                    $objectOrArray[$name] = $value;
+                } else {
+                    $objectOrArray[$name[0]][$name[1]] = $value;
+                }
+
+                return;
+            }
+
+            try {
+                if (\is_string($name)) {
+                    $objectOrArray->$name($value);
+                } else {
+                    $name[0]->{$name[1]}($value);
+                }
+
+                return;
+            } catch (\TypeError $e) {
+                self::throwInvalidArgumentException($e->getMessage(), $e->getTrace(), 0, $propertyPath, $e);
+                // It wasn't thrown in this class so rethrow it
+                throw $e;
+            }
+        }
+
         if (\is_object($objectOrArray) && (\is_string($propertyPath) || $propertyPath instanceof PropertyPath) && (false === strpbrk((string) $propertyPath, '.[') || $objectOrArray instanceof \stdClass && property_exists($objectOrArray, $propertyPath))) {
             $zval = [
                 self::VALUE => $objectOrArray,
@@ -230,6 +260,15 @@ class PropertyAccessor implements PropertyAccessorInterface
 
     public function isReadable(object|array $objectOrArray, string|PropertyPathInterface $propertyPath): bool
     {
+        static $native = \function_exists('symfony_rust_get_value');
+        if ($native && (!\is_string($propertyPath) || isset($this->propertyPathCache[$propertyPath])) && !$objectOrArray instanceof \stdClass) {
+            $value = symfony_rust_get_value($this, $objectOrArray, $propertyPath);
+            // these values mean that PHP must read the path
+            if (\PHP_INT_MIN !== $value && $value !== $this && $value !== $objectOrArray) {
+                return true;
+            }
+        }
+
         if (!$propertyPath instanceof PropertyPathInterface) {
             $propertyPath = $this->getPropertyPath($propertyPath);
         }
@@ -662,7 +701,7 @@ class PropertyAccessor implements PropertyAccessorInterface
                 $object->$property = $value;
             } elseif (!$this->ignoreInvalidProperty) {
                 if ($mutator->hasErrors()) {
-                    throw new NoSuchPropertyException(implode('. ', array_map(static fn (string $error): string => rtrim($error, '.'), $mutator->getErrors())).'.');
+                    throw new NoSuchPropertyException(implode('. ', \array_map(static fn (string $error): string => rtrim($error, '.'), $mutator->getErrors())).'.');
                 }
 
                 throw new NoSuchPropertyException(\sprintf('Could not determine access type for property "%s" in class "%s".', $property, get_debug_type($object)));

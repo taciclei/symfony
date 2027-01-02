@@ -3787,6 +3787,23 @@ function symfony_rust_get_value(object $accessor, #[SensitiveParameter] object|a
 }
 
 /**
+ * @return array{list<string>, list<int>, list<bool>, list<bool>}|null
+ */
+function symfony_rust_path_parts(string $path): ?array
+{
+}
+
+/**
+ * Returns true after a write, false when PHP must do everything, or the name of the method to call or of the key to write.
+ * Returns an array for an object and its method, or for two keys.
+ *
+ * @return array{object|string, string}|string|bool
+ */
+function symfony_rust_write_value(object $accessor, #[SensitiveParameter] object|array $root, #[SensitiveParameter] mixed $path, #[SensitiveParameter] mixed $value): array|string|bool
+{
+}
+
+/**
  * Returns the value, or an object and the name that readProperty() must read, or null when PHP must follow the path.
  *
  * @return array{0: mixed, 1?: string}|null

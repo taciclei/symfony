@@ -94,7 +94,8 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Validator | Validate a basket of 50 lines and its callback | 248 | 249 | 12.6 | 95% |
 | Validator | Validate an array with `Collection` | 19.0 | 18.9 | 1.29 | 93% |
 | ObjectMapper | Map 100 objects | 1,178 | 1,064 | 157 | 87% |
-| PropertyAccess | Read a nested property | 0.94 | 0.90 | 0.15 | 84% |
+| PropertyAccess | Read a nested property | 0.95 | 0.91 | 0.15 | 84% |
+| PropertyAccess | Write a nested property | 1.15 | 1.15 | 0.22 | 81% |
 | Yaml | Parse a file of 20 services | 571 | 570 | 17.9 | 97% |
 | Yaml | Parse the same file with a named service | 574 | 573 | 18.0 | 97% |
 | Yaml | Parse a file with a block of text | 20.6 | 20.4 | 1.09 | 95% |
@@ -113,7 +114,7 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Routing | Match a route in a deep tree | 3.36 | – | 0.30 | 91% |
 | Config | Validate a mixed configuration tree | 2.94 | – | 0.55 | 81% |
 
-These calls were chosen as common uses. All 2,710 measured cases, including the slower ones:
+These calls were chosen as common uses. All 2,715 measured cases, including the slower ones:
 
 | Component | Faster cases | Slower cases | Median time saved |
 | --- | ---: | ---: | ---: |
@@ -125,7 +126,7 @@ These calls were chosen as common uses. All 2,710 measured cases, including the 
 | [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 39% |
 | [Serializer](rust/PERFORMANCE.md#serializer-calls) | 27 of 27 | 0 | 87% |
 | [Validator](rust/PERFORMANCE.md#validator-calls) | 12 of 12 | 0 | 94% |
-| [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 3 of 4 | 1 | 68% |
+| [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 9 of 9 | 0 | 67% |
 | [Yaml](rust/PERFORMANCE.md#yaml-calls) | 4 of 5 | 1 | 95% |
 | [JsonPath](rust/PERFORMANCE.md#json-path-calls) | 8 of 8 | 0 | 69% |
 | [JsonStreamer](rust/PERFORMANCE.md#json-streamer-calls) | 9 of 9 | 0 | 51% |
