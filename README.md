@@ -100,7 +100,7 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Routing | Match a route in a deep tree | 3.36 | – | 0.30 | 91% |
 | Config | Validate a mixed configuration tree | 2.94 | – | 0.55 | 81% |
 
-These calls were chosen as common uses. All 2,696 measured cases, including the slower ones:
+These calls were chosen as common uses. All 2,697 measured cases, including the slower ones:
 
 | Component | Faster cases | Slower cases | Median time saved |
 | --- | ---: | ---: | ---: |
@@ -134,7 +134,7 @@ The slowest results are a controller without arguments (4% more time, or 4 ns), 
 | `ScopedEventDispatcher`, one listener | 4.6 | 10.9 | **3.5** |
 | Listener that takes the event by reference | 2.3 | 11.7 | **3.0** |
 
-The figures are thousands of processor instructions per call. The last case is still slower than PHP. The same changes fix results that differed from PHP: lists of the Serializer in fibers, `exit()` during a normalization, and two invalid YAML documents that Rust accepted. These changes are in this branch and not in release 0.2.0.
+The figures are thousands of processor instructions per call. The last case is still slower than PHP. The same changes fix results that differed from PHP: lists of the Serializer in fibers, `exit()` during a normalization, and two invalid YAML documents that Rust accepted. These changes are in release 0.3.0.
 
 ### Try it
 
