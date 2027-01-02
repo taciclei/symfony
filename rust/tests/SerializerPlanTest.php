@@ -25,6 +25,8 @@ use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
 use Symfony\Component\Serializer\Exception\PartialDenormalizationException;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
+use Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer;
+use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
 
@@ -161,6 +163,34 @@ final class SerializerPlanTest extends TestCase
         for ($i = 0; $i < 4; ++$i) {
             self::assertSame(['amount' => 12], $serializer->normalize($serializer->denormalize(['amount' => 12], SerializerPlanPrice::class)));
         }
+    }
+
+    public function testTheConstructorChoosesTheTypesWithoutAnExtractor()
+    {
+        $serializer = new Serializer([new DateTimeNormalizer(), new BackedEnumNormalizer(), new ObjectNormalizer()]);
+        $data = ['size' => '3', 'label' => 4, 'state' => 'on', 'date' => '2026-01-02T00:00:00+00:00', 'parcel' => ['weight' => 2], 'free' => ['a' => 1]];
+        for ($i = 0; $i < 4; ++$i) {
+            $box = $serializer->denormalize($data, SerializerPlanUntyped::class);
+            self::assertSame([3, '4', SerializerPlanState::On, ['a' => 1]], [$box->size, $box->label, $box->state, $box->free]);
+            self::assertSame('2026-01-02', $box->date->format('Y-m-d'));
+            self::assertSame(2, $box->parcel->weight);
+            // The object that misses an argument is optional here.
+            self::assertNull($serializer->denormalize(['parcel' => []] + $data, SerializerPlanUntyped::class)->parcel);
+            try {
+                $serializer->denormalize(['size' => 'x'] + $data, SerializerPlanUntyped::class);
+                self::fail('The size is not a number.');
+            } catch (TypeError $e) {
+                self::assertStringContainsString('must be of type int, string given', $e->getMessage());
+            }
+            try {
+                $serializer->denormalize(['call' => []], SerializerPlanClosure::class);
+                self::fail('Nothing can create a closure.');
+            } catch (RuntimeException $e) {
+                self::assertSame('Could not determine the class of the parameter "call".', $e->getMessage());
+                self::assertInstanceOf(ReflectionException::class, $e->getPrevious());
+            }
+        }
+        SerializerPlanStamp::$created = 0;
     }
 
     public function testAWrongMappingIsReportedAfterTheConstructor()
@@ -315,6 +345,31 @@ final class SerializerPlanOrder
     public const OLD = 4;
 
     public function __construct(public int $price = self::OLD)
+    {
+    }
+}
+
+enum SerializerPlanState: string
+{
+    case On = 'on';
+}
+
+final class SerializerPlanUntyped
+{
+    public function __construct(
+        public int $size,
+        public string $label,
+        public SerializerPlanState $state,
+        public DateTimeImmutable $date,
+        public ?SerializerPlanParcel $parcel,
+        public $free = null,
+    ) {
+    }
+}
+
+final class SerializerPlanClosure
+{
+    public function __construct(public Closure $call)
     {
     }
 }
