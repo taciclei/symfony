@@ -34,7 +34,7 @@ if sys.platform != "darwin":
     with tempfile.TemporaryDirectory(dir=sqlite.WORK) as directory:
         php = subprocess.check_output(["which", "php"], text=True).strip()
         wrapper = Path(directory) / "php-strace"
-        wrapper.write_text(f'#!/bin/sh\n[ "$1" = -r ] && exec {php} "$@"\nexec strace -c -f -o {directory}/calls.$$ {php} "$@"\n')
+        wrapper.write_text(f'#!/bin/sh\n[ "$1" = -r ] && exec {php} "$@"\nexec strace -f -o {directory}/calls.$$ {php} "$@"\n')
         wrapper.chmod(wrapper.stat().st_mode | stat.S_IEXEC)
         options = argparse.Namespace(php=str(wrapper), symfony=symfony, server=server, extension=None)
         servers = {"symfony": sqlite.commands(options, libraries, programs, directory)["symfony"].replace("--workers 4", "--workers 1")}
@@ -42,5 +42,9 @@ if sys.platform != "darwin":
         with sqlite.run(servers) as connections:
             for _ in range(3000):
                 sqlite.answer(connections["symfony"], ("GET", "/api/products/42", headers, None))
+        import collections, re
         for path in glob.glob(f"{directory}/calls.*"):
-            print("3000 products:", *Path(path).read_text().splitlines()[:25], sep="\n")
+            lines = Path(path).read_text().splitlines()
+            print("lines", len(lines), *lines[-60:], sep="\n")
+            last = [re.search(r"\b(\w+)\(", line) for line in lines[len(lines) // 2:]]
+            print("CALLS of the last half", collections.Counter(one[1] for one in last if one).most_common(15))

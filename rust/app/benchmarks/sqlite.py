@@ -34,7 +34,7 @@ MAC = sys.platform == "darwin"
 # The options of libsqlite3-sys, and the one of .cargo/config.toml.
 OPTIONS = """CORE DEFAULT_FOREIGN_KEYS=1 ENABLE_API_ARMOR ENABLE_COLUMN_METADATA ENABLE_DBSTAT_VTAB ENABLE_FTS3 ENABLE_FTS3_PARENTHESIS ENABLE_FTS5
 ENABLE_JSON1 ENABLE_LOAD_EXTENSION=1 ENABLE_RTREE ENABLE_STAT4 SOUNDEX THREADSAFE=1 USE_URI DEFAULT_MEMSTATUS=0""".split()
-PHP = ["opcache.enable=1", "opcache.enable_cli=1", "opcache.validate_timestamps=0", "memory_limit=512M", "variables_order=EGPCS", "error_reporting=24575"]
+PHP = ["opcache.enable=1", "opcache.enable_cli=1", "opcache.validate_timestamps=0", "memory_limit=512M", "variables_order=EGPCS", "error_reporting=24575", *os.environ.get("EXTRA_PHP", "").split()]
 
 
 def build():
