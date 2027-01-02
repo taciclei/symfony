@@ -1,6 +1,6 @@
 //! The constraints of a list, and the ones that contain other constraints.
 
-use std::collections::HashSet;
+use std::hash::{BuildHasher, RandomState};
 
 use super::{Constraint, Context, Path, Subject, is_full};
 use crate::payload::Payload;
@@ -47,6 +47,52 @@ pub(super) fn key<T: Payload>(value: &T) -> Key<'_> {
     value.value().map_or(Key::Null, T::Value::key)
 }
 
+/// The first value of a list that is equal to a previous one.
+///
+/// A set of keys would take several times the memory of a list of numbers. This table
+/// has 8 bytes for each place, at most 3 of 4 in use: the position of a value plus one,
+/// or 0 when the place is free, then 32 bits of the hash of its key, which avoid most of
+/// the comparisons and are enough to move the value to a larger table.
+fn repeated<T: Payload>(list: &[T]) -> Option<&T> {
+    // The keys of the hash are random: a client cannot choose values that collide.
+    let state = RandomState::new();
+    let mut places = vec![(0_u32, 0_u32); 16];
+    let mut used = 0;
+    for (index, item) in list.iter().enumerate() {
+        let key = key(item);
+        if !key.is_comparable() {
+            continue;
+        }
+        if used * 4 >= places.len() * 3 {
+            let mut larger = vec![(0, 0); places.len() * 2];
+            for entry in places.into_iter().filter(|entry| entry.0 != 0) {
+                let free = probe(&larger, entry.1, |_| false);
+                larger[free] = entry;
+            }
+            places = larger;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let hash = state.hash_one(&key) as u32;
+        let place = probe(&places, hash, |known| self::key(&list[known]) == key);
+        if places[place].0 != 0 {
+            return Some(item);
+        }
+        places[place] = (u32::try_from(index + 1).expect("A list is too long."), hash);
+        used += 1;
+    }
+    None
+}
+
+/// The place of a value that has this hash and that is the one to find, or a free one.
+fn probe(places: &[(u32, u32)], hash: u32, found: impl Fn(usize) -> bool) -> usize {
+    let mut place = hash as usize % places.len();
+    while places[place].0 != 0 && !(places[place].1 == hash && found(places[place].0 as usize - 1))
+    {
+        place = (place + 1) % places.len();
+    }
+    place
+}
+
 /// A list without two equal values. As with Symfony, this is for texts, numbers,
 /// booleans, dates, enumerations, and lists of them: two other objects, such as two
 /// `Uuid` or two structures, are always different.
@@ -54,12 +100,7 @@ pub struct Unique;
 
 impl<T: Payload> Constraint<[T]> for Unique {
     fn validate(&self, value: Option<&[T]>, context: &mut Context<'_>) {
-        let mut known = HashSet::new();
-        let repeated = value.unwrap_or_default().iter().find(|item| {
-            let key = key(*item);
-            key.is_comparable() && !known.insert(key)
-        });
-        if let Some(item) = repeated {
+        if let Some(item) = repeated(value.unwrap_or_default()) {
             let value = item.value().map_or("null".into(), T::Value::format);
             context.add(
                 "This collection should contain only unique elements.",
@@ -183,3 +224,41 @@ macro_rules! tuples {
 }
 
 tuples!((A, B)(A, B, C)(A, B, C, D)(A, B, C, D, E)(A, B, C, D, E, F));
+
+#[cfg(test)]
+mod tests {
+    use super::repeated;
+
+    #[test]
+    fn finds_the_first_repeated_value_of_a_list_of_any_size() {
+        for size in [0, 1, 2, 11, 12, 13, 24, 25, 1000, 50_000] {
+            // Each value is different: the multiplier is odd.
+            let mut list: Vec<i64> = (0..size)
+                .map(|index: i64| index.wrapping_mul(0x9e37_79b9_7f4a_7c15_u64.cast_signed()))
+                .collect();
+            assert!(repeated(&list).is_none(), "{size} different values");
+            for first in [0, size / 2, size - 1] {
+                let Some(value) = usize::try_from(first)
+                    .ok()
+                    .and_then(|at| list.get(at))
+                    .copied()
+                else {
+                    continue;
+                };
+                list.push(value);
+                let found = repeated(&list).map(std::ptr::from_ref);
+                assert_eq!(found, list.last().map(std::ptr::from_ref));
+                list.pop();
+            }
+        }
+    }
+
+    #[test]
+    fn two_values_that_are_not_comparable_are_different() {
+        let mut list = vec![f64::NAN; 100];
+        assert!(repeated(&list).is_none());
+        list.extend([0.5, 0.5]);
+        assert_eq!(repeated(&list), Some(&0.5));
+        assert_eq!(repeated(&[None, Some(1_i64), None]), Some(&None));
+    }
+}
