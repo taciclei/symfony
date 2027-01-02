@@ -270,11 +270,12 @@ responses in the first case, and lost its three ones in the second.
 
 What is not counted: the places of the values in the JSON text, up to 6 times the size
 of the body, while one thread of the network reads it; the values that `Unique` has
-already seen; the memory that the controllers
-take, also for a response that they have not returned yet; the responses that the
-application also keeps, such as a cache, or that it makes with `Bytes::from_owner()`; the
-ones below 16 KiB, one for each connection; and the part of a response that the system
-has in its own buffers. Lower `connections` and `body` on a small machine.
+already seen, about 76 MiB for a list of a million numbers, also if `Count` refuses it;
+the memory that the controllers take, also for a response that they have not returned
+yet; the responses that the application also keeps, such as a cache, or that it makes
+with `Bytes::from_owner()`; the ones below 16 KiB, one for each connection; and the part
+of a response that the system has in its own buffers. Lower `connections` and `body` on
+a small machine.
 
 The largest resident memory with bodies of 8 MiB (`benchmarks/memory.py`), for the shop,
 then for `examples/lists.rs`, whose lists take more memory than their JSON. "Before" is
