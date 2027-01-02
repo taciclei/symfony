@@ -4,6 +4,8 @@ name: Rust JSON APIs on Linux
 # extension. A pull request only makes a short version, which shows that they work.
 on:
   workflow_dispatch: ~
+  push:
+    branches: [rust-app-linux-essai]
   pull_request:
     paths:
       - '.github/workflows/rust-app.yml'
@@ -70,32 +72,12 @@ jobs:
           uname -r
           lscpu | grep -E '^(Model name|CPU\(s\)|Thread|L3)'
           php -v
-      - name: Compare the answers and the saved rows
+      - name: Diagnose
         working-directory: rust/app
         run: |
           servers=(--symfony "$RUNNER_TEMP/symfony" --server ../server/target/release/symfony-server --extension ../target/release/libsymfony_rust.so)
-          python3 benchmarks/sqlite.py compare "${servers[@]}" --requests "$REQUESTS" --seed "$GITHUB_RUN_NUMBER"
-          python3 benchmarks/mysql.py compare "${servers[@]}" --mariadb "$RUNNER_TEMP/mariadb" --requests "$REQUESTS" --seed "$GITHUB_RUN_NUMBER"
-      - name: Measure with SQLite
-        working-directory: rust/app
-        run: |
-          servers=(--symfony "$RUNNER_TEMP/symfony" --server ../server/target/release/symfony-server --extension ../target/release/libsymfony_rust.so)
-          python3 benchmarks/sqlite.py measure "${servers[@]}" --rounds "$ROUNDS"
-      - name: Measure with MariaDB
-        working-directory: rust/app
-        run: |
-          servers=(--symfony "$RUNNER_TEMP/symfony" --server ../server/target/release/symfony-server --extension ../target/release/libsymfony_rust.so)
-          read -ra delays <<< "$DELAYS"
-          python3 benchmarks/mysql.py relay --delays "${delays[@]}"
-          python3 benchmarks/mysql.py measure "${servers[@]}" --mariadb "$RUNNER_TEMP/mariadb" --rounds "$ROUNDS" --clients 16 --delays "${delays[@]}"
-      - name: Measure the memory
-        working-directory: rust/app
-        run: |
-          cargo build --release --locked --example lists --example shop
-          lists='target/release/examples/lists 127.0.0.1:{port}'
-          python3 benchmarks/unread.py "$lists" 100 8192
-          python3 benchmarks/unread.py "$lists" 200 4096
-          python3 benchmarks/unread.py "$lists" 400 1024
-          python3 benchmarks/unread.py "$lists" 500 15
-          python3 benchmarks/unread.py 'target/release/examples/shop 127.0.0.1:{port}' 400 140 POST
-          python3 benchmarks/memory.py "$lists" 8 8
+          lscpu | sed -n '/Vulnerab/,$p'
+          sudo apt-get install -y -qq strace
+          python3 benchmarks/diag.py "$RUNNER_TEMP/symfony" ../server/target/release/symfony-server x
+          CONNECTIONS=1 python3 benchmarks/sqlite.py measure "${servers[@]}" --rounds 3
+          python3 benchmarks/sqlite.py measure "${servers[@]}" --rounds 3
