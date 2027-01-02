@@ -18,6 +18,8 @@ use function implode as joinParts;
 use function ksort as sortKeys;
 use function preg_match as matchValue;
 use function symfony_rust_accept_bound as acceptBound;
+use function symfony_rust_accept_find as findItem;
+use function symfony_rust_accept_items as acceptItems;
 use function uasort as sortItems;
 
 // Help opcache.preload discover always-needed symbols
@@ -55,6 +57,15 @@ class AcceptHeader
      */
     public static function fromString(?string $headerValue): self
     {
+        static $native = \function_exists('symfony_rust_accept_items');
+        if ($native && null !== $headerValue && null !== $items = acceptItems($headerValue)) {
+            $header = new self([]);
+            $header->items = $items;
+            $header->sorted = false;
+
+            return $header;
+        }
+
         $items = [];
         foreach (HeaderUtils::split($headerValue ?? '', ',;=') as $i => $parts) {
             static $bound = self::isBound('item');
@@ -90,6 +101,11 @@ class AcceptHeader
      */
     public function get(string $value): ?AcceptHeaderItem
     {
+        static $native = \function_exists('symfony_rust_accept_find');
+        if ($native && null !== $item = findItem($this->items, $value)) {
+            return $item ?: null;
+        }
+
         $queryItem = AcceptHeaderItem::fromString($value.';q=1');
         $canonicalKey = $this->getCanonicalKey($queryItem);
 

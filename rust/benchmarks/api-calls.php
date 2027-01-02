@@ -10,6 +10,8 @@
  */
 
 use Symfony\Component\ErrorHandler\Exception\FlattenException;
+use Symfony\Component\HttpFoundation\AcceptHeader;
+use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\EventListener\ErrorListener;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -702,9 +704,22 @@ if ('serializer' === $group) {
         'ulidFromBinary' => [1, static fn () => Ulid::fromBinary($binary)],
         'list100' => [100, static fn () => array_map(static fn (string $row) => Ulid::fromBinary($row)->toBase58(), $rows)],
     ];
+} elseif ('http' === $group) {
+    $accept = 'application/ld+json, application/json;q=0.9, text/html;level=1;q=0.8, */*;q=0.1';
+    $header = AcceptHeader::fromString($accept);
+    $cookie = Cookie::create('session', 'value', 1900000000);
+    $deleted = Cookie::create('session', null, 1);
+    // The results do not contain the current time.
+    $cases = [
+        'acceptItems' => [1, static fn () => AcceptHeader::fromString($accept)->all()],
+        'acceptGet' => [1, static fn () => $header->get('application/json')],
+        'acceptWildcard' => [2, static fn () => $header->get('image/png')],
+        'cookieWithDate' => [1, static fn () => strstr((string) $cookie, '; Max-Age', true)],
+        'cookieDeleted' => [1, static fn () => strlen((string) $deleted)],
+    ];
 }
 
-$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class, 'json-streamer' => JsonStreamReader::class, 'mime' => Headers::class, 'error' => FlattenException::class, 'object-mapper' => ObjectMapper::class, 'uid' => Uuid::class][$group];
+$probe = ['serializer' => Serializer::class, 'validator' => Validation::class, 'yaml' => Yaml::class, 'property' => PropertyPath::class, 'json-path' => JsonCrawler::class, 'json-streamer' => JsonStreamReader::class, 'mime' => Headers::class, 'error' => FlattenException::class, 'object-mapper' => ObjectMapper::class, 'uid' => Uuid::class, 'http' => AcceptHeader::class][$group];
 if (!str_starts_with((new ReflectionClass($probe))->getFileName(), $directory.'/')) {
     throw new RuntimeException('Unexpected source of '.$probe.'.');
 }

@@ -1607,6 +1607,8 @@ static bool http_layout(zend_class_entry *ce)
         || ZEND_TYPE_PURE_MASK(info->type) != (MAY_BE_STRING | MAY_BE_NULL)) {
         return false;
     }
+    /* AcceptHeader may have run before the first Request. */
+    slots.accept_sites[0] = http_slots.accept_sites[0];
     http_slots = slots;
     return true;
 }
@@ -4813,6 +4815,13 @@ static bool accept_ready(void)
     http_slots.accept_functions = EG(function_table)->nNumUsed;
     return true;
 }
+
+bool symfony_zend_accept_ready(void)
+{
+    return symfony_zend_pcre_defaults() && (http_slots.accept_functions == EG(function_table)->nNumUsed || accept_ready());
+}
+
+void symfony_zend_accept_mark(uint8_t used) { http_slots.accept_sites[0] |= used; }
 
 static zend_always_inline void accept_read(zval *result, zval *request, zval *key)
 {

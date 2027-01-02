@@ -2,7 +2,7 @@ use super::{is_token, quality};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-fn token<'a>(input: &mut &'a str) -> Option<&'a str> {
+pub(super) fn token<'a>(input: &mut &'a str) -> Option<&'a str> {
     let len = input.bytes().take_while(|&c| is_token(c)).count();
     let (word, rest) = input.split_at(len);
     *input = rest.trim_start_matches([' ', '\t']);
@@ -11,7 +11,7 @@ fn token<'a>(input: &mut &'a str) -> Option<&'a str> {
 
 // Consume a quoted value in one pass so escaped delimiters never split a
 // field. Leave unclosed quotes and control bytes to HeaderUtils.
-fn value<'a>(input: &mut &'a str) -> Option<Cow<'a, str>> {
+pub(super) fn value<'a>(input: &mut &'a str) -> Option<Cow<'a, str>> {
     let Some(quoted) = input.strip_prefix('"') else {
         return token(input).map(Cow::Borrowed);
     };
@@ -34,7 +34,7 @@ fn value<'a>(input: &mut &'a str) -> Option<Cow<'a, str>> {
     None
 }
 
-fn append_value(out: &mut String, value: &str, used: &mut u8) {
+pub(super) fn append_value(out: &mut String, value: &str, used: &mut u8) {
     if !value.contains([' ', '\t', ',', ';', '=']) {
         out.push_str(value);
         return;

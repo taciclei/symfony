@@ -4,6 +4,7 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 use std::mem::MaybeUninit;
 
+mod items;
 mod media;
 
 // PHP resolves namespaced function calls independently at each call site.
@@ -195,7 +196,7 @@ pub fn symfony_rust_accept_bound(site: &str) -> bool {
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module.function(wrap_function!(symfony_rust_accept_bound))
+    items::register(module.function(wrap_function!(symfony_rust_accept_bound)))
 }
 
 #[unsafe(no_mangle)]
