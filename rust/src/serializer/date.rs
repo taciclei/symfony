@@ -8,7 +8,16 @@ use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::sync::OnceLock;
 
 unsafe extern "C" {
+    fn php_date_get_date_ce() -> *mut ClassEntry;
     fn php_date_get_immutable_ce() -> *mut ClassEntry;
+    fn php_date_initialize(
+        date: *mut Date,
+        text: *const c_char,
+        length: usize,
+        format: *const c_char,
+        zone: *mut Zval,
+        flags: c_int,
+    ) -> bool;
     fn php_date_instantiate(class: *mut ClassEntry, object: *mut Zval) -> *mut Zval;
     fn php_date_initialize_from_ts_long(date: *mut Date, seconds: i64, microseconds: c_int);
 }
@@ -258,6 +267,35 @@ pub(super) fn write(value: &Zval, style: &Zval) -> Option<[u8; LENGTH]> {
     let date = date(value.dereference().object()?);
     // SAFETY: An initialized date owns its time. No PHP code runs here.
     unsafe { (*date).time.cast::<Time>().as_ref() }.and_then(format)
+}
+
+/// The date that `createFromFormat()` returns, or None when PHP must report an error.
+pub(super) fn read(text: &Zval, format: &Zval, class: &str) -> Option<Zval> {
+    const FROM_FORMAT: c_int = 2;
+    let (text, format) = (text.zend_str()?, format.zend_str()?);
+    if text.as_bytes().contains(&0) || format.as_bytes().contains(&0) {
+        return None;
+    }
+    let mut result = Zval::null();
+    // SAFETY: This function owns the new date. Both texts end with a zero and live
+    // during the call, as in createFromFormat().
+    unsafe {
+        let class = match class {
+            "DateTime" => php_date_get_date_ce(),
+            "DateTimeImmutable" | "DateTimeInterface" => php_date_get_immutable_ce(),
+            _ => return None,
+        };
+        php_date_instantiate(class, &raw mut result);
+        php_date_initialize(
+            date(result.object()?).cast_mut(),
+            text.as_bytes().as_ptr().cast(),
+            text.as_bytes().len(),
+            format.as_bytes().as_ptr().cast(),
+            std::ptr::null_mut(),
+            FROM_FORMAT,
+        )
+        .then_some(result)
+    }
 }
 
 #[cfg(test)]

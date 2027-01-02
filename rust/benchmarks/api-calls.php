@@ -46,6 +46,7 @@ use Symfony\Component\Serializer\Exception\PartialDenormalizationException;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
+use Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer;
 use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
@@ -155,6 +156,19 @@ final class ApiCustomer
     }
 }
 
+enum ApiStatus: string
+{
+    case Paid = 'paid';
+    case Sent = 'sent';
+}
+
+final class ApiEvent
+{
+    public function __construct(public readonly ApiStatus $status, public readonly DateTimeImmutable $date)
+    {
+    }
+}
+
 final class ApiLine
 {
     public function __construct(
@@ -209,7 +223,7 @@ if ('serializer' === $group) {
         new ObjectNormalizer(new ClassMetadataFactory(new AttributeLoader()), null, null, new ReflectionExtractor()),
     ], [new JsonEncoder(), new CsvEncoder(), new XmlEncoder()]);
     // Nothing but the constructors gives the types.
-    $untyped = new Serializer([new DateTimeNormalizer(), new ArrayDenormalizer(), new ObjectNormalizer()]);
+    $untyped = new Serializer([new DateTimeNormalizer(), new BackedEnumNormalizer(), new ArrayDenormalizer(), new ObjectNormalizer()]);
     $products = [];
     for ($i = 0; $i < 20; ++$i) {
         $products[] = new ApiProduct($i, 'Product '.$i, new ApiPrice($i * 100, 'EUR'), new DateTimeImmutable('@'.(1767225600 + $i)), ['new', 'tag'.$i]);
@@ -254,6 +268,7 @@ if ('serializer' === $group) {
         'normalizeTypes20' => [10, static fn () => $serializer->normalize($paymentObjects)],
         'denormalizeTypes20' => [10, static fn () => $serializer->denormalize($payments, ApiPayment::class.'[]')],
         'denormalizeUntyped20' => [10, static fn () => $untyped->denormalize(array_fill(0, 20, ['sku' => 'A-1', 'quantity' => 2]), ApiLine::class.'[]')],
+        'denormalizeValues20' => [10, static fn () => $untyped->denormalize(array_fill(0, 20, ['status' => 'paid', 'date' => '2026-01-02T03:04:05+00:00']), ApiEvent::class.'[]')],
         'normalizePaths20' => [10, static fn () => $serializer->normalize($articleObjects)],
         'denormalizePaths20' => [10, static fn () => $serializer->denormalize($articles, ApiPost::class.'[]')],
         'denormalizeErrors3' => [4, static function () use ($serializer, $invalid): array {

@@ -1,6 +1,6 @@
 use ext_php_rs::ffi::{
-    IS_OBJECT, ZEND_ACC_PUBLIC, ZEND_ACC_STATIC, ZEND_USER_FUNCTION, zend_call_known_function,
-    zend_property_info,
+    IS_LONG, IS_OBJECT, IS_STRING, ZEND_ACC_PUBLIC, ZEND_ACC_STATIC, ZEND_USER_FUNCTION,
+    zend_call_known_function, zend_property_info,
 };
 use ext_php_rs::types::ZendObject;
 use ext_php_rs::zend::{ClassEntry, Function};
@@ -9,6 +9,13 @@ use super::*;
 
 unsafe extern "C" {
     fn object_init_ex(object: *mut Zval, class: *mut ClassEntry) -> std::ffi::c_int;
+    fn zend_enum_get_case_by_value(
+        result: *mut *mut ZendObject,
+        class: *mut ClassEntry,
+        number: i64,
+        text: *mut ZendStr,
+        quiet: bool,
+    ) -> std::ffi::c_int;
 }
 
 // Checked against the headers of the PHP used for this build.
@@ -25,6 +32,7 @@ const FIRST: i64 = 1;
 const PATH: &str = "deserialization_path";
 // Serializer shares this list of errors by reference with the whole graph.
 const ERRORS: &str = "not_normalizable_value_exceptions";
+const ENUMS: &str = r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer";
 const INVALID: &str = r"Symfony\Component\Serializer\Exception\NotNormalizableValueException";
 const MISSING: &str =
     r"Symfony\Component\Serializer\Exception\MissingConstructorArgumentsException";
@@ -1047,7 +1055,7 @@ impl Denormalizer {
             normalizer,
             &[
                 DATES,
-                r"Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer",
+                ENUMS,
                 r"Symfony\Component\Serializer\Normalizer\UidNormalizer",
             ],
         ) {
@@ -1466,6 +1474,11 @@ impl Denormalizer {
                 Err(unknown_class(attribute, previous)?)
             }
             step => {
+                if let Step::Builtin(value, class, normalizer) = &step
+                    && let Some(value) = self.builtin(own, value, class, normalizer)
+                {
+                    return Ok(value);
+                }
                 let nested = matches!(step, Step::Nested(..));
                 let context = self.attribute_context(attribute, own, nested)?;
                 self.object(step, context)
@@ -1473,7 +1486,37 @@ impl Denormalizer {
         }
     }
 
+    // The object for a valid value. PHP reads the others again, for their errors.
+    fn builtin(&self, own: &Zval, value: &Zval, class: &str, normalizer: &Zval) -> Option<Zval> {
+        if is(normalizer, &[ENUMS]) {
+            return case(class, value);
+        }
+        // The characters that trim() removes.
+        let space = |byte: u8| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0 | 11);
+        if !is(normalizer, &[DATES]) || value.str()?.bytes().all(space) {
+            return None;
+        }
+        let defaults = date_defaults(normalizer)?.array()?;
+        // An option of the attribute replaces the one of the context.
+        let given = |name: &str| {
+            [own, &self.context]
+                .into_iter()
+                .find_map(|options| find_bytes(options.array()?, name.as_bytes()))
+                .filter(|value| !value.is_null())
+        };
+        let option = |name: &str| given(name).or_else(|| find_bytes(defaults, name.as_bytes()));
+        if option("datetime_timezone").is_some_and(|zone| !zone.is_null()) {
+            return None;
+        }
+        date::read(value, option("datetime_format")?, class)
+    }
+
     fn object(&mut self, step: Step, context: Zval) -> PhpResult<Zval> {
+        if let Step::Builtin(value, class, normalizer) = &step
+            && let Some(value) = self.builtin(&context, value, class, normalizer)
+        {
+            return Ok(value);
+        }
         match step {
             Step::Builtin(value, class, normalizer) => call(
                 &normalizer,
@@ -1727,6 +1770,33 @@ fn unknown_class(attribute: &Zval, previous: Zval) -> PhpResult<PhpException> {
     )?;
     ext_php_rs::exception::throw_object(error)?;
     Ok(PhpException::from(message))
+}
+
+// The case of a backed enumeration for a value of its type.
+fn case(class: &str, value: &Zval) -> Option<Zval> {
+    let entry = ClassEntry::try_find(class).filter(|entry| entry.ce_flags & ENUM != 0)?;
+    let backing = entry.enum_backing_type;
+    let (number, text) = match (value.long(), value.zend_str()) {
+        (Some(number), _) if backing == IS_LONG => (number, std::ptr::null_mut()),
+        (_, Some(text)) if backing == IS_STRING => (0, std::ptr::from_ref(text).cast_mut()),
+        _ => return None,
+    };
+    let mut found = std::ptr::null_mut();
+    // SAFETY: The enumeration owns its cases. Zend only reads the text, and counts
+    // this reference to the case.
+    unsafe {
+        zend_enum_get_case_by_value(
+            &raw mut found,
+            std::ptr::from_ref(entry).cast_mut(),
+            number,
+            text,
+            true,
+        );
+        pending_exception().ok()?;
+        let mut result = Zval::null();
+        result.set_object(found.as_mut()?);
+        Some(result)
+    }
 }
 
 // The usual forms of a resolved type: its kind, detail and nullability.

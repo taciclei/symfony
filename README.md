@@ -78,7 +78,8 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Serializer | Serialize a list of 20 objects to JSON | 209 | 207 | 6.01 | 97% |
 | Serializer | Create an object from JSON | 22.3 | 22.1 | 3.76 | 83% |
 | Serializer | Create 20 objects of two types from an array | 259 | 260 | 27.4 | 89% |
-| Serializer | Create 20 objects when only their constructor gives the types | 89.5 | 88.8 | 23.2 | 74% |
+| Serializer | Create 20 objects when only their constructor gives the types | 89.7 | 88.7 | 22.9 | 74% |
+| Serializer | Create 20 objects with a date and an enumeration | 130 | 129 | 39.6 | 70% |
 | Serializer | Turn 20 objects with `#[SerializedPath]` into arrays | 146 | 144 | 5.53 | 96% |
 | Validator | Validate 20 nested objects | 197 | 193 | 6.26 | 97% |
 | Validator | Validate an object with errors | 15.1 | 15.3 | 4.04 | 73% |
@@ -100,7 +101,7 @@ Single calls, in µs. A dash means that this suite does not measure the fork wit
 | Routing | Match a route in a deep tree | 3.36 | – | 0.30 | 91% |
 | Config | Validate a mixed configuration tree | 2.94 | – | 0.55 | 81% |
 
-These calls were chosen as common uses. All 2,697 measured cases, including the slower ones:
+These calls were chosen as common uses. All 2,698 measured cases, including the slower ones:
 
 | Component | Faster cases | Slower cases | Median time saved |
 | --- | ---: | ---: | ---: |
@@ -110,7 +111,7 @@ These calls were chosen as common uses. All 2,697 measured cases, including the 
 | [HttpKernel](rust/PERFORMANCE.md#kernel-events) | 119 of 121 | 2 | 29% |
 | [Config](rust/PERFORMANCE.md#config-resources) | 80 of 81 | 1 | 51% |
 | [DependencyInjection](rust/PERFORMANCE.md#compile-finalization) | 495 of 497 | 2 | 39% |
-| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 21 of 21 | 0 | 86% |
+| [Serializer](rust/PERFORMANCE.md#serializer-calls) | 22 of 22 | 0 | 86% |
 | [Validator](rust/PERFORMANCE.md#validator-calls) | 10 of 11 | 1 | 94% |
 | [PropertyAccess](rust/PERFORMANCE.md#property-calls) | 3 of 4 | 1 | 68% |
 | [Yaml](rust/PERFORMANCE.md#yaml-calls) | 3 of 4 | 1 | 48% |
