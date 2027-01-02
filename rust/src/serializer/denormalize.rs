@@ -116,7 +116,8 @@ enum Step {
 
 struct Write {
     attribute: Zval,
-    direct: bool,
+    // True for the property itself, or the methods that writing::decide() chose.
+    target: Zval,
     step: Step,
     // The options of the attribute, or null.
     own: Zval,
@@ -721,7 +722,7 @@ impl Denormalizer {
                 }
             }
             let (kind, detail, nullable) = form.unwrap_or((UNSUPPORTED, Zval::null(), false));
-            let mut row = row(kind, &attribute, detail, nullable, allowed, own)?;
+            let mut row = row(kind, &attribute, detail, nullable, Zval::from(allowed), own)?;
             let values = crate::listener_array(&mut row)?;
             values.push(key)?;
             values.push(Zval::from(nulls))?;
@@ -806,7 +807,14 @@ impl Denormalizer {
             return ignored
                 .then(|| {
                     let none = Zval::null();
-                    row(IGNORED, &attribute, none, false, false, Zval::null())
+                    row(
+                        IGNORED,
+                        &attribute,
+                        none,
+                        false,
+                        Zval::from(false),
+                        Zval::null(),
+                    )
                 })
                 .transpose();
         }
@@ -827,9 +835,10 @@ impl Denormalizer {
                 && access::writes(&self.base.accessor, &name, &attribute, "none")?
             {
                 let none = Zval::null();
-                return row(IGNORED, &attribute, none, false, false, own).map(Some);
+                return row(IGNORED, &attribute, none, false, Zval::from(false), own).map(Some);
             }
-            return row(RAW, &attribute, Zval::null(), true, direct, own).map(Some);
+            let target = self.target(direct, entry, &attribute, &context)?;
+            return row(RAW, &attribute, Zval::null(), true, target, own).map(Some);
         }
         kind = scoped(
             normalizer,
@@ -839,7 +848,32 @@ impl Denormalizer {
         let Some((kind, detail, nullable)) = describe(kind)? else {
             return Ok(None);
         };
-        row(kind, &attribute, detail, nullable, direct, own).map(Some)
+        let target = self.target(direct, entry, &attribute, &context)?;
+        row(kind, &attribute, detail, nullable, target, own).map(Some)
+    }
+
+    fn target(
+        &self,
+        direct: bool,
+        entry: &ClassEntry,
+        attribute: &Zval,
+        context: &Zval,
+    ) -> PhpResult<Zval> {
+        if direct {
+            return Ok(Zval::from(true));
+        }
+        let (normalizer, accessor) = (&self.base.normalizer, &self.base.accessor);
+        if !access::standard(accessor, "writeInfoExtractor") {
+            return Ok(Zval::null());
+        }
+        writing::decide(
+            normalizer,
+            accessor,
+            entry,
+            attribute,
+            &self.base.format,
+            context,
+        )
     }
 
     // Whether nothing in the class can write this attribute, usually the type
@@ -1359,7 +1393,7 @@ impl Denormalizer {
             };
             writes.push(Write {
                 attribute: copy(&row[1]),
-                direct: row[4].bool() == Some(true),
+                target: copy(&row[4]),
                 step,
                 own: copy(&row[5]),
             });
@@ -1373,7 +1407,23 @@ impl Denormalizer {
             let Some(value) = self.caught(value)? else {
                 continue;
             };
-            if write.direct && assign(object, &write.attribute, &value)? {
+            let direct = write.target.bool() == Some(true);
+            if direct && assign(object, &write.attribute, &value)? {
+                continue;
+            }
+            if let Some(methods) = write.target.array().and_then(packed)
+                && writing::supports(&value)
+            {
+                let attribute = write.attribute.str().unwrap_or_default();
+                let result = writing::write(
+                    &self.base.accessor,
+                    object,
+                    &write.attribute,
+                    methods,
+                    &value,
+                    || self.path(attribute),
+                );
+                self.caught(result.map(|()| Zval::null()))?;
                 continue;
             }
             let context = self.attribute_context(&write.attribute, &write.own, false)?;
@@ -2025,7 +2075,7 @@ fn row(
     attribute: &Zval,
     detail: Zval,
     nullable: bool,
-    direct: bool,
+    target: Zval,
     own: Zval,
 ) -> PhpResult<Zval> {
     let mut row = Zval::new_array();
@@ -2035,7 +2085,7 @@ fn row(
         copy(attribute),
         detail,
         Zval::from(nullable),
-        Zval::from(direct),
+        target,
         own,
     ] {
         values.push(value)?;

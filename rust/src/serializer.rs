@@ -24,6 +24,7 @@ pub(crate) mod getter;
 mod inherited;
 mod json;
 mod names;
+mod writing;
 mod xml;
 
 const OBJECT: &str = r"Symfony\Component\Serializer\Normalizer\ObjectNormalizer";
