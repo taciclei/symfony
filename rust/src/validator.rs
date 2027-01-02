@@ -15,13 +15,15 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::thread::LocalKey;
 
+mod codes;
 mod constraints;
+mod formats;
 mod nodes;
 mod text;
 mod url;
 mod violations;
 
-use constraints::{Check, Field, Reason};
+use constraints::{Check, Field, Parts, Reason};
 use nodes::{Marks, Memory};
 use violations::{Failure, Path, Step, list, option};
 
@@ -64,36 +66,49 @@ const OBJECTS: u32 = 10_000;
 const FEW: usize = 32;
 
 // The groups of namespaced functions that PHP calls for a valid value.
-const FOR_OBJECT: u32 = 1;
-const FOR_PROPERTY: u32 = 1 << 1;
-const FOR_BYTES: u32 = 1 << 2;
-const FOR_LENGTH: u32 = 1 << 3;
-const FOR_EMAIL: u32 = 1 << 4;
-const FOR_REGEX: u32 = 1 << 5;
-const FOR_RANGE: u32 = 1 << 6;
-const FOR_RANGE_TEXT: u32 = 1 << 7;
-const FOR_TYPE: u32 = 1 << 8;
-const FOR_LIST: u32 = 1 << 9;
+const FOR_OBJECT: u64 = 1;
+const FOR_PROPERTY: u64 = 1 << 1;
+const FOR_BYTES: u64 = 1 << 2;
+const FOR_LENGTH: u64 = 1 << 3;
+const FOR_EMAIL: u64 = 1 << 4;
+const FOR_REGEX: u64 = 1 << 5;
+const FOR_RANGE: u64 = 1 << 6;
+const FOR_RANGE_TEXT: u64 = 1 << 7;
+const FOR_TYPE: u64 = 1 << 8;
+const FOR_LIST: u64 = 1 << 9;
 // The ones that it only calls for a violation.
-const FOR_NUMBER: u32 = 1 << 10;
-const FOR_KIND: u32 = 1 << 11;
-const FOR_CHOICES: u32 = 1 << 12;
-const FOR_TYPES: u32 = 1 << 13;
-const FOR_UUID: u32 = 1 << 14;
-const FOR_UUID_LOOSE: u32 = 1 << 15;
-const FOR_UUID_VARIANT: u32 = 1 << 16;
-const FOR_ULID: u32 = 1 << 17;
-const FOR_ULID_PATTERN: u32 = 1 << 18;
-const FOR_URL: u32 = 1 << 19;
-const FOR_URL_LIST: u32 = 1 << 20;
-const FOR_URL_RELATIVE: u32 = 1 << 21;
-const FOR_URL_HOST: u32 = 1 << 22;
-const FOR_URL_IP: u32 = 1 << 23;
-const FOR_DATE: u32 = 1 << 24;
-const FOR_DAY: u32 = 1 << 25;
-const FOR_JSON: u32 = 1 << 26;
-const FOR_IP: u32 = 1 << 27;
-const FOR_UNIQUE: u32 = 1 << 28;
+const FOR_NUMBER: u64 = 1 << 10;
+const FOR_KIND: u64 = 1 << 11;
+const FOR_CHOICES: u64 = 1 << 12;
+const FOR_TYPES: u64 = 1 << 13;
+const FOR_UUID: u64 = 1 << 14;
+const FOR_UUID_LOOSE: u64 = 1 << 15;
+const FOR_UUID_VARIANT: u64 = 1 << 16;
+const FOR_ULID: u64 = 1 << 17;
+const FOR_ULID_PATTERN: u64 = 1 << 18;
+const FOR_URL: u64 = 1 << 19;
+const FOR_URL_LIST: u64 = 1 << 20;
+const FOR_URL_RELATIVE: u64 = 1 << 21;
+const FOR_URL_HOST: u64 = 1 << 22;
+const FOR_URL_IP: u64 = 1 << 23;
+const FOR_DATE: u64 = 1 << 24;
+const FOR_DAY: u64 = 1 << 25;
+const FOR_JSON: u64 = 1 << 26;
+const FOR_IP: u64 = 1 << 27;
+const FOR_UNIQUE: u64 = 1 << 28;
+const FOR_TIME: u64 = 1 << 29;
+const FOR_DATETIME: u64 = 1 << 30;
+const FOR_LUHN: u64 = 1 << 31;
+const FOR_IBAN: u64 = 1 << 32;
+const FOR_BIC: u64 = 1 << 33;
+const FOR_ISBN: u64 = 1 << 34;
+const FOR_HOSTNAME: u64 = 1 << 35;
+const FOR_MAC: u64 = 1 << 36;
+const FOR_CARD: u64 = 1 << 37;
+const FOR_CIDR: u64 = 1 << 38;
+const FOR_DIVISIBLE: u64 = 1 << 39;
+const FOR_LOCALE: u64 = 1 << 40;
+const FOR_ZONE: u64 = 1 << 41;
 
 /// PHP reads a longer text itself if it has to validate the object anyway.
 const LONG: usize = 1 << 12;
@@ -119,8 +134,8 @@ thread_local! {
     static PROPERTY_LAYOUT: Cell<Layout<7>> = const { Cell::new(Layout::EMPTY) };
     static CONSTRAINTS: RefCell<Vec<constraints::Known>> = const { RefCell::new(Vec::new()) };
     /// The size of the function table and the groups that nothing replaces.
-    static FUNCTIONS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
-    static STARTED: Cell<u32> = const { Cell::new(0) };
+    static FUNCTIONS: Cell<(u32, u64)> = const { Cell::new((0, 0)) };
+    static STARTED: Cell<u64> = const { Cell::new(0) };
     /// The inherited properties that PHP has read. Each reflection stays alive,
     /// so that no other object can have the same address.
     static READ: RefCell<HashMap<*const ZendObject, Zval>> = RefCell::new(HashMap::new());
@@ -155,6 +170,7 @@ pub(crate) fn reset() {
     REFUSED.set([Refusal::NONE; REFUSALS]);
     USELESS.set([Refusal::NONE; REFUSALS]);
     WAITING.set([Refusal::NONE; REFUSALS]);
+    codes::reset();
     nodes::reset();
 }
 
@@ -269,7 +285,7 @@ unsafe extern "C" {
 
 /// A function of a namespace would replace the one that PHP calls. A new
 /// declaration makes the table grow, so check again only then.
-fn standard_functions() -> u32 {
+fn standard_functions() -> u64 {
     let count = ExecutorGlobals::get()
         .function_table()
         .map_or(0, |table| table.nNumUsed);
@@ -311,7 +327,20 @@ fn standard_functions() -> u32 {
         | group!(FOR_URL_IP | FOR_IP, r"constraints\" "filter_var")
         | group!(FOR_DAY, r"constraints\" "checkdate")
         | group!(FOR_JSON, r"constraints\" "json_validate")
-        | group!(FOR_UNIQUE, r"constraints\" "serialize");
+        | group!(FOR_UNIQUE, r"constraints\" "serialize")
+        | group!(FOR_TIME, r"constraints\" "preg_match")
+        | group!(FOR_DATETIME, r"constraints\" "str_contains", r"constraints\" "str_ends_with")
+        | group!(FOR_LUHN, r"constraints\" "ctype_digit")
+        | group!(FOR_IBAN, r"constraints\" "str_replace", r"constraints\" "strtoupper", r"constraints\" "ctype_alnum", r"constraints\" "substr", r"constraints\" "ctype_alpha", r"constraints\" "preg_match", r"constraints\" "str_split", r"constraints\" "ctype_upper")
+        | group!(FOR_BIC, r"constraints\" "str_replace", r"constraints\" "ctype_alnum", r"constraints\" "substr", r"constraints\" "strtoupper")
+        | group!(FOR_ISBN, r"constraints\" "str_replace", r"constraints\" "ctype_digit")
+        | group!(FOR_HOSTNAME, r"constraints\" "filter_var", r"constraints\" "str_contains", r"constraints\" "substr", r"constraints\" "strrpos")
+        | group!(FOR_MAC, r"constraints\" "filter_var", r"constraints\" "strtolower", r"constraints\" "str_replace")
+        | group!(FOR_CARD, r"constraints\" "is_numeric", r"constraints\" "array_flip", r"constraints\" "array_intersect_key", r"constraints\" "preg_match")
+        | group!(FOR_CIDR, r"constraints\" "explode", r"constraints\" "ctype_digit", r"constraints\" "filter_var")
+        | group!(FOR_DIVISIBLE, r"constraints\" "is_numeric", r"constraints\" "abs")
+        | group!(FOR_LOCALE, r"constraints\" "preg_match")
+        | group!(FOR_ZONE, r"constraints\" "class_exists");
     FUNCTIONS.set((count, groups));
     groups
 }
@@ -481,8 +510,8 @@ struct Proof<'a, const PART: bool> {
     properties: Layout<7>,
     known: &'a mut Vec<constraints::Known>,
     /// The validators that this call has already recognized.
-    recognized: u32,
-    functions: u32,
+    recognized: u64,
+    functions: u64,
     /// Whether PHP has to validate the value, because it has to bind a function
     /// or to make the first read of a property. The proof only finds the others.
     pending: bool,
@@ -508,7 +537,7 @@ struct Proof<'a, const PART: bool> {
     memory: Option<Memory<'a>>,
     marks: Option<Marks>,
     /// The functions that the object itself needs, without the nested ones.
-    own: u32,
+    own: u64,
     /// The first reads of the properties of nested objects.
     reads: Vec<*const ZendObject>,
     /// The items of the lists that this proof has read.
@@ -814,8 +843,8 @@ impl<const PART: bool> Proof<'_, PART> {
             Check::Several(codes) => codes.into_iter().flatten().try_for_each(|code| {
                 self.fail(constraint, object, value, path, Reason::Value(code))
             }),
-            Check::Composite(fields) => {
-                self.composite(constraint, value, path, group, fields, nested)
+            Check::Composite(parts) => {
+                self.composite(constraint, value, path, group, parts, nested)
             }
         }
     }
@@ -828,13 +857,16 @@ impl<const PART: bool> Proof<'_, PART> {
         value: &Zval,
         path: &Path,
         group: &[u8],
-        fields: Option<(bool, bool)>,
+        parts: Parts,
         nested: bool,
     ) -> Option<()> {
         let object = constraint.object()?;
-        let read = |proof: &mut Self| match fields {
-            Some(flags) => proof.fields(object, constraint, value, path, group, flags),
-            None => proof.items(option(object, "constraints")?, value, path, group),
+        let read = |proof: &mut Self| match parts {
+            Parts::Fields(extra, missing) => {
+                proof.fields(object, constraint, value, path, group, (extra, missing))
+            }
+            Parts::Items => proof.items(option(object, "constraints")?, value, path, group),
+            Parts::Steps => proof.steps(option(object, "constraints")?, value, path, group),
         };
         // PHP checks it again in another group. It repeats one inside another
         // constraint, even for an array that several rows share.
@@ -881,6 +913,27 @@ impl<const PART: bool> Proof<'_, PART> {
                 .is_some()
         })
         .then_some(())
+    }
+
+    /// Apply the constraints of `Sequentially` until one fails.
+    fn steps(&mut self, constraints: &Zval, value: &Zval, path: &Path, group: &[u8]) -> Option<()> {
+        self.translator?;
+        if !is_plain(value) {
+            return None;
+        }
+        let constraints = packed(constraints.array()?)?;
+        for (index, constraint) in constraints.iter().enumerate() {
+            let count = self.failures.len();
+            let selected = select(std::slice::from_ref(constraint), group)?;
+            self.nested(&selected, value, path, group)?;
+            let Some(failures) = self.failures.get(count..).filter(|new| !new.is_empty()) else {
+                continue;
+            };
+            // Only PHP knows yet whether the next constraint counts.
+            return (index + 1 == constraints.len() || !failures.iter().all(Failure::is_undecided))
+                .then_some(());
+        }
+        Some(())
     }
 
     /// Apply the constraints of each field of a `Collection`.
@@ -1274,7 +1327,7 @@ fn can_forget_pattern_error() -> bool {
 
 /// Leave the last encoding that mbstring remembers as PHP would, because the
 /// notice about an encoding such as BASE64 depends on it.
-fn leave_encoding(functions: u32) {
+fn leave_encoding(functions: u64) {
     if functions & FOR_BYTES != 0
         && ENCODINGS.take()
         && let Some(check) = Function::try_from_function("mb_check_encoding")
@@ -1364,7 +1417,7 @@ fn prove(
 }
 
 /// None if PHP has to call one of these functions.
-fn can_replace(functions: u32, first: &mut bool) -> Option<()> {
+fn can_replace(functions: u64, first: &mut bool) -> Option<()> {
     if functions & !standard_functions() != 0 {
         return None;
     }
@@ -1381,12 +1434,12 @@ fn can_replace(functions: u32, first: &mut bool) -> Option<()> {
 
 /// Describe what PHP would add, once nothing can refuse the value.
 fn describe_all(
-    functions: u32,
+    functions: u64,
     failures: Vec<Failure>,
     translator: &Zval,
     domain: &Zval,
 ) -> Option<Outcome> {
-    let failures = if functions & FOR_JSON != 0 {
+    let failures = if functions & (FOR_JSON | FOR_DATETIME) != 0 {
         Failure::decide(failures)?
     } else {
         failures
@@ -1521,6 +1574,7 @@ pub fn symfony_rust_validate_value(
     initialized: &Zval,
     groups: Option<&Zval>,
 ) -> Zval {
+    codes::load();
     let mut cause = Cause::default();
     let mut result = Zval::new();
     result.set_bool(false);
@@ -1549,6 +1603,7 @@ pub fn symfony_rust_validate_constraints(
     constraints: &Zval,
     groups: Option<&Zval>,
 ) -> Zval {
+    codes::load();
     let mut result = Zval::new();
     result.set_bool(false);
     let (value, constraints) = (value.dereference(), constraints.dereference());
